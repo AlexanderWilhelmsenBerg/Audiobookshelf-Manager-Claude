@@ -234,12 +234,8 @@ class AudioRouteLab @Inject constructor(
         deviceCallback = null
     }
 
-    fun serviceStarted() {
-        if (_state.value.recording) record("playback-service-started")
-    }
-
-    fun serviceStopped() {
-        if (_state.value.recording) record("playback-service-stopped")
+    fun serviceActive(active: Boolean) {
+        if (_state.value.recording) record(if (active) "playback-service-started" else "playback-service-stopped")
     }
 
     fun start() {

@@ -484,7 +484,7 @@ class PlaybackService : MediaLibraryService() {
         bindOutputContinuity()
         audioOutputs.lastHeardRouteId = { routeOwnership.heardRoute?.outputId }
         serviceStartedAt = clock.elapsed()
-        audioRouteLab.serviceStarted()
+        audioRouteLab.serviceActive(true)
         scope = CoroutineScope(SupervisorJob() + mainDispatcher)
         registerWallClockChanges()
         val settings = runBlocking { playbackSettings.observeSettings().first() }
@@ -1224,7 +1224,7 @@ class PlaybackService : MediaLibraryService() {
         routeObservationEffects.detach()
         audioOutputs.outputIntentOwner.releaseRuntime()
         audioOutputs.lastHeardRouteId = { null }
-        audioRouteLab.serviceStopped()
+        audioRouteLab.serviceActive(false)
         flushProgress()
         outputDevices.stop()
         metrics.onReleased()
@@ -2766,10 +2766,6 @@ class PlaybackService : MediaLibraryService() {
         )
 
         val edge = carLifecycle.onProjectionBoundary(update)
-        if (!update.initial && edge != CarLifecycleAuthority.ProjectionEdge.None) {
-            focusRouteEdge = clock.elapsed()
-            recordHeadsetOutputCase(edge.name)
-        }
         if (edge == CarLifecycleAuthority.ProjectionEdge.Arrival && ::audioRouteLab.isInitialized) {
             audioRouteLab.outputWrites.mark("ProjectionArrival", null)
         }
@@ -2782,6 +2778,7 @@ class PlaybackService : MediaLibraryService() {
         }
         when (edge) {
             CarLifecycleAuthority.ProjectionEdge.Arrival -> {
+                observeFocusProjectionEdge(edge)
                 departedCarSelection = null
                 // Focus may precede the stronger physical arrival; the service remains the Play owner.
                 val decision = carRecovery.carArrival(
@@ -2795,6 +2792,7 @@ class PlaybackService : MediaLibraryService() {
             }
 
             CarLifecycleAuthority.ProjectionEdge.PhysicalDeparture -> {
+                observeFocusProjectionEdge(edge)
                 // Controller bindings have already been retired by the lifecycle authority.
                 completeProjectionDeparture()
             }
@@ -2802,6 +2800,11 @@ class PlaybackService : MediaLibraryService() {
             CarLifecycleAuthority.ProjectionEdge.None -> Unit
         }
         synchronizeSleepTimerCarConnection()
+    }
+
+    private fun observeFocusProjectionEdge(edge: CarLifecycleAuthority.ProjectionEdge) {
+        focusRouteEdge = clock.elapsed()
+        recordHeadsetOutputCase(edge.name)
     }
 
     /** The timer owns eligibility; this adapter supplies controller/projection connection truth. */

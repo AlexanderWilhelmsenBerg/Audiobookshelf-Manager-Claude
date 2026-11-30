@@ -188,7 +188,7 @@ class CarLabJournal internal constructor(context: Context) {
         }
         root.put(
             "playbackTestSuite",
-            JSONObject().put("version", 3).put("runs", runs).put("headsetOutputHistory", outputHistory)
+            JSONObject().put("version", REPORT_VERSION).put("runs", runs).put("headsetOutputHistory", outputHistory)
                 .put("activeRunId", active?.getInt("runId") ?: JSONObject.NULL),
         )
         return root.toString(2)
@@ -224,6 +224,7 @@ class CarLabJournal internal constructor(context: Context) {
             "NotPlayingAtCarLink", "NoVerifiedHeadsetAtCarLink", "LinkUnavailable",
         )
         internal const val CASE_ID = "HeadsetRoute"
+        private const val REPORT_VERSION = 3
         private const val MAX_RUNS = 48
         private const val MAX_EVENTS = 160
         private var instance: CarLabJournal? = null
