@@ -21,7 +21,8 @@ SECOND = 1_000_000  # All internal timestamps are UTC microseconds.
 SNOOP_EPOCH = 0x00DCDDB30F2F8000
 OUTCOMES = set("Armed Transferable Requested Selected Failed TimedOut Unavailable Ineligible "
                "HeadsetRouteUnknown AlreadySelected HeadsetRouteAbsent Cancelled CallBlocked PermissionRequired "
-               "Disabled TrackReturned StreamStopped StreamReturned".split())
+               "Disabled TrackReturned StreamStopped StreamReturned NotPlayingAtCarLink NoVerifiedHeadsetAtCarLink "
+               "LinkUnavailable".split())
 CASES = set("Normal CaptureBlocked ShortBuffer Combined Disconnect500 Disconnect1000 ConnectTakeBackOff "
             "ConnectTakeBackOn EarlyTakeBack500 EarlyTakeBack1000".split())
 
@@ -52,7 +53,7 @@ def fields(details):
 def app_events(folder):
     # Keep only fixed event labels and whitelisted test settings, never raw diagnostic lines.
     events, anchors, cases, runs, drives, sync = set(), set(), {}, [], [], set()
-    warnings = []
+    warnings, choices = [], set()
 
     def row(e):
         t = utc(e.get("atUtc"))
@@ -69,6 +70,9 @@ def app_events(folder):
             sync.add((t, "acl"))
         elif name == "headset-output-test" and f.get("case") in CASES:
             cases[t] = f["case"]
+        elif name == "output-focus-decision" and f.get("outcome") in {"Pause", "Keep"}:
+            if f.get("focusEvidence") in {"Same", "Different", "Call", "Unknown", "NoneVisible"}:
+                events.add((t, "focus:" + f["outcome"] + ":" + f["focusEvidence"]))
         elif name in {"headset-interrupted", "headset-playing", "audio-output-flush", "audio-sink-flush",
                       "player-discontinuity"}:
             events.add((t, name))
@@ -111,7 +115,16 @@ def app_events(folder):
                     sync.add((start, "hands-free"))
                 if end and drive.get("endReason") in {"projection-disconnect", "projection-disconnected", "projection-ended"}:
                     anchors.add((end, "projection-off"))
-            for run in doc.get("playbackTestSuite", {}).get("runs", []):
+            suite = doc.get("playbackTestSuite", {})
+            for choice in suite.get("headsetOutputHistory", []):
+                t = utc(choice.get("atUtc"))
+                action, requested, active = (choice.get(key) for key in ("action", "requestedCase", "activeCase"))
+                result = choice.get("result", "")
+                if t is not None and requested in CASES and active in CASES and action in {"selected", "apply"}:
+                    if result in {"", "Applied", "PauseFirst", "PlayHeadsetFirst", "CaptureUnsupported",
+                                  "TakeBackUnavailable", "TransferListUnavailable"}:
+                        choices.add((t, action, requested, active, result))
+            for run in suite.get("runs", []):
                 start, end = utc(run.get("startUtc")), utc(run.get("endUtc") or run.get("lastObservedUtc"))
                 case = fields(run.get("headsetOutputAtStart", "")).get("case")
                 if start:
@@ -120,7 +133,7 @@ def app_events(folder):
                     row(e)
         except (ValueError, OSError, TypeError, AttributeError):
             warnings.append("An unreadable BookWave export was skipped.")
-    return sorted(events), sorted(anchors), cases, runs, drives, sorted(sync), warnings
+    return sorted(events), sorted(anchors), cases, runs, drives, sorted(sync), warnings, sorted(choices)
 
 
 def boundaries(anchors, runs):
@@ -479,7 +492,7 @@ SCHEMA = "bookwave-drive-summary-v1"
 
 
 def summarize(folder, processor=None, hci_offset=None):
-    events, anchors, cases, runs, drives, sync, warnings = app_events(folder)
+    events, anchors, cases, runs, drives, sync, warnings, choices = app_events(folder)
     windows = prepare_windows(anchors, runs, drives, cases)
     if not windows:
         raise ValueError("No car connection, disconnect or manual-run timestamps in top-level BookWave JSON exports.")
@@ -508,6 +521,9 @@ def summarize(folder, processor=None, hci_offset=None):
             except (ValueError, OSError, subprocess.TimeoutExpired):
                 warnings.append("A system trace could not be aligned or queried.")
     report = {"schema": SCHEMA, "time": "UTC; event times are milliseconds from each BookWave anchor",
+              "headsetOutputHistory": [dict(atUtc=stamp(t), action=action, requestedCase=requested, activeCase=active,
+                                           **({"result": result} if result else {}))
+                                      for t, action, requested, active, result in choices],
               "hciClock": {"addSecondsToRawHci": offset, "method": method, "matchedLinks": matches},
               "hciDroppedRecordsReported": bt.drops, "hciPartialRecords": bt.partial,
               "warnings": sorted(set(warnings)), "windows": []}

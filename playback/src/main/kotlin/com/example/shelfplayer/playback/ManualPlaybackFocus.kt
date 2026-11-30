@@ -10,8 +10,13 @@ import com.example.shelfplayer.core.common.log.LogField
 import com.example.shelfplayer.core.common.log.Logger
 import com.example.shelfplayer.core.common.log.info
 
-/** The opt-in focus owner. Focus callbacks are diagnostic and never issue transport commands. */
-internal class ManualPlaybackFocus(private val audio: AudioManager?, private val logger: Logger) {
+/** Only explicit Play requests focus. The selected policy receives callbacks for this request alone. */
+internal class ManualPlaybackFocus(
+    private val audio: AudioManager?,
+    private val logger: Logger,
+    private val changed: (Int) -> Unit = {},
+    private val released: () -> Unit = {},
+) {
     private var request: AudioFocusRequest? = null
     private var generation = 0L
 
@@ -36,6 +41,7 @@ internal class ManualPlaybackFocus(private val audio: AudioManager?, private val
                         LogField.Public("focusEvidence", "manual-android-callback"),
                         LogField.Public("androidFocusChange", change),
                     )
+                    changed(change)
                 }
             }, Handler(Looper.getMainLooper()))
             .build()
@@ -51,6 +57,7 @@ internal class ManualPlaybackFocus(private val audio: AudioManager?, private val
         generation += 1
         val retired = request ?: return
         request = null
+        released()
         audio?.abandonAudioFocusRequest(retired)
     }
 }

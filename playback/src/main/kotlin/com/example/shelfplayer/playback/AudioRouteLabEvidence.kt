@@ -14,6 +14,7 @@ internal object AudioRouteLabEvidence {
         "Manual system route experiment" to "system-route-experiment",
         "Playback focus observation" to "focus-observation",
         "Manual audio focus changed" to "focus-observation",
+        "Current output focus decision" to "output-focus-decision",
         "Android Auto connection entry observed" to "connection-entry",
         "Android Auto trace started" to "auto-trace-start",
         "Muted output route observation requested" to "output-observation",

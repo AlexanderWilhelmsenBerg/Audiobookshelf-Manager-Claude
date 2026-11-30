@@ -10,6 +10,18 @@ import kotlin.test.assertTrue
 /** Exact Media3 raw event interpretation shared by every service-side transport path. */
 internal class PlaybackTransportInputTest {
     @Test
+    fun `output focus pause never authorizes car recovery or listener rewind`() {
+        val input = PlaybackTransportInput.interpret(
+            false,
+            Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+            outputFocusPause = true,
+        )
+        assertFalse(input.isUserPause)
+        assertNull(input.interruptionReason)
+        assertEquals("outputFocusLoss", input.reasonName)
+    }
+
+    @Test
     fun `local safety pause excludes rewind but does not invent a focus interruption`() {
         val safety = PlaybackTransportInput.interpret(
             false,

@@ -15,6 +15,24 @@ car off, play a book until you hear it through the headset. Open **Settings → 
 diagnostics → Debug console → Car playback test suite**. Playback diagnostics also contains the
 same controls.
 
+### Test audio focus on the headset
+
+With the book paused, open **Settings → Playback → Audio focus** and select **Pause on this output**.
+Keep the usual headset and car settings for all runs.
+
+1. Play the book in the headset, then play a YouTube video through the same headset. The book should pause.
+   Stop the video and press Play in BookWave to resume.
+2. Start the parked car while you hear the book. If the headset stays available, narration should stay there.
+   With the car still connected, try the same headset video again. A later competing player must still pause
+   the book even if Android already took permanent focus during connection.
+3. On a separate run, disconnect the headset that is playing. Check that the book pauses without using the
+   phone speaker. Record your listening result and keep system tracing on through car disconnect if comparing gaps.
+
+The drive and full exports can contain `output-focus-decision` with `outcome=Pause` or `Keep`.
+`Same` and `Different` compare Android's predicted routes for anonymous active audio against BookWave's
+measured output. `Unknown` means competing audio was visible but its route could not be compared.
+`NoneVisible` describes a focus change without a visible competing player. `Call` includes communication mode.
+
 ### Compare headset output settings
 
 Finish any previous run and pause the book with the verified headset still connected. Choose one
@@ -53,6 +71,12 @@ The test records these separate milestones:
 In a drive export these appear as `headset-take-back` rows with `stage=Early` and milliseconds
 since arming. A manual run also stores `early-take-back-…` events with UTC and boot-clock timestamps.
 An absent `Requested` can be informative. Compare the offer, stream state, and route proof.
+
+The full export keeps timestamped `playbackTestSuite.headsetOutputHistory` entries for chip selections and
+Apply results even outside a numbered run. Compare `requestedCase`, `activeCase` and `result`. The
+`headset-output-test` row at the car Bluetooth link and each projection boundary records the effective
+case, focus policy and buffer target. `NotPlayingAtCarLink` and `NoVerifiedHeadsetAtCarLink` explain
+why an applied early case could not arm. Start playback and listen in the headset **before starting the car**.
 
 Repeat the same connection and disconnect for each case. Listen with the screen off for several
 minutes before connecting, using your usual speed and EQ. Try a known spoken sequence to identify

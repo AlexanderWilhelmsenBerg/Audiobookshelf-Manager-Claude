@@ -29,6 +29,10 @@ class PlaybackServiceCarDepartureIntentTest {
     fun `physical projection departure is marked in an active diagnostics capture`() = runTest {
         PlaybackServiceCommandContinuityFixture(this).use { fixture ->
             val lab = fixture.service.audioRouteLab
+            fixture.service.audioTrackRouteMonitor.headsetTrials.select(
+                HeadsetOutputCase.EarlyTakeBack1000,
+                fixture.endpointId,
+            )
             lab.start()
             try {
                 fixture.projection(null, AndroidAutoProjectionMonitor.State.Projection)
@@ -38,6 +42,11 @@ class PlaybackServiceCarDepartureIntentTest {
                 )
 
                 assertTrue(lab.state.value.entries.any { "route-boundary edge=ProjectionDeparture" in it })
+                assertTrue(
+                    lab.state.value.entries.any {
+                        "headset-output-test phase=PhysicalDeparture case=EarlyTakeBack1000 targetPcmMs=1000" in it
+                    },
+                )
                 assertEquals(0, fixture.rawPlayCalls)
             } finally {
                 lab.stop()

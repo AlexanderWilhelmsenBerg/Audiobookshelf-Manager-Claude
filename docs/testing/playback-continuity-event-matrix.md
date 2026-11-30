@@ -29,5 +29,7 @@ separate requirements before closing playback routing problems.
 | Normal, capture blocked, short buffer, both | Run and drive exports identify the case. Compare actual PCM buffer duration, underruns and ordered reference audio on hardware. |
 | Disconnect with 500 ms or 1,000 ms PCM | Both cases allow normal capture and disable automatic system take-back. Compare silence and position discontinuities at departure. |
 | Connect with automatic take-back off or on | Both cases allow normal capture and use 500 ms PCM. Compare time to audible narration on the same headset. |
+| Pause on this output; headset playing, car arrives, then video starts | Keep the verified headset on a route-only loss. Pause for competing audio on the same output, including after a permanent loss. Record the inferred output and the listener result separately. |
+| Early take-back 500 ms and 1,000 ms | Each boundary records the effective case. The full export also distinguishes a chip selection, an Apply result, and an arming outcome. |
 
 The paired comparisons and earlier cases are covered in the [headset test procedure](headset-route-test.md#compare-headset-output-settings).

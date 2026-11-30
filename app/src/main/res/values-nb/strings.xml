@@ -504,6 +504,8 @@
     <string name="settings_focus_pause">Sett på pause</string>
     <string name="settings_focus_duck">Fortsett, men lavt</string>
     <string name="settings_focus_ignore">Ignorer tap av lydfokus</string>
+    <string name="settings_focus_current_output">Pause på denne lydutgangen</string>
+    <string name="settings_focus_current_output_hint">Gjelder fra neste pause. BookWave tar pause ved anrop og når andre apper spiller på samme lydutgang. Boken kan fortsette når en bil eller et hodesett kobles til. Trykk på Spill av for å fortsette.</string>
     <string name="settings_lock_playing_headset">Lås hodetelefonene under avspilling</string>
     <string name="settings_lock_playing_headset_hint">Behold gjeldende hodetelefoner under avspilling. Sett på pause og trykk på Spill av for å følge hodetelefonene Android har valgt.</string>
     <string name="settings_focus_ignore_hint">Gjelder fra neste pause. BookWave ber om lydfokus når du trykker på Spill av, og fortsetter ved tap av lydfokus hvis Android tillater det.</string>

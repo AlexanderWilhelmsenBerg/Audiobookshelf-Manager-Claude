@@ -435,6 +435,10 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - In the opt-in Ignore focus loss mode, a fresh listener Play requests Android audio focus, and Pause or Stop
   releases it. Once playing, BookWave records focus callbacks and leaves transport alone. Android still controls
   the route, call muting and whether it grants a new Play request. Changes to the focus setting apply while paused.
+- **Pause on this output** requests focus on explicit Play. Calls and competing audio predicted on BookWave's
+  measured output pause the book until listener Play. A recent car or second-headset arrival alone can leave a
+  verified output playing. An ordinary loss with unavailable evidence yields. Focus decisions never select a
+  destination. The measured-output safeguards continue to govern headset and car departure.
 - The default **Lock headset while playing** setting protects a verified automatic headset output on supported
   Android versions. Connection alone cannot select a replacement. Turn the setting off to release that automatic
   protection. Explicit output choices, explicit locks and route-loss safety remain available.

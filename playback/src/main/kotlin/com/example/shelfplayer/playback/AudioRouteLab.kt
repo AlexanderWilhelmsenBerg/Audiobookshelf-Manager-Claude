@@ -117,6 +117,10 @@ class AudioRouteLab @Inject constructor(
         )
     }
 
+    internal fun headsetOutputTest(phase: String, evidence: () -> String) {
+        if (_state.value.recording) record("headset-output-test phase=$phase ${evidence()}")
+    }
+
     internal fun trackLifecycle(event: String) {
         if (!_state.value.recording || event !in TRACK_LIFECYCLE_EVENTS) return
         record("observer-$event")

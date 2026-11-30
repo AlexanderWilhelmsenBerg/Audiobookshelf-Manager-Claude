@@ -22,12 +22,14 @@ import com.example.shelfplayer.playback.HeadsetTestResult
 internal fun HeadsetOutputControls(
     active: HeadsetOutputCase,
     enabled: Boolean,
+    onSelect: (HeadsetOutputCase) -> Unit,
     apply: (HeadsetOutputCase) -> HeadsetTestResult,
 ) {
     var selected by rememberSaveable(active) { mutableStateOf(active) }
     var result by rememberSaveable(active) { mutableStateOf<HeadsetTestResult?>(null) }
     val select: (HeadsetOutputCase) -> Unit = {
         selected = it
+        onSelect(it)
         result = null
     }
     Text(stringResource(R.string.headset_output_test_hint))

@@ -438,6 +438,14 @@ with visible physical-key cues and BookWave theming. [Implementation/acceptance 
 
 ## PD-009 — Optional Bluetooth identity and bounded Auto continuity
 
+**2026-11-30 owner refinement.** Offer **Pause on this output** alongside the existing focus choices. With a
+book playing in the headset, starting another app on the headset should pause the book. Connecting Android Auto
+alone should leave the book there. A listener Play or explicit output command can choose a new destination.
+Android reports the focus change without a requester or destination. Compare anonymous active audio and the
+predicted outputs for its attributes with BookWave's measured track. A call, an unresolved competing player,
+or an ordinary unexplained loss yields. A recognized transition with a held output can continue and still
+yield if another player starts later. The physical comparison is pending on the owner's headset and car.
+
 **2026-11-26 owner clarification.** Evaluate wireless Android Auto continuity across phone and
 car models with the listener's usual settings. Measure the real player's preferred and actual
 outputs during an ordinary connection and disconnection. [Headset route test](testing/headset-route-test.md)

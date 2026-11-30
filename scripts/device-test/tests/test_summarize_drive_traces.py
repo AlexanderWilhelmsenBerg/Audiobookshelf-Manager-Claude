@@ -17,6 +17,23 @@ S = drive.SECOND
 
 
 class DriveSummaryTest(unittest.TestCase):
+    def test_rejected_early_choice_is_not_the_effective_case_at_car_link(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            choice = dict(atUtc=drive.stamp(T-S), requestedCase="EarlyTakeBack1000", activeCase="EarlyTakeBack500",
+                          action="apply", result="PauseFirst")
+            timeline = [dict(atUtc=drive.stamp(T), event="car-bluetooth-window"),
+                        dict(atUtc=drive.stamp(T), event="headset-output-test", details="case=EarlyTakeBack500"),
+                        dict(atUtc=drive.stamp(T), event="headset-take-back", details="stage=Early outcome=NotPlayingAtCarLink"),
+                        dict(atUtc=drive.stamp(T+S), event="output-focus-decision", details="outcome=Pause focusEvidence=Same")]
+            doc = {"timeline": timeline, "playbackTestSuite": {"headsetOutputHistory": [choice]}}
+            (folder / "bookwave-diagnostics-test.json").write_text(json.dumps(doc))
+            report = drive.summarize(folder)
+            self.assertEqual([choice], report["headsetOutputHistory"])
+            self.assertEqual(["EarlyTakeBack500"], report["windows"][0]["cases"])
+            events = {row["event"] for row in report["windows"][0]["bookwave"]}
+            self.assertTrue({"early:NotPlayingAtCarLink", "focus:Pause:Same"} <= events)
+
     def test_combines_daily_and_manual_milestones_and_preserves_source_files(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)

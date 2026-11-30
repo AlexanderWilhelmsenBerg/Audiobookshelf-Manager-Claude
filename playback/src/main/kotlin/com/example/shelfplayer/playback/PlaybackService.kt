@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Bundle
 import android.os.IBinder
 import android.os.Process
@@ -291,8 +293,30 @@ class PlaybackService : MediaLibraryService() {
     private var currentPlayerSettings = PlaybackSettings.Default
     private var appliedFocus = FocusBehaviour.Default
     private var focusPlayCommand: Long? = null
+    private var focusPausedPlayer: ExoPlayer? = null
+    private var focusRouteEdge: Duration? = null
+    private var focusOutputs: Set<String>? = null
+    private val outputFocus by lazy(LazyThreadSafetyMode.NONE) {
+        val handler = Handler(Looper.getMainLooper())
+        val evidence = FocusOutputEvidence(
+            getSystemService(AudioManager::class.java),
+            handler,
+            { audioTrackRouteMonitor.currentFocusDeviceId() },
+            { player?.isPlaying == true },
+        )
+        CurrentOutputFocus(handler, evidence::read, ::protectedFocusTransition, evidence::observe, { outcome, other ->
+            logger.info(
+                LogCategory.Playback,
+                "Current output focus decision",
+                LogField.Public("outcome", outcome),
+                LogField.Public("focusEvidence", other.name),
+            )
+        }, ::pauseForOutputFocus)
+    }
     private val manualFocus by lazy(LazyThreadSafetyMode.NONE) {
-        ManualPlaybackFocus(getSystemService(AudioManager::class.java), logger)
+        ManualPlaybackFocus(getSystemService(AudioManager::class.java), logger, changed = {
+            if (appliedFocus == FocusBehaviour.CurrentOutput) outputFocus.changed(it)
+        }, released = { if (appliedFocus == FocusBehaviour.CurrentOutput) outputFocus.clear() })
     }
     private lateinit var activeProfileGeneration: () -> Long
     private var session: MediaLibrarySession? = null
@@ -328,7 +352,7 @@ class PlaybackService : MediaLibraryService() {
             },
             canRunDecoder = { it !== decoderFailedPlayer },
             allowPlayWithFocus = {
-                appliedFocus != FocusBehaviour.Ignore ||
+                !appliedFocus.manual ||
                     manualFocus.play(focusPlayCommand == controllerCommandGeneration)
                         .also { focusPlayCommand = null }
             },
@@ -507,6 +531,7 @@ class PlaybackService : MediaLibraryService() {
         carProjection.start(scope, ::onCarProjectionUpdate)
         carBluetoothMonitor = CarBluetoothArrivalMonitor(applicationContext, carBluetoothWindow, logger) {
             recordAutoConnection("car-bluetooth", confirmed = false)
+            recordHeadsetOutputCase("car-link")
             armEarlyHeadsetTakeBack()
             audioTrackRouteMonitor.sampleRouteObservers("car-hands-free-connected")
         }.also(CarBluetoothArrivalMonitor::start)
@@ -1027,11 +1052,38 @@ class PlaybackService : MediaLibraryService() {
 
     private fun prepareFocusForTransport(play: Boolean, current: ExoPlayer) {
         applyFocusWhilePaused(current)
-        if (!play && appliedFocus == FocusBehaviour.Ignore) manualFocus.release()
+        if (!play && appliedFocus.manual) manualFocus.release()
+    }
+
+    private fun protectedFocusTransition(): Boolean {
+        val held =
+            audioOutputs.positions.guard.endpointId != null || audioTrackRouteMonitor.currentFocusDeviceId() != null
+        val recentEdge = focusRouteEdge?.let { clock.elapsed() - it in Duration.ZERO..<FOCUS_ROUTE_WINDOW } == true
+        return held && (carBluetoothWindow.isOpen() || recentEdge)
+    }
+
+    private fun observeFocusOutputs(outputs: List<AudioOutput>) {
+        val endpoints = outputs.filter { it.isHeadsetCandidate }.mapTo(mutableSetOf()) { it.id }
+        val previous = focusOutputs
+        focusOutputs = endpoints
+        if (previous == null || player?.playWhenReady != true) return
+        val held = audioOutputs.positions.guard.endpointId ?: routeOwnership.heardRoute?.outputId ?: return
+        if (endpoints.any { it != held && it !in previous }) focusRouteEdge = clock.elapsed()
+    }
+
+    private fun pauseForOutputFocus() {
+        val current = player ?: return
+        if (!governor.invalidate(ResumeInvalidation.Pause)) return
+        manualFocus.release()
+        autoCapture?.interrupted("outputFocusLoss")
+        if (current.playWhenReady) {
+            focusPausedPlayer = current
+            current.pause()
+        }
     }
 
     private fun authorizeManualFocusPlay(command: Long) {
-        if (appliedFocus == FocusBehaviour.Ignore && controllerCommandGeneration == command) focusPlayCommand = command
+        if (appliedFocus.manual && controllerCommandGeneration == command) focusPlayCommand = command
     }
 
     private fun prepareFreshPlayOutput(freshPlay: Boolean, destination: ButtonDestination?): Boolean {
@@ -1060,7 +1112,7 @@ class PlaybackService : MediaLibraryService() {
                 override fun invalidateSleep(origin: ResumeInvalidation) = sleepTimer.onResumeInvalidation(origin)
                 override fun transportIntent() = sleepTimer.onControllerTransportIntent()
                 override fun stopped() {
-                    if (appliedFocus == FocusBehaviour.Ignore) manualFocus.release()
+                    if (appliedFocus.manual) manualFocus.release()
                     audioOutputs.outputIntentOwner.onPlaybackStopped()
                 }
                 override fun cancelContinuity(preserveHeard: Boolean) {
@@ -1167,7 +1219,7 @@ class PlaybackService : MediaLibraryService() {
         mediaButtonForeground?.close()
         autoCapture?.disconnected("service-stopped")
         governor.close()
-        if (appliedFocus == FocusBehaviour.Ignore) manualFocus.release()
+        if (appliedFocus.manual) manualFocus.release()
         buttonRouting.close()
         routeObservationEffects.detach()
         audioOutputs.outputIntentOwner.releaseRuntime()
@@ -1190,6 +1242,7 @@ class PlaybackService : MediaLibraryService() {
         audioOutputs.onBeforeRouteSafetyPause = {}
         audioTrackRouteMonitor.playbackSnapshot = { null }
         audioTrackRouteMonitor.takeBackEnabled = { null }
+        audioTrackRouteMonitor.focusPolicy = { null }
         resumeFreshness.attach(null)
         autoRewind.attach(null)
         sleepTimer.attach(null)
@@ -1495,7 +1548,7 @@ class PlaybackService : MediaLibraryService() {
 
     private fun adoptDecoderReplacement(failed: ExoPlayer, replacement: ExoPlayer) {
         playerEvents?.let(failed::removeListener)
-        if (appliedFocus == FocusBehaviour.Ignore) manualFocus.release()
+        if (appliedFocus.manual) manualFocus.release()
         appliedFocus = currentPlayerSettings.focusBehaviour
         player = replacement
         decoderFailedPlayer = null
@@ -1852,11 +1905,14 @@ class PlaybackService : MediaLibraryService() {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (!playWhenReady) carOutputSafety.clear()
             // Record transport intent, not buffer or route changes, and never invent a physical key origin.
-            val routeSafetyPause = !playWhenReady && audioOutputs.isRouteSafetyPause(player)
+            val focusPause = focusPausedPlayer != null && focusPausedPlayer === player && !playWhenReady
+            focusPausedPlayer = null
+            val routeSafetyPause = !focusPause && !playWhenReady && audioOutputs.isRouteSafetyPause(player)
             val input = PlaybackTransportInput.interpret(
                 playWhenReady,
                 reason,
                 routeSafetyPause = routeSafetyPause,
+                outputFocusPause = focusPause,
             )
             when {
                 routeSafetyPause || input.interruptionReason != null -> autoCapture?.interrupted(input.reasonName)
@@ -1878,7 +1934,7 @@ class PlaybackService : MediaLibraryService() {
          * History sampler. Chapter lists remain in-process rather than duplicated in MediaItem extras.
          */
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            if (mediaItem == null && appliedFocus == FocusBehaviour.Ignore) manualFocus.release()
+            if (mediaItem == null && appliedFocus.manual) manualFocus.release()
             autoCapture?.intentReset()
             positionEffects.retireForItemTransition()
             mediaItemGeneration += 1
@@ -1997,7 +2053,7 @@ class PlaybackService : MediaLibraryService() {
                     }
                     if (endedClaim != null) advanceToNextInSeries(endedClaim)
                     if (player === endedClaim?.player && player?.playbackState == Player.STATE_ENDED &&
-                        appliedFocus == FocusBehaviour.Ignore
+                        appliedFocus.manual
                     ) {
                         manualFocus.release()
                     }
@@ -2117,14 +2173,14 @@ class PlaybackService : MediaLibraryService() {
     private fun applyFocusWhilePaused(current: ExoPlayer) {
         val focus = currentPlayerSettings.focusBehaviour
         if (current.playWhenReady || appliedFocus == focus) return
-        if (appliedFocus == FocusBehaviour.Ignore) manualFocus.release()
+        if (appliedFocus.manual) manualFocus.release()
         appliedFocus = focus
         val test = if (::audioTrackRouteMonitor.isInitialized) {
             audioTrackRouteMonitor.headsetTrials.active.value
         } else {
             HeadsetOutputCase.Normal
         }
-        current.setAudioAttributes(playbackAudioAttributes(focus, test), focus != FocusBehaviour.Ignore)
+        current.setAudioAttributes(playbackAudioAttributes(focus, test), !focus.manual)
     }
 
     /** The debug screen can prepare the loaded book while paused. Only the listener can start it. */
@@ -2191,8 +2247,9 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         earlyStreamReceiver?.watch(test.earlyTakeBack)
-        current.setAudioAttributes(playbackAudioAttributes(appliedFocus, test), appliedFocus != FocusBehaviour.Ignore)
+        current.setAudioAttributes(playbackAudioAttributes(appliedFocus, test), !appliedFocus.manual)
         if (prepare) current.prepare()
+        recordHeadsetOutputCase("changed")
         autoCapture?.outputTestChanged()
     }
 
@@ -2238,6 +2295,7 @@ class PlaybackService : MediaLibraryService() {
             }
             launch {
                 combine(audioOutputs.outputs, audioOutputs.selectedId, ::Pair).collect { (outputs, _) ->
+                    observeFocusOutputs(outputs)
                     buttonRouting.updateMonitor()
                     syncExplicitOutputIntent()
                     val isPlaying = routeObservationEffects.isAudible()
@@ -2268,6 +2326,7 @@ class PlaybackService : MediaLibraryService() {
 
     private fun bindOutputContinuity() {
         audioTrackRouteMonitor.takeBackEnabled = { headsetTakeBack.automaticTransferEnabled }
+        audioTrackRouteMonitor.focusPolicy = { appliedFocus }
         audioTrackRouteMonitor.playbackSnapshot = {
             player?.let { target ->
                 AudioTrackPlaybackSnapshot(
@@ -2330,6 +2389,7 @@ class PlaybackService : MediaLibraryService() {
             isAudible = routeObservationEffects.isAudible(),
         )
         if (changed) {
+            focusRouteEdge = null
             positionEffects.forgetHeadsetPosition()
             clearOutputTestOnTransfer(player, selection.outputId)
             clearCarContinuity()
@@ -2429,9 +2489,10 @@ class PlaybackService : MediaLibraryService() {
 
     internal fun armEarlyHeadsetTakeBack() {
         val trials = audioTrackRouteMonitor.headsetTrials
-        val endpoint = eligibleEarlyHeadset(trials) ?: return
-        val current = player ?: return
-        val link = carBluetoothWindow.takeBackScope() ?: return
+        if (!trials.active.value.earlyTakeBack) return
+        val current = player?.takeIf { it.isPlaying } ?: return earlyTakeBackSkipped("NotPlayingAtCarLink")
+        val endpoint = eligibleEarlyHeadset(trials) ?: return earlyTakeBackSkipped("NoVerifiedHeadsetAtCarLink")
+        val link = carBluetoothWindow.takeBackScope() ?: return earlyTakeBackSkipped("LinkUnavailable")
         val case = trials.active.value
         val generation = routeOwnership.currentGeneration
         val command = controllerCommandGeneration
@@ -2447,11 +2508,21 @@ class PlaybackService : MediaLibraryService() {
         )
     }
 
+    private fun recordHeadsetOutputCase(phase: String) {
+        audioRouteLab.headsetOutputTest(phase) { audioTrackRouteMonitor.headsetTrialEvidence() }
+    }
+
     private fun eligibleEarlyHeadset(trials: HeadsetOutputTrials): String? {
-        if (!trials.active.value.earlyTakeBack || player?.isPlaying != true) return null
         val heard = routeOwnership.heardRoute ?: return null
         return trials.endpoint?.takeIf { it == heard.outputId && heard.generation == routeOwnership.currentGeneration }
     }
+
+    private fun earlyTakeBackSkipped(reason: String) = logger.info(
+        LogCategory.Playback,
+        "Headset take-back experiment",
+        LogField.Public("stage", "Early"),
+        LogField.Public("outcome", reason),
+    )
 
     private fun trackMovedFromHeadset(endpoint: String) =
         when (val path = audioOutputs.currentTrackObservation()?.path) {
@@ -2695,6 +2766,10 @@ class PlaybackService : MediaLibraryService() {
         )
 
         val edge = carLifecycle.onProjectionBoundary(update)
+        if (!update.initial && edge != CarLifecycleAuthority.ProjectionEdge.None) {
+            focusRouteEdge = clock.elapsed()
+            recordHeadsetOutputCase(edge.name)
+        }
         if (edge == CarLifecycleAuthority.ProjectionEdge.Arrival && ::audioRouteLab.isInitialized) {
             audioRouteLab.outputWrites.mark("ProjectionArrival", null)
         }
@@ -4173,6 +4248,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private companion object {
+        val FOCUS_ROUTE_WINDOW = 6.seconds
         private const val PLAYBACK_PARAMETER_SCALE = 1_000
 
         /** PRODUCT_SPEC PLAY-004 — "at least every five seconds". */

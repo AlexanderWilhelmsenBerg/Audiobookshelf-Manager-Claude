@@ -31,10 +31,11 @@ class SystemRouteExperimentControlsTest {
     @Test
     fun pairedDriveCasesApplyIndividuallyToThePausedBook() {
         val applied = mutableListOf<HeadsetOutputCase>()
+        val selected = mutableListOf<HeadsetOutputCase>()
         compose.setContent {
             var active by remember { mutableStateOf(HeadsetOutputCase.Normal) }
             Column {
-                HeadsetOutputControls(active, enabled = true) {
+                HeadsetOutputControls(active, enabled = true, onSelect = selected::add) {
                     applied += it
                     active = it
                     HeadsetTestResult.Applied
@@ -51,6 +52,7 @@ class SystemRouteExperimentControlsTest {
         )) {
             val count = applied.size
             compose.onNodeWithText(label).performClick()
+            assertEquals(case, selected.last())
             assertEquals(count, applied.size)
             compose.onNodeWithText("Apply to paused book").performClick()
             assertEquals(case, applied.last())

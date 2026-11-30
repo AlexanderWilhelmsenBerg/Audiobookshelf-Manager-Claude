@@ -41,7 +41,7 @@ internal fun CarLabControls(enabled: Boolean, initiallyExpanded: Boolean) {
     if (!expanded) return
     val outputCase by test.outputCase.collectAsStateWithLifecycle()
     Column {
-        HeadsetOutputControls(outputCase, enabled && !status.running, test::applyOutputCase)
+        HeadsetOutputControls(outputCase, enabled && !status.running, test::selectOutputCase, test::applyOutputCase)
         Text("Play your book in the headset, start a run, then start and stop the parked car as usual.")
         TextButton(enabled = enabled, onClick = test::begin) {
             Text(if (status.running) "Start another headset run" else "Start headset route test")
