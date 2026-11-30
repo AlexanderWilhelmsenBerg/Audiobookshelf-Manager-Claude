@@ -529,19 +529,32 @@ class PlaybackService : MediaLibraryService() {
         observeSkipIntervals()
         observeAudioOutputs()
         carProjection.start(scope, ::onCarProjectionUpdate)
-        carBluetoothMonitor = CarBluetoothArrivalMonitor(applicationContext, carBluetoothWindow, logger) {
+        startCarBluetoothObservations()
+        outputDevices.start(scope, DeviceActions())
+        observeBrowseTreeInvalidation()
+        logger.info(LogCategory.Playback, "Playback service started")
+    }
+
+    private fun startCarBluetoothObservations() {
+        headsetTakeBack =
+            createHeadsetTakeBack(applicationContext, clock, audioTrackRouteMonitor.headsetTrials) { message, fields ->
+                autoTraces.log(message, fields = fields + carSnapshotFields())
+            }
+        carBluetoothMonitor = CarBluetoothArrivalMonitor(
+            applicationContext,
+            carBluetoothWindow,
+            logger,
+            onCarMedia = ::protectSpeakerOnCarMedia,
+            watchCarMedia = {
+                audioTrackRouteMonitor.headsetTrials.active.value ==
+                    HeadsetOutputCase.SpeakerProtection500
+            },
+        ) {
             recordAutoConnection("car-bluetooth", confirmed = false)
             recordHeadsetOutputCase("car-link")
             armEarlyHeadsetTakeBack()
             audioTrackRouteMonitor.sampleRouteObservers("car-hands-free-connected")
         }.also(CarBluetoothArrivalMonitor::start)
-        headsetTakeBack =
-            createHeadsetTakeBack(applicationContext, clock, audioTrackRouteMonitor.headsetTrials) { message, fields ->
-                autoTraces.log(message, fields = fields + carSnapshotFields())
-            }
-        outputDevices.start(scope, DeviceActions())
-        observeBrowseTreeInvalidation()
-        logger.info(LogCategory.Playback, "Playback service started")
     }
 
     private fun attachPlayerListeners(exoPlayer: ExoPlayer) {
@@ -585,6 +598,13 @@ class PlaybackService : MediaLibraryService() {
             audioOutputs,
             object : MutedPositionEffects.Source {
                 override fun player(): ExoPlayer? = this@PlaybackService.player
+                override fun headsetFrame(route: AudioTrackObservation) = audioTrackRouteMonitor.headsetFrame(route)
+                override fun onHeadsetCheckpoint(native: Boolean, age: Duration) = logger.info(
+                    LogCategory.Playback,
+                    "Guarded headset resume position frozen",
+                    LogField.Public("source", if (native) "NativePresentation" else "VerifiedCursor"),
+                    LogField.Millis("elapsed", age.inWholeMilliseconds),
+                )
                 override fun context() = MutedPositionEffects.Context(
                     controllerCommandGeneration,
                     mediaItemGeneration,
@@ -2207,6 +2227,10 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun unsupportedHeadsetTest(test: HeadsetOutputCase): HeadsetTestResult? = when {
+        test == HeadsetOutputCase.SpeakerProtection500 &&
+            (!currentPlayerSettings.lockPlayingHeadset || !applicationContext.hasBluetoothIdentityAccess()) ->
+            HeadsetTestResult.SpeakerProtectionUnavailable
+
         test.blockCapture && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q -> HeadsetTestResult.CaptureUnsupported
 
         test.earlyTakeBack && Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM ->
@@ -2482,7 +2506,9 @@ class PlaybackService : MediaLibraryService() {
         headsetPositionSamples = scope.launch {
             while (player === target && target.isPlaying && audioOutputs.positions.guard.endpointId != null) {
                 if (!volumeEffects.isRouteMuted(target)) positionEffects.observeGuardedHeadset(clock.elapsed())
-                delay(HEADSET_POSITION_INTERVAL_MS)
+                delay(
+                    if (carBluetoothWindow.isOpen()) CAR_HEADSET_POSITION_INTERVAL_MS else HEADSET_POSITION_INTERVAL_MS,
+                )
             }
         }
     }
@@ -2506,6 +2532,24 @@ class PlaybackService : MediaLibraryService() {
                 governor.acceptingCommands && sameIntent && samePlayback && sameTest
             }, trackMoved = { trackMovedFromHeadset(endpoint) }),
         )
+    }
+
+    internal fun protectSpeakerOnCarMedia() {
+        val trials = audioTrackRouteMonitor.headsetTrials
+        val current = player ?: return
+        val endpoint = eligibleEarlyHeadset(trials) ?: return
+        val command = controllerCommandGeneration
+        val eligible = {
+            trials.active.value == HeadsetOutputCase.SpeakerProtection500 && currentPlayerSettings.lockPlayingHeadset &&
+                governor.acceptingCommands && player === current && controllerCommandGeneration == command &&
+                eligibleEarlyHeadset(trials) == endpoint && audioOutputs.selectedId.value == endpoint &&
+                carBluetoothWindow.isOpen() && audioMode() == AudioManager.MODE_NORMAL
+        }
+        if (!eligible() || !current.isPlaying) return
+        positionEffects.observeGuardedHeadset(clock.elapsed())
+        audioOutputs.positions.guard.pauseBeforeCarMedia(current, endpoint, eligible) {
+            logger.info(LogCategory.Playback, "Car media speaker protection applied", LogField.Public("stage", "Muted"))
+        }
     }
 
     private fun recordHeadsetOutputCase(phase: String) {
@@ -2532,6 +2576,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
     private fun requestHeadsetTakeBack(target: CarArrivalResumeGate.Target) {
+        if (audioTrackRouteMonitor.headsetTrials.active.value.takeBackOverride == false) return
         val scope = carBluetoothWindow.takeBackScope() ?: return
         val expectedPlayer = player ?: return
         val command = controllerCommandGeneration
@@ -4257,6 +4302,7 @@ class PlaybackService : MediaLibraryService() {
         /** PRODUCT_SPEC PLAY-004 — "at least every five seconds". */
         const val JOURNAL_INTERVAL_MS = 5_000L
         const val HEADSET_POSITION_INTERVAL_MS = 250L
+        const val CAR_HEADSET_POSITION_INTERVAL_MS = 50L
 
         /**
          * PRODUCT_SPEC SYNC-002 — how far from the adopted position the player may land and still count.

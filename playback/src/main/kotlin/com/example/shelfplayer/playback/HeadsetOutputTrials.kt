@@ -21,6 +21,7 @@ enum class HeadsetOutputCase(
     Disconnect1000(pcmOverrideMs = 1_000, takeBackOverride = false),
     ConnectTakeBackOff(pcmOverrideMs = 500, takeBackOverride = false),
     ConnectTakeBackOn(pcmOverrideMs = 500, takeBackOverride = true),
+    SpeakerProtection500(pcmOverrideMs = 500, takeBackOverride = false),
     EarlyTakeBack500(pcmOverrideMs = 500, takeBackOverride = true),
     EarlyTakeBack1000(pcmOverrideMs = 1_000, takeBackOverride = true),
     ;
@@ -36,6 +37,7 @@ enum class HeadsetTestResult {
     CaptureUnsupported,
     TakeBackUnavailable,
     TransferListUnavailable,
+    SpeakerProtectionUnavailable,
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)

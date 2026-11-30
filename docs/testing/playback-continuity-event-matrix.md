@@ -31,5 +31,7 @@ separate requirements before closing playback routing problems.
 | Connect with automatic take-back off or on | Both cases allow normal capture and use 500 ms PCM. Compare time to audible narration on the same headset. |
 | Pause on this output; headset playing, car arrives, then video starts | Keep the verified headset on a route-only loss. Pause for competing audio on the same output, including after a permanent loss. Record the inferred output and the listener result separately. |
 | Early take-back 500 ms and 1,000 ms | Each boundary records the effective case. The full export also distinguishes a chip selection, an Apply result, and an arming outcome. |
+| Same car connects its media profile with Early speaker protection applied | Hands-free alone leaves the headset playing. The identified media link mutes the book before a safety pause. Only the original headset can automatically become audible. Explicit output selection supersedes the guard. |
+| Headset lost while its native presentation clock is advancing | Progress and muted recovery share the last verified frame mapped to book time. A stalled or replaced track cannot advance the checkpoint. Test the spoken sequence and speaker leakage on hardware. |
 
 The paired comparisons and earlier cases are covered in the [headset test procedure](headset-route-test.md#compare-headset-output-settings).

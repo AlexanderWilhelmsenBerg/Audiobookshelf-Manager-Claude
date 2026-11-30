@@ -1,4 +1,8 @@
 <resources>
+    <string name="headset_output_speaker">Biltilkobling · høyttalerbeskyttelse</string>
+    <string name="headset_output_speaker_settings">Demp boka når bilen kobler til for medieavspilling. Fortsett på de bekreftede hodetelefonene. Denne testen bruker 500 ms buffer og lar systemets lydutgang være i fred.</string>
+    <string name="headset_output_speaker_case">Tidlig høyttalerbeskyttelse</string>
+    <string name="headset_output_speaker_unavailable">Slå på låsing av hodetelefoner under avspilling og gi tilgang til enheter i nærheten for å bruke denne testen.</string>
     <string name="headset_output_early">Biltilkobling · tidlig tilbakeføring</string>
     <string name="headset_output_early_settings">Begge testene ser etter første mulighet til å flytte lyden tilbake til hodetelefonene og tillater vanlig lydopptak.</string>
     <string name="headset_output_early_500">Tidlig tilbakeføring · 500 ms</string>

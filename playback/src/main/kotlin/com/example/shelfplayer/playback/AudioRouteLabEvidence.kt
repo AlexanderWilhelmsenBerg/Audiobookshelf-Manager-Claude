@@ -15,6 +15,8 @@ internal object AudioRouteLabEvidence {
         "Playback focus observation" to "focus-observation",
         "Manual audio focus changed" to "focus-observation",
         "Current output focus decision" to "output-focus-decision",
+        "Guarded headset resume position frozen" to "headset-checkpoint",
+        "Car media speaker protection applied" to "car-media-protection",
         "Android Auto connection entry observed" to "connection-entry",
         "Android Auto trace started" to "auto-trace-start",
         "Muted output route observation requested" to "output-observation",

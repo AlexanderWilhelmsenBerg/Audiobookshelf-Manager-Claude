@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioRouting
+import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.os.Build
 import android.os.Handler
@@ -24,6 +25,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.time.Duration.Companion.nanoseconds
 
 /**
  * Generation tokens reject delayed callbacks from a released or replaced AudioTrack. They do not
@@ -192,6 +194,25 @@ internal class AudioTrackRouteMonitor @Inject constructor(
 
     /** Process-local comparison with Android's route prediction. Never export the native port number. */
     fun currentFocusDeviceId(): Int? = readPlayingRoutes { routes, _ -> routes.singleOrNull()?.id }
+
+    /** AudioTimestamp and SystemAppClock.elapsed both use CLOCK_MONOTONIC. */
+    fun headsetFrame(route: AudioTrackObservation): HeadsetFrameTime? {
+        val track = active?.takeIf { isCurrent(it, route.observerEpoch) } ?: return null
+        val frame = runCatching {
+            val timestamp = AudioTimestamp()
+            if (track.getTimestamp(timestamp)) {
+                HeadsetFrameTime(
+                    route.observerEpoch,
+                    timestamp.framePosition,
+                    track.sampleRate,
+                    timestamp.nanoTime.nanoseconds,
+                )
+            } else {
+                null
+            }
+        }.getOrNull()
+        return frame?.takeIf { currentRouteObservation() == route && isCurrent(track, route.observerEpoch) }
+    }
 
     private fun <T> readPlayingRoutes(read: (List<AudioDeviceInfo>, Long) -> T?): T? {
         val token = epoch.nextSnapshot()

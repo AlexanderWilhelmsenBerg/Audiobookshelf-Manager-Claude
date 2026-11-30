@@ -34,6 +34,30 @@ internal class HeadsetRouteGuard(
     private var attachedPlayer: ExoPlayer? = null
     private var attachedListener: Player.Listener? = null
     private var safetyPausePlayer: ExoPlayer? = null
+    private var carMediaMute: PlaybackVolumeEffects.RouteMuteClaim? = null
+
+    /** Keep the early mute through the pause until a guarded Play owns silence or the listener changes output. */
+    fun pauseBeforeCarMedia(target: ExoPlayer, endpoint: String, eligible: () -> Boolean, onMuted: () -> Unit) {
+        fun current() = attachedPlayer === target && endpointId == endpoint && probe == null && target.isPlaying &&
+            eligible()
+        if (carMediaMute != null || !current()) return
+        val mute = volumeEffects.acquireRouteMute(target) ?: return
+        if (!current()) {
+            volumeEffects.releaseRouteMute(mute)
+            return
+        }
+        carMediaMute = mute
+        onMuted()
+        if (carMediaMute === mute) {
+            if (current()) pauseForSafety(target) else releaseCarMediaMute()
+        }
+    }
+
+    private fun releaseCarMediaMute() {
+        val claim = carMediaMute ?: return
+        carMediaMute = null
+        volumeEffects.releaseRouteMute(claim)
+    }
 
     /** Local effect provenance, never a claim about the physical controller that sent a command. */
     fun isPausingForSafety(target: ExoPlayer?): Boolean = target != null && safetyPausePlayer === target
@@ -83,6 +107,7 @@ internal class HeadsetRouteGuard(
         val previousListener = attachedListener
         attachedListener = null
         attachedPlayer = null
+        releaseCarMediaMute()
         if (previousListener != null) previousPlayer?.removeListener(previousListener)
     }
 
@@ -173,8 +198,10 @@ internal class HeadsetRouteGuard(
     private var probe: Probe? = null
 
     fun protect(id: String) {
+        val changed = endpointId != id
         endpointId = id
         endpointMissing = false
+        if (changed) releaseCarMediaMute()
     }
 
     fun markMissing(): Boolean {
@@ -195,6 +222,7 @@ internal class HeadsetRouteGuard(
     fun clearOwnership() {
         endpointId = null
         endpointMissing = false
+        releaseCarMediaMute()
     }
 
     fun beginProbe(
@@ -218,6 +246,7 @@ internal class HeadsetRouteGuard(
             if (probe === active) cancelProbe(active) else volumeEffects.releaseRouteMute(claim)
             return false
         }
+        releaseCarMediaMute()
         armStartupTimeout(active)
         if (remaining != null) {
             active.eligibilityTimeout = scope.launch(playerDispatcher) {
@@ -271,6 +300,7 @@ internal class HeadsetRouteGuard(
             if (claim == null || !ownsReservation(active) || !publish(active)) return false
             if (!ownsReservation(active)) return false
             active.muteClaim = claim
+            releaseCarMediaMute()
             armStartupTimeout(active)
             accepted = true
             return true

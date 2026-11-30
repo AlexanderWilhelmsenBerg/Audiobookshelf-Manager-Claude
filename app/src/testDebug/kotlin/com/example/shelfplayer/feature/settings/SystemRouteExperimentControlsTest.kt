@@ -1,15 +1,19 @@
 package com.example.shelfplayer.feature.settings
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.example.shelfplayer.playback.HeadsetOutputCase
 import com.example.shelfplayer.playback.HeadsetTestResult
 import com.example.shelfplayer.playback.SystemRouteExperimentState
@@ -34,7 +38,7 @@ class SystemRouteExperimentControlsTest {
         val selected = mutableListOf<HeadsetOutputCase>()
         compose.setContent {
             var active by remember { mutableStateOf(HeadsetOutputCase.Normal) }
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 HeadsetOutputControls(active, enabled = true, onSelect = selected::add) {
                     applied += it
                     active = it
@@ -49,12 +53,13 @@ class SystemRouteExperimentControlsTest {
             "Take-back on" to HeadsetOutputCase.ConnectTakeBackOn,
             "Early take-back · 500 ms" to HeadsetOutputCase.EarlyTakeBack500,
             "Early take-back · 1,000 ms" to HeadsetOutputCase.EarlyTakeBack1000,
+            "Early speaker protection" to HeadsetOutputCase.SpeakerProtection500,
         )) {
             val count = applied.size
-            compose.onNodeWithText(label).performClick()
+            compose.onNodeWithText(label).performScrollTo().performClick()
             assertEquals(case, selected.last())
             assertEquals(count, applied.size)
-            compose.onNodeWithText("Apply to paused book").performClick()
+            compose.onNodeWithText("Apply to paused book").performScrollTo().performClick()
             assertEquals(case, applied.last())
             compose.onNodeWithText("Active output test · $label").assertExists()
         }

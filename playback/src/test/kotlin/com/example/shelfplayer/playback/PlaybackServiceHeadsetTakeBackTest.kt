@@ -99,6 +99,53 @@ class PlaybackServiceHeadsetTakeBackTest {
     }
 
     @Test
+    fun `car media protection mutes before pause and never selects a new output`() = runTest {
+        PlaybackServiceCommandContinuityFixture(this, seedActualPlayback = true).use { f ->
+            val recorder = start(f)
+            val trials = f.service.audioTrackRouteMonitor.headsetTrials
+            val before = f.rawPlayCalls
+            trials.select(HeadsetOutputCase.SpeakerProtection500, f.endpointId)
+            f.service.protectSpeakerOnCarMedia()
+            assertTrue(f.player.playWhenReady)
+            f.service.carBluetoothWindow.onCarHandsFreeConnected("car")
+            assertTrue(f.player.playWhenReady)
+            f.service.protectSpeakerOnCarMedia()
+            assertFalse(f.player.playWhenReady)
+            assertEquals(0f, f.player.volume)
+            assertEquals(before, f.rawPlayCalls)
+            assertNull(recorder.early)
+            assertEquals(0, recorder.displaced)
+            f.removeHeadsetFromInventory()
+            runCurrent()
+            assertEquals(0f, f.player.volume)
+            f.returnMeasuredHeadset()
+            settle()
+            assertEquals(f.endpointId, f.routerGuardId())
+            assertTrue(f.player.playWhenReady)
+            f.observeAudibleServiceRoute()
+            assertFalse(f.isRouteMuted())
+            assertEquals(before + 1, f.rawPlayCalls)
+        }
+    }
+
+    @Test
+    fun `listener Pause during early speaker protection cancels automatic recovery`() = runTest {
+        PlaybackServiceCommandContinuityFixture(this, seedActualPlayback = true).use { f ->
+            start(f)
+            val before = f.rawPlayCalls
+            f.service.audioTrackRouteMonitor.headsetTrials.select(HeadsetOutputCase.SpeakerProtection500, f.endpointId)
+            f.service.carBluetoothWindow.onCarHandsFreeConnected("car")
+            f.service.protectSpeakerOnCarMedia()
+            assertFalse(f.player.playWhenReady)
+            assertNull(f.forwarding.handleSetPlayWhenReady(false).get())
+            f.returnMeasuredHeadset()
+            settle()
+            assertFalse(f.player.playWhenReady)
+            assertEquals(before, f.rawPlayCalls)
+        }
+    }
+
+    @Test
     fun `safety pause inside the car window asks for one take-back`() = runTest {
         PlaybackServiceCommandContinuityFixture(this, seedActualPlayback = true).use { f ->
             val takeBack = start(f)

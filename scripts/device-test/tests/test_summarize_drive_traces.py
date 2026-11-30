@@ -17,6 +17,21 @@ S = drive.SECOND
 
 
 class DriveSummaryTest(unittest.TestCase):
+    def test_speaker_trial_and_checkpoint_source_survive_drive_cleanup(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            rows = [dict(atUtc=drive.stamp(T+i), event=kind, details=value)
+                    for i, (kind, value) in enumerate([
+                        ("car-bluetooth-window", ""), ("headset-output-test", "case=SpeakerProtection500"),
+                        ("car-media-protection", "stage=Muted"), ("headset-checkpoint", "source=NativePresentation"),
+                        ("headset-checkpoint", "source=private")])]
+            (folder / "bookwave-drive.json").write_text(json.dumps({"attempts": [{"attempt": 1,
+                "startedAtUtc": drive.stamp(T), "events": rows}]}))
+            events, _, cases, *_ = drive.app_events(folder)
+            self.assertIn("SpeakerProtection500", cases.values())
+            self.assertEqual(["car-media-protection:Muted", "headset-checkpoint:NativePresentation"],
+                             [label for _, label in events])
+
     def test_rejected_early_choice_is_not_the_effective_case_at_car_link(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)

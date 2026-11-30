@@ -24,7 +24,7 @@ OUTCOMES = set("Armed Transferable Requested Selected Failed TimedOut Unavailabl
                "Disabled TrackReturned StreamStopped StreamReturned NotPlayingAtCarLink NoVerifiedHeadsetAtCarLink "
                "LinkUnavailable".split())
 CASES = set("Normal CaptureBlocked ShortBuffer Combined Disconnect500 Disconnect1000 ConnectTakeBackOff "
-            "ConnectTakeBackOn EarlyTakeBack500 EarlyTakeBack1000".split())
+            "ConnectTakeBackOn EarlyTakeBack500 EarlyTakeBack1000 SpeakerProtection500".split())
 
 
 def utc(value):
@@ -70,6 +70,10 @@ def app_events(folder):
             sync.add((t, "acl"))
         elif name == "headset-output-test" and f.get("case") in CASES:
             cases[t] = f["case"]
+        elif name == "headset-checkpoint" and f.get("source") in {"NativePresentation", "VerifiedCursor"}:
+            events.add((t, "headset-checkpoint:" + f["source"]))
+        elif name == "car-media-protection" and f.get("stage") == "Muted":
+            events.add((t, "car-media-protection:Muted"))
         elif name == "output-focus-decision" and f.get("outcome") in {"Pause", "Keep"}:
             if f.get("focusEvidence") in {"Same", "Different", "Call", "Unknown", "NoneVisible"}:
                 events.add((t, "focus:" + f["outcome"] + ":" + f["focusEvidence"]))
@@ -122,7 +126,7 @@ def app_events(folder):
                 result = choice.get("result", "")
                 if t is not None and requested in CASES and active in CASES and action in {"selected", "apply"}:
                     if result in {"", "Applied", "PauseFirst", "PlayHeadsetFirst", "CaptureUnsupported",
-                                  "TakeBackUnavailable", "TransferListUnavailable"}:
+                                  "TakeBackUnavailable", "TransferListUnavailable", "SpeakerProtectionUnavailable"}:
                         choices.add((t, action, requested, active, result))
             for run in suite.get("runs", []):
                 start, end = utc(run.get("startUtc")), utc(run.get("endUtc") or run.get("lastObservedUtc"))

@@ -35,6 +35,18 @@ measured output. `Unknown` means competing audio was visible but its route could
 
 ### Compare headset output settings
 
+For the connection pause, compare **Take-back off** with **Early speaker protection** using the
+same numbered passage. Both use a 500 ms buffer and leave the phone-wide output alone. Turn on
+**Lock headset while playing** and grant Nearby devices in BookWave. Play on the headset, pause,
+select and apply the case, then resume and start the parked car. Listen for any narration on the
+phone, any repeated or missing number, and the first number heard on the headset after recovery.
+Try an explicit Pause during the interruption and then an explicit Play in the car.
+
+The drive JSON records `car-media-protection` when the media connection triggers the early mute.
+`headset-checkpoint` shows `source=NativePresentation` or `source=VerifiedCursor` and the age
+of the chosen evidence. Both cases use the updated resume calculation. A media handoff can still
+interrupt Bluetooth delivery. Hands-free connection alone does not trigger early muting.
+
 Finish any previous run and pause the book with the verified headset still connected. Choose one
 case and tap **Apply to paused book**. Check the active test label, press Play, listen for narration
 in the headset, then tap **Start headset route test**. Repeat with the same book and headset.

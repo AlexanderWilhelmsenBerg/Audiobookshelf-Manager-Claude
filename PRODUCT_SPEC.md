@@ -458,7 +458,12 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
   run records the native track's preferred and routed outputs with a shared clock and temporary aliases.
   Two changes observed together have unknown order.
 - A guarded headset safety pause holds a recent book position observed while that exact headset
-  was playing. Pause-time progress and the muted same-headset return share the position. A stale
+  was playing. Prefer advancing presentation timestamps from that same native track. If timing is
+  unavailable or inconsistent, use the last verified book cursor. Both belong to the same book,
+  profile and playback intent. The debug speaker-protection comparison mutes only BookWave when
+  the same hands-free car connects its media profile. Only proof of the original headset permits
+  automatic audible recovery. Connecting a car does not select a new BookWave destination.
+  Pause-time progress and the muted same-headset return share the position. A stale
   observation or a different command, book, profile, player or selected route cannot supply it.
   A debug comparison can independently block capture of BookWave audio and request a 250 ms PCM
   buffer for a paused headset test. For a disconnect comparison, offer 500 ms and 1,000 ms PCM
@@ -469,7 +474,7 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
   Android offering the route, BookWave requesting it, native track verification, and the matching
   headset's A2DP stream restarting as distinct events in the drive and manual test exports. The selected case
   overrides the saved take-back preference for the test. Daily playback defaults to normal capture
-  and Media3 buffering.
+  and Media3 buffering. Phone-wide automatic headset take-back is off unless explicitly enabled.
 - An internal route-safety pause of verified active headset playback may authorize one silent recovery
   of that exact trusted headset. Allow up to five seconds when the pause follows a recent trusted Auto
   arrival for that headset or a recent car-class hands-free connection in normal audio mode. Use two

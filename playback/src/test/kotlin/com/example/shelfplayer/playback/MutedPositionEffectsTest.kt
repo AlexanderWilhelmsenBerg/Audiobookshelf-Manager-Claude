@@ -216,6 +216,7 @@ class MutedPositionEffectsTest {
         val outputId: String = endpoints.single { it.platformId == headset.id }.id
         val speakerId: String = endpoints.single { it.platformId == speaker.id }.id
         var rawPosition = 12_000L
+        var nativeTime: HeadsetFrameTime? = null
         var volume = 1f
         var playWhenReady = true
         var playbackState = Player.STATE_READY
@@ -255,6 +256,8 @@ class MutedPositionEffectsTest {
                 "removeListener" -> playbackListeners.remove(args!![0] as Player.Listener).let { null }
 
                 "getCurrentPosition" -> rawPosition
+
+                "getSkipSilenceEnabled" -> false
 
                 "getCurrentMediaItem" -> item
 
@@ -331,6 +334,7 @@ class MutedPositionEffectsTest {
             router,
             object : MutedPositionEffects.Source {
                 override fun player() = current
+                override fun headsetFrame(route: AudioTrackObservation) = nativeTime
                 override fun context() = MutedPositionEffects.Context(command, itemGeneration, profileGeneration)
             },
         )

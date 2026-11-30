@@ -19,6 +19,28 @@ import kotlin.time.Duration
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class CarBluetoothArrivalMonitorTest {
+    @Test
+    fun `only the connected media profile of the same hands-free car triggers protection once`() {
+        var triggers = 0
+        val receiver = CarBluetoothArrivalMonitor(
+            RuntimeEnvironment.getApplication(),
+            window,
+            object : Logger {
+                override fun log(event: LogEvent) = Unit
+            },
+            onCarMedia = { triggers++ },
+        )
+        receiver.onMediaChanged(true, BluetoothProfile.STATE_CONNECTED, "car")
+        receiver.onHandsFreeChanged(true, BluetoothProfile.STATE_CONNECTED, CAR, "car")
+        receiver.onMediaChanged(true, BluetoothProfile.STATE_CONNECTING, "car")
+        receiver.onMediaChanged(true, BluetoothProfile.STATE_CONNECTED, "headset")
+        receiver.onMediaChanged(false, BluetoothProfile.STATE_CONNECTED, "car")
+        assertEquals(0, triggers)
+        receiver.onMediaChanged(true, BluetoothProfile.STATE_CONNECTED, "car")
+        receiver.onMediaChanged(true, BluetoothProfile.STATE_CONNECTED, "car")
+        assertEquals(1, triggers)
+    }
+
     private val window = CarBluetoothArrivalWindow { Duration.ZERO }
     private val logged = mutableListOf<LogEvent>()
     private val monitor = CarBluetoothArrivalMonitor(

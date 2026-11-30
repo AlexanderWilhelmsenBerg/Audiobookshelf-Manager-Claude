@@ -438,6 +438,13 @@ with visible physical-key cues and BookWave theming. [Implementation/acceptance 
 
 ## PD-009 — Optional Bluetooth identity and bounded Auto continuity
 
+**2026-11-30 headset preference and speaker protection.** Keep the verified playing headset as
+BookWave’s preferred output. A listener Play or an explicit output choice can select a different
+destination. Android can override a per-track preference. Phone-wide take-back is an opt-in debug
+experiment. The early speaker-protection case keeps system take-back off and mutes BookWave
+when the same car connects its media profile. Recovery uses the most recent reliable headset
+presentation timestamp and falls back to the verified book cursor. Physical acceptance is pending.
+
 **2026-11-30 owner refinement.** Offer **Pause on this output** alongside the existing focus choices. With a
 book playing in the headset, starting another app on the headset should pause the book. Connecting Android Auto
 alone should leave the book there. A listener Play or explicit output command can choose a new destination.

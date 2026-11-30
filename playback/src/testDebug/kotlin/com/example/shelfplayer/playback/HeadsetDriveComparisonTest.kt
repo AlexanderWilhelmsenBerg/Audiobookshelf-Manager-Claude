@@ -17,6 +17,7 @@ class HeadsetDriveComparisonTest {
         val context: Context = RuntimeEnvironment.getApplication()
         val trials = HeadsetOutputTrials()
         val takeBack = createHeadsetTakeBack(context, TestAppClock(), trials) { _, _ -> }
+        assertEquals(false, takeBack.automaticTransferEnabled)
         for (saved in listOf(false, true)) {
             AutomaticHeadsetTakeBackSetting.setEnabled(context, saved)
             for ((case, expected) in listOf(
@@ -24,6 +25,7 @@ class HeadsetDriveComparisonTest {
                 HeadsetOutputCase.ConnectTakeBackOn to true,
                 HeadsetOutputCase.Disconnect1000 to false,
                 HeadsetOutputCase.ConnectTakeBackOff to false,
+                HeadsetOutputCase.SpeakerProtection500 to false,
                 HeadsetOutputCase.Normal to saved,
             )) {
                 trials.select(case, "fixture")
