@@ -39,6 +39,12 @@ class CarBluetoothArrivalMonitorTest {
         receiver.onMediaChanged(true, BluetoothProfile.STATE_CONNECTED, "car")
         receiver.onMediaChanged(true, BluetoothProfile.STATE_CONNECTED, "car")
         assertEquals(1, triggers)
+        receiver.onHandsFreeChanged(true, BluetoothProfile.STATE_DISCONNECTED, CAR, "car")
+        receiver.onMediaChanged(true, BluetoothProfile.STATE_CONNECTED, "car")
+        assertEquals(1, triggers)
+        receiver.onHandsFreeChanged(true, BluetoothProfile.STATE_CONNECTED, CAR, "car")
+        receiver.onMediaChanged(true, BluetoothProfile.STATE_CONNECTED, "car")
+        assertEquals(2, triggers)
     }
 
     private val window = CarBluetoothArrivalWindow { Duration.ZERO }

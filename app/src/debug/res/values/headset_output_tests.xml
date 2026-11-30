@@ -1,6 +1,6 @@
 <resources>
     <string name="headset_output_speaker">Car connection · speaker protection</string>
-    <string name="headset_output_speaker_settings">Mute the book when the car connects for media. Resume on the verified headset. This case uses a 500 ms buffer and leaves the system output alone.</string>
+    <string name="headset_output_speaker_settings">Mute the book when the car connects for Bluetooth audio. Resume on the verified headset. This case uses a 500 ms buffer and leaves Android in control of the phone output.</string>
     <string name="headset_output_speaker_case">Early speaker protection</string>
     <string name="headset_output_speaker_unavailable">Turn on Lock headset while playing and allow Nearby devices to use this case.</string>
     <string name="headset_output_early">Car connection · early headset take-back</string>

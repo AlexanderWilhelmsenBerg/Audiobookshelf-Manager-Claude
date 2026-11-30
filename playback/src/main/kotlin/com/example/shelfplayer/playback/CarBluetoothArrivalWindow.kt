@@ -24,7 +24,6 @@ internal class CarBluetoothArrivalWindow(private val now: () -> Duration) {
 
     /** [peerKey] is a process-private correlation token; it is compared, never logged or stored elsewhere. */
     fun onCarHandsFreeConnected(peerKey: String?) {
-        if (peerKey != null && current()?.peer == peerKey) return
         link = Link(now(), peerKey)
     }
 
