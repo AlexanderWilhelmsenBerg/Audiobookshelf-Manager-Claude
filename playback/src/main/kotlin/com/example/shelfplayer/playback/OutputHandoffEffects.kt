@@ -13,9 +13,11 @@ internal class OutputHandoffEffects(private val source: Source) {
         val guard: HeadsetRouteGuard
         val preferences: RoutePreferenceEffects
         val positions: PositionCheckpointEffects?
+        val selectedId: String?
         fun player(): ExoPlayer?
         fun observation(): AudioTrackObservation?
         fun endpointRoutes(): Set<String>?
+        fun isLiveEndpoint(id: String): Boolean
         fun stage(probe: HeadsetRouteGuard.Probe, stage: OutputTransferStage)
         fun targets(): OutputProofTargets
         fun selected(selection: OutputIntentOwner.Selection)
@@ -55,12 +57,45 @@ internal class OutputHandoffEffects(private val source: Source) {
 
     /** A physical effect epoch may be retired without changing listener intent. Fail closed in that scope. */
     fun invalidate(probe: HeadsetRouteGuard.Probe) {
+        if (probe.sameOutputResume) {
+            if (source.player() === probe.player && probe.player.playWhenReady &&
+                source.guard.pauseForSafety(probe.player)
+            ) {
+                source.positions?.restorePausedProbe(probe)
+            }
+            return
+        }
         val claim = claimOf(probe) ?: return
         val current = source.owner.state.value
         val stillOwned = current.selection == claim.request.selection &&
             current.transfer?.request == claim.request && current.activeBookGeneration == claim.request.bookGeneration
         if (stillOwned && playbackMatches(claim) && claim.player.playWhenReady) {
             source.guard.pauseForSafety(claim.player)
+        }
+    }
+
+    fun canResumeOnSameOutput(expected: ExoPlayer, id: String): Boolean {
+        val intent = source.owner.state.value
+        return source.player() === expected && source.isLiveEndpoint(id) &&
+            source.selectedId?.let { it == id } != false &&
+            intent.selection?.outputId?.let { it == id } != false &&
+            source.guard.endpointId?.let { it == id } != false &&
+            intent.lock?.outputId?.let { it == id } != false
+    }
+
+    /** Prove the original route with the track muted, leaving the native preference and listener intent alone. */
+    fun prepareSameOutputResume(expected: ExoPlayer, id: String, canCommit: () -> Boolean): Boolean =
+        canResumeOnSameOutput(expected, id) && source.guard.beginProbe(
+            id,
+            expected,
+            source.preferences.snapshot(),
+            canCommit = canCommit,
+            sameOutputResume = true,
+        )
+
+    fun cancelSameOutputResume(canCommit: () -> Boolean) {
+        source.guard.currentProbe?.takeIf { it.sameOutputResume && it.canCommit === canCommit }?.let {
+            source.guard.cancelProbe(it)
         }
     }
 

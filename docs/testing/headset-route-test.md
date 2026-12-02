@@ -20,15 +20,18 @@ same controls.
 With the book paused, open **Settings → Playback → Audio focus** and select **Pause on this output**.
 Keep the usual headset and car settings for all runs.
 
-1. Play the book in the headset, then play a YouTube video through the same headset. The book should pause.
-   Stop the video and press Play in BookWave to resume.
+1. Play the book in the headset, then trigger a short spoken prompt or play a video through the same headset.
+   The book should pause. End the competing audio and listen for the book to continue on the same headset.
+   Repeat while issuing an explicit Pause or disconnecting the headset during the interruption. In those
+   cases the book should stay paused.
 2. Start the parked car while you hear the book. If the headset stays available, narration should stay there.
    With the car still connected, try the same headset video again. A later competing player must still pause
    the book even if Android already took permanent focus during connection.
 3. On a separate run, disconnect the headset that is playing. Check that the book pauses without using the
    phone speaker. Record your listening result and keep system tracing on through car disconnect if comparing gaps.
 
-The drive and full exports can contain `output-focus-decision` with `outcome=Pause` or `Keep`.
+The drive and full exports can contain `output-focus-decision` showing Pause, Keep, ResumeRequested or
+ResumeRefused. ResumeRequested records an accepted muted start. The track proof records when it becomes audible.
 `Same` and `Different` compare Android's predicted routes for anonymous active audio against BookWave's
 measured output. `Unknown` means competing audio was visible but its route could not be compared.
 `NoneVisible` describes a focus change without a visible competing player. `Call` includes communication mode.

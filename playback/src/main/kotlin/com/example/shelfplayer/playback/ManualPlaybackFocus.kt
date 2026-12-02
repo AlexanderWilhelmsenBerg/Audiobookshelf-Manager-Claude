@@ -10,7 +10,7 @@ import com.example.shelfplayer.core.common.log.LogField
 import com.example.shelfplayer.core.common.log.Logger
 import com.example.shelfplayer.core.common.log.info
 
-/** Only explicit Play requests focus. The selected policy receives callbacks for this request alone. */
+/** A Play or an authorized resume may request focus. The policy receives callbacks for this request alone. */
 internal class ManualPlaybackFocus(
     private val audio: AudioManager?,
     private val logger: Logger,
@@ -20,8 +20,9 @@ internal class ManualPlaybackFocus(
     private var request: AudioFocusRequest? = null
     private var generation = 0L
 
-    fun play(explicit: Boolean): Boolean {
-        if (!explicit) return request != null
+    fun play(explicit: Boolean): Boolean = if (explicit) requestFocus() else request != null
+
+    fun requestFocus(): Boolean {
         val manager = audio ?: return false
         release()
         val expectedGeneration = generation

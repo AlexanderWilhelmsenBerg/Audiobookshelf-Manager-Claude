@@ -74,7 +74,7 @@ def app_events(folder):
             events.add((t, "headset-checkpoint:" + f["source"]))
         elif name == "car-media-protection" and f.get("stage") == "Muted":
             events.add((t, "car-media-protection:Muted"))
-        elif name == "output-focus-decision" and f.get("outcome") in {"Pause", "Keep"}:
+        elif name == "output-focus-decision" and f.get("outcome") in {"Pause", "Keep", "ResumeRequested", "ResumeRefused"}:
             if f.get("focusEvidence") in {"Same", "Different", "Call", "Unknown", "NoneVisible"}:
                 events.add((t, "focus:" + f["outcome"] + ":" + f["focusEvidence"]))
         elif name in {"headset-interrupted", "headset-playing", "audio-output-flush", "audio-sink-flush",

@@ -666,7 +666,7 @@
     <string name="settings_focus_duck">Keep playing, quietly</string>
     <string name="settings_focus_ignore">Ignore focus loss</string>
     <string name="settings_focus_current_output">Pause on this output</string>
-    <string name="settings_focus_current_output_hint">Applies while paused. BookWave pauses for calls and competing audio on this output. A car or headset connecting can leave your book playing. Press Play to resume.</string>
+    <string name="settings_focus_current_output_hint">Applies while paused. BookWave pauses for calls and other audio on this output. When the interruption ends, it can resume on the same verified output. Audio on a different output can continue.</string>
     <string name="settings_lock_playing_headset">Lock headset while playing</string>
     <string name="settings_lock_playing_headset_hint">Keep the current headset during playback. Pause and press Play to follow a headset Android has selected.</string>
     <string name="settings_focus_ignore_hint">Applies while paused. BookWave requests focus on Play and keeps playing when focus is lost if Android permits it.</string>

@@ -296,24 +296,33 @@ class PlaybackService : MediaLibraryService() {
     private var focusPausedPlayer: ExoPlayer? = null
     private var focusRouteEdge: Duration? = null
     private var focusOutputs: Set<String>? = null
-    private val outputFocus by lazy(LazyThreadSafetyMode.NONE) {
-        val handler = Handler(Looper.getMainLooper())
-        val evidence = FocusOutputEvidence(
+    private val focusOutputEvidence by lazy(LazyThreadSafetyMode.NONE) {
+        FocusOutputEvidence(
             getSystemService(AudioManager::class.java),
-            handler,
-            { audioTrackRouteMonitor.currentFocusDeviceId() },
-            { player?.isPlaying == true },
+            Handler(Looper.getMainLooper()),
+            { player?.let { it.playWhenReady && it.isPlaying } == true },
         )
-        CurrentOutputFocus(handler, evidence::read, ::protectedFocusTransition, evidence::observe, { outcome, other ->
-            logger.info(
-                LogCategory.Playback,
-                "Current output focus decision",
-                LogField.Public("outcome", outcome),
-                LogField.Public("focusEvidence", other.name),
-            )
-        }, ::pauseForOutputFocus)
     }
-    private val manualFocus by lazy(LazyThreadSafetyMode.NONE) {
+    private val outputFocus: CurrentOutputFocus by lazy(LazyThreadSafetyMode.NONE) {
+        CurrentOutputFocus(
+            Handler(Looper.getMainLooper()),
+            ::playingFocusOutput,
+            focusOutputEvidence::read,
+            ::protectedFocusTransition,
+            focusOutputEvidence::observe,
+            { outcome, other ->
+                logger.info(
+                    LogCategory.Playback,
+                    "Current output focus decision",
+                    LogField.Public("outcome", outcome),
+                    LogField.Public("focusEvidence", other.name),
+                )
+            },
+            ::pauseForOutputFocus,
+            { manualFocus.release() },
+        )
+    }
+    private val manualFocus: ManualPlaybackFocus by lazy(LazyThreadSafetyMode.NONE) {
         ManualPlaybackFocus(getSystemService(AudioManager::class.java), logger, changed = {
             if (appliedFocus == FocusBehaviour.CurrentOutput) outputFocus.changed(it)
         }, released = { if (appliedFocus == FocusBehaviour.CurrentOutput) outputFocus.clear() })
@@ -342,7 +351,7 @@ class PlaybackService : MediaLibraryService() {
     private var pendingRecoveryRetry: Job? = null
 
     /** One synchronous gate for every service-owned raw prepare/Play activation. */
-    internal val playbackCommandEffects: PlaybackCommands by lazy(LazyThreadSafetyMode.NONE) {
+    internal val playbackCommandEffects: PlaybackCommandEffects by lazy(LazyThreadSafetyMode.NONE) {
         PlaybackCommandEffects(
             currentPlayer = { player },
             itemGeneration = { mediaItemGeneration },
@@ -1077,12 +1086,13 @@ class PlaybackService : MediaLibraryService() {
 
     private fun protectedFocusTransition(): Boolean {
         val held =
-            audioOutputs.positions.guard.endpointId != null || audioTrackRouteMonitor.currentFocusDeviceId() != null
+            audioOutputs.positions.guard.endpointId != null || playingFocusOutput() != null
         val recentEdge = focusRouteEdge?.let { clock.elapsed() - it in Duration.ZERO..<FOCUS_ROUTE_WINDOW } == true
         return held && (carBluetoothWindow.isOpen() || recentEdge)
     }
 
     private fun observeFocusOutputs(outputs: List<AudioOutput>) {
+        if (appliedFocus == FocusBehaviour.CurrentOutput) outputFocus.checkResume()
         val endpoints = outputs.filter { it.isHeadsetCandidate }.mapTo(mutableSetOf()) { it.id }
         val previous = focusOutputs
         focusOutputs = endpoints
@@ -1091,16 +1101,68 @@ class PlaybackService : MediaLibraryService() {
         if (endpoints.any { it != held && it !in previous }) focusRouteEdge = clock.elapsed()
     }
 
-    private fun pauseForOutputFocus() {
-        val current = player ?: return
-        if (!governor.invalidate(ResumeInvalidation.Pause)) return
-        manualFocus.release()
+    private fun playingFocusOutput(): FocusOutput? =
+        if (::audioTrackRouteMonitor.isInitialized) audioTrackRouteMonitor.currentFocusOutput() else null
+
+    private fun cancelOutputFocusResume() {
+        if (appliedFocus == FocusBehaviour.CurrentOutput) outputFocus.cancelResume()
+    }
+
+    private fun pauseForOutputFocus(output: FocusOutput?): CurrentOutputFocus.Resume? {
+        val current = player ?: return null
+        if (!current.playWhenReady || !governor.invalidate(ResumeInvalidation.Pause)) return null
+        val resume = output?.takeIf { routeObservationEffects.isAudible(current) }
+            ?.let { resumeAfterOutputFocus(current, it) }
+        if (resume == null) manualFocus.release()
         autoCapture?.interrupted("outputFocusLoss")
-        if (current.playWhenReady) {
-            focusPausedPlayer = current
-            current.pause()
+        focusPausedPlayer = current
+        current.pause()
+        return resume
+    }
+
+    private fun resumeAfterOutputFocus(current: ExoPlayer, output: FocusOutput): CurrentOutputFocus.Resume? {
+        val endpoint = output.endpointId ?: return null
+        if (!audioOutputs.handoffs.canResumeOnSameOutput(current, endpoint)) return null
+        val authority = positionEffects.authority()
+        val selection = audioOutputs.explicitSelection.value
+        val generation = routeOwnership.currentGeneration
+        fun ownsPause() = governor.acceptingCommands && player === current &&
+            currentPlayerSettings.focusBehaviour == FocusBehaviour.CurrentOutput &&
+            positionEffects.authority() == authority && audioOutputs.explicitSelection.value == selection &&
+            routeOwnership.currentGeneration == generation
+        fun canResume() = ownsPause() && !current.playWhenReady &&
+            current.playbackState != Player.STATE_IDLE && current.playbackState != Player.STATE_ENDED &&
+            audioOutputs.handoffs.canResumeOnSameOutput(current, endpoint)
+        return CurrentOutputFocus.Resume(::canResume) { reacquire ->
+            resumeOnFocusReturn(current, output.deviceId, endpoint, reacquire, ::ownsPause, ::canResume)
         }
     }
+
+    private fun resumeOnFocusReturn(
+        current: ExoPlayer,
+        previousDevice: Int,
+        endpoint: String,
+        reacquire: Boolean,
+        ownsPause: () -> Boolean,
+        canResume: () -> Boolean,
+    ): Boolean {
+        val canCommit = {
+            val competing = focusOutputEvidence.read(playingFocusOutput()?.deviceId ?: previousDevice)
+            ownsPause() && (competing == CompetingOutput.NoneVisible || competing == CompetingOutput.Different)
+        }
+        val ready = canResume() && (!reacquire || reacquireFocusOnQuietOutput(previousDevice))
+        val started = ready && playbackCommandEffects.resumeOnSameOutput(current, canResume) {
+            audioOutputs.handoffs.prepareSameOutputResume(current, endpoint, canCommit)
+        }
+        if (!started) {
+            audioOutputs.handoffs.cancelSameOutputResume(canCommit)
+            if (ownsPause() && !current.playWhenReady) manualFocus.release()
+        }
+        return started
+    }
+
+    private fun reacquireFocusOnQuietOutput(device: Int): Boolean =
+        focusOutputEvidence.read(device) == CompetingOutput.NoneVisible && manualFocus.requestFocus()
 
     private fun authorizeManualFocusPlay(command: Long) {
         if (appliedFocus.manual && controllerCommandGeneration == command) focusPlayCommand = command
@@ -1119,6 +1181,7 @@ class PlaybackService : MediaLibraryService() {
                 override fun player() = this@PlaybackService.player
                 override fun authority() = positionEffects.authority()
                 override fun advanceCommand() {
+                    cancelOutputFocusResume()
                     positionEffects.forgetHeadsetPosition()
                     controllerCommandGeneration += 1
                 }
@@ -1130,7 +1193,10 @@ class PlaybackService : MediaLibraryService() {
                 override fun clearButtonInput() = buttonRouting.clear()
                 override fun invalidateResume(origin: ResumeInvalidation) = resumeFreshness.invalidate(origin)
                 override fun invalidateSleep(origin: ResumeInvalidation) = sleepTimer.onResumeInvalidation(origin)
-                override fun transportIntent() = sleepTimer.onControllerTransportIntent()
+                override fun transportIntent() {
+                    cancelOutputFocusResume()
+                    sleepTimer.onControllerTransportIntent()
+                }
                 override fun stopped() {
                     if (appliedFocus.manual) manualFocus.release()
                     audioOutputs.outputIntentOwner.onPlaybackStopped()
@@ -1928,6 +1994,7 @@ class PlaybackService : MediaLibraryService() {
             val focusPause = focusPausedPlayer != null && focusPausedPlayer === player && !playWhenReady
             focusPausedPlayer = null
             val routeSafetyPause = !focusPause && !playWhenReady && audioOutputs.isRouteSafetyPause(player)
+            if (!playWhenReady && !focusPause) cancelOutputFocusResume()
             val input = PlaybackTransportInput.interpret(
                 playWhenReady,
                 reason,
@@ -1954,6 +2021,7 @@ class PlaybackService : MediaLibraryService() {
          * History sampler. Chapter lists remain in-process rather than duplicated in MediaItem extras.
          */
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            cancelOutputFocusResume()
             if (mediaItem == null && appliedFocus.manual) manualFocus.release()
             autoCapture?.intentReset()
             positionEffects.retireForItemTransition()
@@ -2096,6 +2164,7 @@ class PlaybackService : MediaLibraryService() {
          * bounded.
          */
         override fun onPlayerError(error: PlaybackException) {
+            cancelOutputFocusResume()
             if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED) decoderFailedPlayer = player
             pendingRecoveryRetry?.cancel()
             val retryIn = recovery.onError(error)
@@ -2399,6 +2468,7 @@ class PlaybackService : MediaLibraryService() {
         }
         audioOutputs.isRecoveringHeadset = { id -> carResumeEffects.isRecoveringHeadset(id) }
         audioOutputs.onBeforeRouteSafetyPause = {
+            if (audioOutputs.positions.guard.currentProbe?.sameOutputResume == true) manualFocus.release()
             positionEffects.freezeGuardedHeadset(clock.elapsed())
             headsetTakeBack.earlyTrackLost()
             audioTrackRouteMonitor.sampleBoundary(AudioTimingBoundary.RouteSafetyPause)

@@ -56,10 +56,27 @@ internal class PlaybackCommandEffects(
         return isCurrent(current, expectedItemGeneration, stillAuthorized)
     }
 
-    override fun play(current: Player, stillAuthorized: () -> Boolean, beforeRawPlay: () -> Unit): Boolean {
+    override fun play(current: Player, stillAuthorized: () -> Boolean, beforeRawPlay: () -> Unit): Boolean =
+        activate(current, stillAuthorized, beforeRawPlay) {
+            protectOutput(current, true, false) != ManualPlayProtection.Denied
+        }
+
+    /** Continuation of an interrupted Play with its own same-output proof. */
+    internal fun resumeOnSameOutput(
+        current: Player,
+        stillAuthorized: () -> Boolean,
+        prepareOutput: () -> Boolean,
+    ): Boolean = activate(current, stillAuthorized, {}, prepareOutput)
+
+    private fun activate(
+        current: Player,
+        stillAuthorized: () -> Boolean,
+        beforeRawPlay: () -> Unit,
+        prepareOutput: () -> Boolean,
+    ): Boolean {
         val expectedItemGeneration = itemGeneration()
         if (!canActivate(current, expectedItemGeneration, stillAuthorized) ||
-            (!current.playWhenReady && protectOutput(current, true, false) == ManualPlayProtection.Denied)
+            (!current.playWhenReady && !prepareOutput())
         ) {
             return false
         }

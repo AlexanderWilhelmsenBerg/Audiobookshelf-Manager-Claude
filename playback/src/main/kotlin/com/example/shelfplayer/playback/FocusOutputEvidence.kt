@@ -11,10 +11,9 @@ import androidx.annotation.RequiresApi
 internal class FocusOutputEvidence(
     private val audio: AudioManager?,
     private val handler: Handler,
-    private val trackDevice: () -> Int?,
     private val ownPlayerActive: () -> Boolean,
 ) {
-    fun read(): CompetingOutput {
+    fun read(device: Int?): CompetingOutput {
         val manager = audio ?: return CompetingOutput.Unknown
         val mode = manager.mode
         if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION ||
@@ -23,9 +22,8 @@ internal class FocusOutputEvidence(
             return CompetingOutput.Call
         }
         val players = runCatching { manager.activePlaybackConfigurations.map { it.audioAttributes } }.getOrNull()
-            ?: return CompetingOutput.NoneVisible
-        val device = trackDevice()
-        return compare(players, ownPlayerActive() || device != null, device) { attributes ->
+            ?: return CompetingOutput.Unknown
+        return compare(players, ownPlayerActive(), device) { attributes ->
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                 emptySet()
             } else {

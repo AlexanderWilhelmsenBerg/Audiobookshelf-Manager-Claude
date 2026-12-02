@@ -438,6 +438,14 @@ with visible physical-key cues and BookWave theming. [Implementation/acceptance 
 
 ## PD-009 — Optional Bluetooth identity and bounded Auto continuity
 
+**2026-12-02 owner refinement.** In **Pause on this output**, yield to another app on the measured
+output and continue the book after that interruption. Temporary focus loss can resume on focus return.
+After confirmed same-output playback takes permanent focus, an observed quiet period can authorize one
+new request. Keep the original output, verify it while muted and let any newer listener action win.
+Audio predicted on a different output leaves ongoing playback alone. Calls and unexplained loss keep
+their conservative pause behavior. A call can resume after a temporary loss when focus returns and the
+original output is verified.
+
 **2026-11-30 headset preference and speaker protection.** Keep the verified playing headset as
 BookWave’s preferred output. A listener Play or an explicit output choice can select a different
 destination. Android can override a per-track preference. Phone-wide take-back is an opt-in debug

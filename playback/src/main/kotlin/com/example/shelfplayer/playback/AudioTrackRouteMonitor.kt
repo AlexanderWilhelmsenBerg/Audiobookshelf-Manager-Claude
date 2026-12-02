@@ -192,8 +192,12 @@ internal class AudioTrackRouteMonitor @Inject constructor(
         AudioTrackObservation(token, observedPath(routes))
     }
 
-    /** Process-local comparison with Android's route prediction. Never export the native port number. */
-    fun currentFocusDeviceId(): Int? = readPlayingRoutes { routes, _ -> routes.singleOrNull()?.id }
+    /** Keep the local endpoint and native port number from the same actual-track read. */
+    fun currentFocusOutput(): FocusOutput? = readPlayingRoutes { routes, _ ->
+        routes.singleOrNull()?.let { device ->
+            FocusOutput(device.id, (observedPath(routes) as? AudioTrackPath.Endpoint)?.id)
+        }
+    }
 
     /** AudioTimestamp and SystemAppClock.elapsed both use CLOCK_MONOTONIC. */
     fun headsetFrame(route: AudioTrackObservation): HeadsetFrameTime? {

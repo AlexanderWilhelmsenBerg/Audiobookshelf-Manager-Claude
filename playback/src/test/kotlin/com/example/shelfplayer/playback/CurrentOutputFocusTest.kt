@@ -20,17 +20,34 @@ class CurrentOutputFocusTest {
     private var transition = false
     private var callback: (() -> Unit)? = null
     private var pauses = 0
+    private var output: FocusOutput? = FocusOutput(1, "headset")
+    private var resumeCurrent = true
+    private var abandoned = 0
+    private val resumeRequests = mutableListOf<Boolean>()
     private val decisions = mutableListOf<String>()
     private val focus = CurrentOutputFocus(
         Handler(Looper.getMainLooper()),
-        { other },
+        { output },
+        { device ->
+            if (device == 1) other else CompetingOutput.Unknown
+        },
         { transition },
         { listener ->
             callback = listener;
             { callback = null }
         },
         { action, reason -> decisions.add("$action:$reason") },
-        { pauses++ },
+        { route ->
+            pauses++
+            // Android no longer reports an actual playing route after Pause.
+            output = null
+            route?.let {
+                CurrentOutputFocus.Resume({ resumeCurrent }) { requestFocus ->
+                    resumeRequests.add(requestFocus)
+                }
+            }
+        },
+        { abandoned++ },
     )
 
     @Test
@@ -56,6 +73,8 @@ class CurrentOutputFocusTest {
         assertEquals(0, pauses)
         other = CompetingOutput.Call
         callback!!.invoke()
+        focus.clear()
+        output = FocusOutput(1, "headset")
         other = CompetingOutput.Same
         focus.changed(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
         assertEquals(listOf("Keep:Different", "Pause:Call", "Pause:Same"), decisions)
@@ -81,8 +100,93 @@ class CurrentOutputFocusTest {
         assertEquals(listOf("Pause:NoneVisible"), decisions)
         transition = true
         other = CompetingOutput.Unknown
+        output = FocusOutput(1, "headset")
         focus.changed(AudioManager.AUDIOFOCUS_LOSS)
         assertEquals(2, pauses)
+        assertTrue(resumeRequests.isEmpty())
+    }
+
+    @Test
+    fun transientPromptWaitsForFocusReturnAndSilenceOnTheOriginalOutput() {
+        other = CompetingOutput.Same
+        focus.changed(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        assertEquals(1, pauses)
+        other = CompetingOutput.NoneVisible
+        callback!!.invoke()
+        settle()
+        assertTrue(resumeRequests.isEmpty())
+
+        other = CompetingOutput.Same
+        focus.changed(AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue(resumeRequests.isEmpty())
+        other = CompetingOutput.Different
+        callback!!.invoke()
+        assertEquals(listOf(false), resumeRequests)
+        assertEquals(0, abandoned)
+    }
+
+    @Test
+    fun permanentLossAfterDifferentOutputOnlyReacquiresAfterConfirmedCompetitionEnds() {
+        other = CompetingOutput.Different
+        focus.changed(AudioManager.AUDIOFOCUS_LOSS)
+        settle()
+        assertEquals(0, pauses)
+
+        other = CompetingOutput.Same
+        callback!!.invoke()
+        assertEquals(1, pauses)
+        other = CompetingOutput.NoneVisible
+        callback!!.invoke()
+        other = CompetingOutput.Same
+        callback!!.invoke()
+        settle()
+        assertTrue(resumeRequests.isEmpty())
+
+        other = CompetingOutput.Different
+        callback!!.invoke()
+        settle()
+        assertTrue(resumeRequests.isEmpty())
+
+        other = CompetingOutput.NoneVisible
+        callback!!.invoke()
+        settle()
+        assertEquals(listOf(true), resumeRequests)
+    }
+
+    @Test
+    fun userPauseOrChangedOutputCancelsPendingResume() {
+        other = CompetingOutput.Same
+        focus.changed(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        val beforePause = callback!!
+        focus.cancelResume()
+        other = CompetingOutput.NoneVisible
+        focus.changed(AudioManager.AUDIOFOCUS_GAIN)
+        beforePause()
+        settle()
+        assertTrue(resumeRequests.isEmpty())
+        assertEquals(1, abandoned)
+
+        output = FocusOutput(1, "headset")
+        other = CompetingOutput.Same
+        focus.changed(AudioManager.AUDIOFOCUS_LOSS)
+        resumeCurrent = false
+        other = CompetingOutput.NoneVisible
+        callback!!.invoke()
+        settle()
+        assertTrue(resumeRequests.isEmpty())
+        assertEquals(2, abandoned)
+    }
+
+    @Test
+    fun transientCallWaitsForCallEndAndFocusReturn() {
+        other = CompetingOutput.Call
+        focus.changed(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertEquals(1, pauses)
+        focus.changed(AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue(resumeRequests.isEmpty())
+        other = CompetingOutput.NoneVisible
+        callback!!.invoke()
+        assertEquals(listOf(false), resumeRequests)
     }
 
     @Test

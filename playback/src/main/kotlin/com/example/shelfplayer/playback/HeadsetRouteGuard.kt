@@ -122,6 +122,7 @@ internal class HeadsetRouteGuard(
         val preferenceEpoch: Long,
         val transferRequest: OutputIntentOwner.TransferRequest? = null,
         val canCommit: () -> Boolean = { true },
+        val sameOutputResume: Boolean = false,
     ) {
         // The slot is reserved before mute acquisition can invoke synchronous listeners. A null claim exists
         // only during that call; cancellation retires the reservation and its returning owner releases it.
@@ -231,10 +232,11 @@ internal class HeadsetRouteGuard(
         preferenceEpoch: Long,
         remaining: Duration? = null,
         canCommit: () -> Boolean = { true },
+        sameOutputResume: Boolean = false,
     ): Boolean {
         val eligible = canCommit() && remaining?.let { it <= Duration.ZERO } != true
         if (probe != null || attachedPlayer !== player || !eligible) return false
-        val active = Probe(id, player, preferenceEpoch, canCommit = canCommit)
+        val active = Probe(id, player, preferenceEpoch, canCommit = canCommit, sameOutputResume = sameOutputResume)
         probe = active
         if (!captureReservation(active)) {
             if (probe === active) probe = null
@@ -477,7 +479,8 @@ internal class HeadsetRouteGuard(
         quiesceProbe(active)
         val owned: Boolean
         try {
-            val needsPause = !committed.permitsAudio && committed != MutedProbeCompletion.Superseded
+            val needsPause = !committed.permitsAudio &&
+                (committed != MutedProbeCompletion.Superseded || active.sameOutputResume)
             if (needsPause && attachedPlayer === active.player && active.player.playWhenReady) {
                 pauseForSafety(active.player)
             }
