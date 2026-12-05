@@ -20,6 +20,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -37,7 +38,9 @@ class UnifiedDiagnosticsViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
     @param:Dispatcher(ShelfDispatcher.Io) private val io: CoroutineDispatcher,
 ) : ViewModel() {
-    private val profile = profiles.observeActiveProfile().stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val reviewOwner = profiles.observeActiveProfile().map { it?.id }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val pauseReviews = lab.pauseReviews
     val clearing: StateFlow<Boolean> = capture.clearing
 
     val active: StateFlow<Boolean> = capture.active
@@ -94,7 +97,7 @@ class UnifiedDiagnosticsViewModel @Inject constructor(
                 classifier = classifier.state.value,
                 events = logs.events.value,
                 previousCrash = crashes.report.value,
-                pauseReviews = lab.pauseReviews.report(profile.value?.id),
+                pauseReviews = pauseReviews.report(reviewOwner.value),
             ),
         ),
     )

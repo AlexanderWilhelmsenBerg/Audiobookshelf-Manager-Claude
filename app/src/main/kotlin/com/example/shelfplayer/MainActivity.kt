@@ -413,7 +413,7 @@ private fun ShelfPlayerContent(
             timer = timer,
             isNotificationBlocked = isNotificationBlocked,
             pauseReview = {
-                playback.ownerProfileId?.let { PauseReviewControl(it, playerViewModel.pauseReviews) }
+                playback.ownerProfileId?.let { PauseReviewControl(it) }
             },
             skips = skipControls,
             // PRODUCT_SPEC PLAY-002 — collected here rather than inside the player, so the list and the

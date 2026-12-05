@@ -19,7 +19,6 @@ import com.example.shelfplayer.core.model.playback.SyncTrigger
 import com.example.shelfplayer.domain.repository.BookmarkRepository
 import com.example.shelfplayer.domain.repository.PlaybackHistoryRepository
 import com.example.shelfplayer.domain.repository.PlaybackSettingsRepository
-import com.example.shelfplayer.playback.AudioRouteLab
 import com.example.shelfplayer.playback.AutoRewindController
 import com.example.shelfplayer.playback.NotificationAccessReader
 import com.example.shelfplayer.playback.PlaybackController
@@ -81,9 +80,7 @@ class PlayerViewModel @Inject constructor(
     private val bookmarks: BookmarkRepository,
     playbackSettings: PlaybackSettingsRepository,
     private val surface: PlayerSurface,
-    lab: AudioRouteLab,
 ) : ViewModel() {
-    val pauseReviews = lab.pauseReviews
 
     val playback: StateFlow<PlaybackUiState> = controller.state
 
