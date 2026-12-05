@@ -516,6 +516,12 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - A verified Android Auto `MEDIA_PAUSE` key may be attributed to the Media3 notification-controller
   Pause it relays during the same session dispatch. This records the software source, leaves Pause
   handling intact and does not distinguish an automatic car shutdown from a deliberate button press.
+- During opt-in playback capture, a Pause followed by Play for
+  the same profile and book within 15 seconds also saves a reviewable timestamp and recent diagnostic
+  context. The full player lists these pairs for the playing profile. The listener may record a symptom,
+  flag an unexpected control independently, or remove a pair. Only confirmed symptoms or unexpected
+  controls enter the pause-review section of the JSON export. Unanswered pairs count as no problem.
+  Keep at most 24 recent pairs for up to 24 hours. Clear all removes them.
 - Opt-in output-stall diagnostics compare positions returned to Media3 during playback and record
   Media3 stuck reasons. Retain the first incident separately from the rolling trace until Clear or expiry.
 - At a route-safety pause or Android Auto departure, record the current native track's anonymized sink

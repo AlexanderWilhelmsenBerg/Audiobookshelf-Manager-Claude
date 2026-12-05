@@ -1294,4 +1294,21 @@
     <string name="settings_equalizer_presence">Presence</string>
     <string name="settings_equalizer_treble">Treble</string>
     <string name="settings_equalizer_gain">%1$+d dB</string>
+    <string name="pause_review_latest">Recent pauses · %1$s</string>
+    <string name="pause_review_title">Recent pauses</string>
+    <string name="pause_review_question">What did you hear?</string>
+    <string name="pause_review_unanswered">No problem reported</string>
+    <string name="pause_review_no_problem">No problem</string>
+    <string name="pause_review_skip">Skip or jump forward</string>
+    <string name="pause_review_pause">Unexpected pause</string>
+    <string name="pause_review_focus">Suspected audio focus loss</string>
+    <string name="pause_review_repeat">Repeated audio</string>
+    <string name="pause_review_speed">Playback sped up or slowed down</string>
+    <string name="pause_review_silence">Silence while playing</string>
+    <string name="pause_review_output">Sound moved to another output</string>
+    <string name="pause_review_no_resume">Playback did not resume automatically</string>
+    <string name="pause_review_new">New problem</string>
+    <string name="pause_review_describe">When sharing the report, describe what you heard at this time.</string>
+    <string name="pause_review_wasnt_me">Wasn\'t me</string>
+    <string name="pause_review_remove">Remove from list</string>
 </resources>

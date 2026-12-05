@@ -16,6 +16,7 @@ internal object UnifiedDiagnosticsJson {
         val classifier: OutputClassifierState,
         val events: List<LoggedEvent>,
         val previousCrash: String?,
+        val pauseReviews: JSONArray = JSONArray(),
     )
 
     fun build(build: String, environment: Environment, snapshot: Snapshot): String = JSONObject().apply {
@@ -29,6 +30,7 @@ internal object UnifiedDiagnosticsJson {
         put("current", current(snapshot.lab, snapshot.classifier))
         put("timeline", timeline(snapshot.lab.entries, snapshot.classifier.entries))
         put("firstIncident", timeline(snapshot.lab.stallIncident, emptyList()))
+        put("pauseReviews", snapshot.pauseReviews)
         put("problems", problems(snapshot.events))
         snapshot.previousCrash?.let { put("previousCrash", it) }
         put(

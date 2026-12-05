@@ -10,6 +10,22 @@ errors, diagnostic counters and stored crash report. It discards previously queu
 deletion of the private retained trace and keeps an active capture running. Current route, output and
 input snapshots are observations of the connected system and remain available while recording.
 
+### Mark a problem while the phone is locked
+
+With recording on, pause the book using your normal headset control and press Play again within
+15 seconds. BookWave timestamps the pause and keeps the available output-clock samples and playback
+events from just before it. You can finish listening before deciding what to report.
+
+Open the full player and tap **Recent pauses**, then select the local date and time. Choose what
+you heard. You can also select **Wasn't me** if the controls changed without a press, even if you
+heard a skip too. Choose **New problem** to flag something else and describe it when sharing the JSON.
+Ignoring a pair or choosing **No problem** leaves it out of the reported issues. **Remove from list**
+deletes the review. A flagged unexpected control stays reportable until you uncheck it or remove it.
+
+The JSON field `pauseReviews` contains the pause and resume times in UTC, elapsed duration, both
+reported transport reasons and the listener's selections. The recorded times identify the controls.
+The listener may have heard the problem several seconds earlier. **Clear all** also clears these reviews.
+
 For a parked Bluetooth or Android Auto test:
 
 1. Start with narration audible in the intended headset. Connect and disconnect the car normally.

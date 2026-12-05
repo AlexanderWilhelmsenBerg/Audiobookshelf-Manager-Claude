@@ -177,12 +177,25 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
             .map(Row::line)
     }
 
+    /** Copy references under the audio-thread lock, then format evidence outside it. */
+    fun pauseEvidence(): List<String> {
+        val cutoff = nowNs() - PRE_ROLL_NS
+        val recent = synchronized(this) { rolling.filter { it.atNs >= cutoff } }
+        return (
+            recent.filter { it.write == null }.takeLast(MAX_PAUSE_CLOCK_ROWS) +
+                recent.filter { it.write != null }.takeLast(MAX_PAUSE_WRITE_ROWS)
+            )
+            .sortedBy { it.atNs }.map(Row::line)
+    }
+
     @Synchronized
     private fun snapshot(): List<Row> = windows.flatMap(Window::rows)
 
     private fun nowNs(): Long = clock.elapsed().inWholeNanoseconds
 
     private companion object {
+        const val MAX_PAUSE_CLOCK_ROWS = 120
+        const val MAX_PAUSE_WRITE_ROWS = 4
         val CLOCK_INTERVAL_NS = 100.milliseconds.inWholeNanoseconds
         val PRE_ROLL_NS = 6.seconds.inWholeNanoseconds
         val POST_ROLL_NS = 2.seconds.inWholeNanoseconds

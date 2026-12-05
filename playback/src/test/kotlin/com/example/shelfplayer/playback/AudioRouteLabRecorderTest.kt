@@ -1,13 +1,18 @@
 package com.example.shelfplayer.playback
 
 import android.content.Context
+import android.os.Bundle
 import android.util.AtomicFile
 import androidx.core.content.edit
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import com.example.shelfplayer.core.common.log.EventLog
 import com.example.shelfplayer.core.common.log.LogEvent
 import com.example.shelfplayer.core.common.log.LogLevel
 import com.example.shelfplayer.core.common.log.Logger
 import com.example.shelfplayer.core.common.time.AppClock
+import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.testing.TestAppClock
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -41,6 +46,42 @@ class AudioRouteLabRecorderTest {
     fun resetCapture() {
         File(context.noBackupFilesDir, "audio-route-lab.txt").delete()
         File(context.noBackupFilesDir, "audio-route-lab.txt.bak").delete()
+    }
+
+    @Test
+    fun `service transport markers require capture and retain a system pause for later review`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val clock = TestAppClock()
+        val logger = object : Logger {
+            override fun log(event: LogEvent) = Unit
+        }
+        val router =
+            AudioOutputRouter(
+                context,
+                logger,
+                backgroundScope,
+                dispatcher,
+                volumeEffects = volumeEffectsForTest(dispatcher),
+            )
+        val recorder = AudioRouteLab(context, EventLog(clock), clock, router, backgroundScope, dispatcher)
+        val owner = ProfileId("listener")
+        val extras = Bundle().apply { putString(MediaItems.KEY_OWNER_PROFILE_ID, owner.value) }
+        val item = MediaItem.Builder().setMediaId("private-book")
+            .setMediaMetadata(MediaMetadata.Builder().setExtras(extras).build()).build()
+        val pause = PlaybackTransportInput.interpret(false, Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
+        val play = PlaybackTransportInput.interpret(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+        recorder.reviewTransport(pause) { error("Inactive diagnostics read the player") }
+        recorder.start()
+        recorder.reviewTransport(pause) { item }
+        recorder.reviewTransport(play) { item }
+        val pair = recorder.pauseReviews.rows.value.single()
+        recorder.pauseReviews.answer(owner, pair.id, PauseSymptom.Pause, true)
+        val report = recorder.pauseReviews.report(owner).getJSONObject(0)
+        assertEquals("audioFocusLoss", report.getString("pauseReason"))
+        assertFalse(report.toString().contains("private-book"))
+        recorder.clearAndAwait()
+        assertTrue(recorder.pauseReviews.rows.value.isEmpty())
+        recorder.stop()
     }
 
     @Test
