@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -63,6 +64,7 @@ fun UnifiedDiagnosticsSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var advanced by remember { mutableStateOf(false) }
+    var preparing by remember { mutableStateOf(false) }
     // Keep the snapshot selected when opening the system file picker.
     var pendingExport by remember { mutableStateOf<String?>(null) }
     val saveJson =
@@ -81,6 +83,27 @@ fun UnifiedDiagnosticsSheet(
             }
         }
     val build = state.versionLabel + " ${BuildConfig.BUILD_TYPE} ${BuildConfig.GIT_COMMIT} ${state.sourceLabel}"
+
+    fun export(range: DiagnosticExportScope, save: Boolean) {
+        if (preparing || clearing) return
+        preparing = true
+        scope.launch {
+            try {
+                val report = capture.jsonReport(build, range)
+                if (save) {
+                    pendingExport = report
+                    saveJson.launch(UnifiedDiagnosticsFileExport.filename(Instant.now()))
+                } else if (report.length > MAX_CLIPBOARD_CHARS) {
+                    Toast.makeText(context, R.string.unified_diag_copy_too_large, Toast.LENGTH_LONG).show()
+                } else {
+                    val text = AnnotatedString(report)
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("BookWave diagnostics JSON", text)))
+                }
+            } finally {
+                preparing = false
+            }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -104,31 +127,21 @@ fun UnifiedDiagnosticsSheet(
             Text(stringResource(status), style = MaterialTheme.typography.labelLarge)
             CaptureActions(
                 active = active,
-                enabled = !clearing,
+                enabled = !clearing && !preparing,
                 onToggle = { if (active) capture.stop() else capture.start() },
                 onClear = {
                     pendingExport = null
                     capture.clear()
                 },
             )
-            ExportActions(
-                enabled = !clearing,
-                onSave = {
-                    pendingExport = capture.jsonReport(build)
-                    saveJson.launch(UnifiedDiagnosticsFileExport.filename(Instant.now()))
-                },
-                onCopy = {
-                    val report = capture.jsonReport(build)
-                    if (report.length > MAX_CLIPBOARD_CHARS) {
-                        Toast.makeText(context, R.string.unified_diag_copy_too_large, Toast.LENGTH_LONG).show()
-                    } else {
-                        scope.launch {
-                            val text = AnnotatedString(report)
-                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("BookWave diagnostics JSON", text)))
-                        }
-                    }
-                },
-            )
+            val canExport = !clearing && !preparing
+            DiagnosticExportControls(enabled = canExport) { range ->
+                ExportActions(
+                    enabled = canExport && range != null,
+                    onSave = { range?.let { export(it, save = true) } },
+                    onCopy = { range?.let { export(it, save = false) } },
+                )
+            }
             if (active) {
                 Text(lab.reportStatus, style = MaterialTheme.typography.bodySmall)
                 AudioRouteLabMarkers(enabled = !clearing, onMark = capture::mark, onHeard = capture::heardAt)
@@ -166,7 +179,7 @@ private fun CaptureActions(active: Boolean, enabled: Boolean, onToggle: () -> Un
 
 @Composable
 private fun ExportActions(enabled: Boolean, onSave: () -> Unit, onCopy: () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(enabled = enabled, onClick = onSave, modifier = Modifier.testTag(UNIFIED_DIAGNOSTICS_SAVE)) {
             Text(stringResource(R.string.unified_diag_save_json))
         }

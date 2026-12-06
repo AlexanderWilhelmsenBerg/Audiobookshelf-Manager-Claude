@@ -83,24 +83,27 @@ class UnifiedDiagnosticsViewModel @Inject constructor(
         }.isSuccess
     }
 
-    fun jsonReport(build: String): String = carLabReport(
-        context,
-        UnifiedDiagnosticsJson.build(
-            build = build,
-            environment = UnifiedDiagnosticsJson.Environment(
-                Build.VERSION.SDK_INT,
-                context.applicationInfo.targetSdkVersion,
+    internal suspend fun jsonReport(build: String, range: DiagnosticExportScope): String {
+        val report = carLabReport(
+            context,
+            UnifiedDiagnosticsJson.build(
+                build = build,
+                environment = UnifiedDiagnosticsJson.Environment(
+                    Build.VERSION.SDK_INT,
+                    context.applicationInfo.targetSdkVersion,
+                ),
+                snapshot = UnifiedDiagnosticsJson.Snapshot(
+                    recording = capture.active.value,
+                    lab = lab.exportSnapshot(),
+                    classifier = classifier.state.value,
+                    events = logs.events.value,
+                    previousCrash = crashes.report.value,
+                    pauseReviews = pauseReviews.report(reviewOwner.value),
+                ),
             ),
-            snapshot = UnifiedDiagnosticsJson.Snapshot(
-                recording = capture.active.value,
-                lab = lab.exportSnapshot(),
-                classifier = classifier.state.value,
-                events = logs.events.value,
-                previousCrash = crashes.report.value,
-                pauseReviews = pauseReviews.report(reviewOwner.value),
-            ),
-        ),
-    )
+        )
+        return withContext(io) { range.applyTo(report) }
+    }
 }
 
 /** Keep the unified destructive action complete while leaving each recorder as owner of its own state. */

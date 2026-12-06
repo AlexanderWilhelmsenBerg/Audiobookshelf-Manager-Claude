@@ -58,24 +58,25 @@ class AndroidAutoDiagnosticsViewModel @Inject constructor(
     }
 
     /** Freeze the selected records before leaving for DocumentsUI or the Android sharesheet. */
-    suspend fun prepare(build: String, selected: Set<Long>): Uri? = withContext(io) {
-        if (selected.isEmpty()) return@withContext null
-        exportLock.withLock {
-            try {
-                val report = capture.report(build, selected)
-                val now = clock.now()
-                directory.mkdirs()
-                val cutoff = now.minusSeconds(SHARE_RETENTION_SECONDS).toEpochMilli()
-                directory.listFiles()?.filter { it.lastModified() < cutoff }?.forEach(File::delete)
-                val prefix = UnifiedDiagnosticsFileExport.androidAutoFilename(now).removeSuffix(".json")
-                val file = File.createTempFile("$prefix-", ".json", directory)
-                UnifiedDiagnosticsFileExport.write(file.outputStream(), report)
-                FileProvider.getUriForFile(context, "${context.packageName}.drive-exports", file)
-            } catch (_: IOException) {
-                null
+    internal suspend fun prepare(build: String, selected: Set<Long>, range: DiagnosticExportScope): Uri? =
+        withContext(io) {
+            if (selected.isEmpty()) return@withContext null
+            exportLock.withLock {
+                try {
+                    val report = range.applyTo(capture.report(build, selected))
+                    val now = clock.now()
+                    directory.mkdirs()
+                    val cutoff = now.minusSeconds(SHARE_RETENTION_SECONDS).toEpochMilli()
+                    directory.listFiles()?.filter { it.lastModified() < cutoff }?.forEach(File::delete)
+                    val prefix = UnifiedDiagnosticsFileExport.androidAutoFilename(now).removeSuffix(".json")
+                    val file = File.createTempFile("$prefix-", ".json", directory)
+                    UnifiedDiagnosticsFileExport.write(file.outputStream(), report)
+                    FileProvider.getUriForFile(context, "${context.packageName}.drive-exports", file)
+                } catch (_: IOException) {
+                    null
+                }
             }
         }
-    }
 
     suspend fun save(uri: Uri, source: Uri): Boolean = withContext(io) {
         try {

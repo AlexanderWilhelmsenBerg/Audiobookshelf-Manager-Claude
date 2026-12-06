@@ -57,12 +57,12 @@ internal fun AndroidAutoDiagnosticsSheet(
             }
         }
     }
-    fun export(share: Boolean, ids: Set<Long>) {
+    fun export(share: Boolean, ids: Set<Long>, range: DiagnosticExportScope) {
         if (preparing || ids.isEmpty()) return
         preparing = true
         scope.launch {
             try {
-                val uri = capture.prepare(build, ids)
+                val uri = capture.prepare(build, ids, range)
                 if (uri == null) {
                     Toast.makeText(context, R.string.auto_drive_unavailable, Toast.LENGTH_LONG).show()
                 } else if (share) {

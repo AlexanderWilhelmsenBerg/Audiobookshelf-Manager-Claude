@@ -31,15 +31,18 @@ For a parked Bluetooth or Android Auto test:
 1. Start with narration audible in the intended headset. Connect and disconnect the car normally.
 2. Use the listener markers for silence, skipping or an unexpected destination. Button A and B mark an
    upcoming press for timing comparison. They establish temporal correlation only.
-3. Use **Save JSON file** or **Copy JSON**. Stop recording when done. The report stays on the device
-   until the listener exports it. Saving uses Android's document picker and needs no storage permission.
+3. Under **Export time range**, choose **All events**, **First minutes**, or **Last minutes**. Enter
+   the duration for a timed export, then tap **Save JSON file** or **Copy JSON**. Stop recording when
+   done. Saving uses Android's document picker and needs no storage permission.
 4. The debug build's **Route comparison tools** still provides the automatic headset take-back switch
    and the opt-in system route experiment. Settings that affect routing are separate from capture.
 
 ## Reading the export
 
-`schema=bookwave.diagnostics` and `schemaVersion=2`. Version 1 files remain readable as historical
-exports with a different shape.
+**All events** uses `schema=bookwave.diagnostics` and `schemaVersion=2`. Version 1 files remain readable
+as historical exports with a different shape. A timed export uses `schema=bookwave-event-window-v1`.
+It lists the UTC bounds and timestamped events in order, including in-range pause review evidence.
+It measures from the first or last recorded event. Exporting leaves the recorded history available.
 
 - Build, device Android API, app target API, export time and recording state identify the capture.
 - `current` holds the latest track, route, input and classified output observations.
@@ -119,6 +122,8 @@ To share the first, third and fourth drives, tick those three rows, then tap **S
 or **Save selected JSON (3)**. **Select all shown** includes the whole filtered list. Changing the
 filter clears the selection. The Android sharesheet grants read access to the selected JSON. Saving
 uses the Android document picker. Both take a snapshot when tapped. Recording continues during export.
+Use **Export time range** to take the first or last minutes of the selected drives' timestamped
+events. Choose **All events** for the complete drive report, including the native audio samples.
 
 `attemptIndex` lists the exported drive numbers, connection
 times, headset presence and failure counts. A verified held headset or an identified wearable output

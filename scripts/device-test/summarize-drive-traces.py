@@ -19,6 +19,7 @@ import tempfile
 
 
 SECOND = 1_000_000  # All internal timestamps are UTC microseconds.
+EVENT_WINDOW_SCHEMA = "bookwave-event-window-v1"
 SNOOP_EPOCH = 0x00DCDDB30F2F8000
 OUTCOMES = set("Armed Transferable Requested Selected Failed TimedOut Unavailable Ineligible "
                "HeadsetRouteUnknown AlreadySelected HeadsetRouteAbsent Cancelled CallBlocked PermissionRequired "
@@ -103,6 +104,10 @@ def app_events(folder):
         try:
             doc = json.loads(path.read_text(encoding="utf-8-sig"))
             if not isinstance(doc, dict):
+                continue
+            if doc.get("schema") == EVENT_WINDOW_SCHEMA:
+                for e in doc.get("events", []):
+                    row(e)
                 continue
             for e in doc.get("timeline", []):
                 row(e)
@@ -613,7 +618,7 @@ def event_window(doc, mode, minutes):
     else:
         start = end - interval
     return {
-        "schema": "bookwave-event-window-v1",
+        "schema": EVENT_WINDOW_SCHEMA,
         "build": doc.get("build"),
         "window": {"mode": mode, "minutes": minutes, "fromUtc": stamp(start, "auto"), "toUtc": stamp(end, "auto")},
         "events": [row for at, row in events if start <= at <= end],

@@ -1672,6 +1672,9 @@ Never show stack traces in ordinary UI.
   and the saved crash report, and awaits stored trace deletion before export. An active capture continues.
   Clearing must not erase listening progress, history or library data, or
   cause an already-handled historical Android crash to reappear on restart.
+- Playback and Android Auto diagnostics offer a choice of all events, the first minutes or the last
+  minutes before saving, copying or sharing JSON. A timed export uses the earliest or latest timestamp
+  among the chosen events, includes only that window, and leaves the recorded history intact.
 - The debug Android Auto diagnostics recorder is independently opt-in. It records numbered connection
   attempts and redacted playback events through the observed car departure. Car Bluetooth can open an
   unconfirmed attempt. The report indexes headset presence, failed headset recoveries and time from

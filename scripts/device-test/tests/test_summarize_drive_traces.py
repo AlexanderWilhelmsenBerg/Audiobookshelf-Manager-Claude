@@ -17,6 +17,18 @@ S = drive.SECOND
 
 
 class DriveSummaryTest(unittest.TestCase):
+    def test_combined_summary_reads_an_in_app_event_window(self):
+        report = {"schema": drive.EVENT_WINDOW_SCHEMA, "events": [
+            {"atUtc": drive.stamp(T), "event": "projection-change", "details": "projection=Projection"},
+            {"atUtc": drive.stamp(T + S), "event": "player-discontinuity"},
+        ]}
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            (folder / "bookwave-window.json").write_text(json.dumps(report), encoding="utf-8")
+            window, = drive.summarize(folder)["windows"]
+            self.assertEqual("connect", window["phase"])
+            self.assertIn({"ms": 1000.0, "event": "player-discontinuity"}, window["bookwave"])
+
     def test_extracts_first_and_last_minutes_from_event_times(self):
         doc = {
             "build": "123",
