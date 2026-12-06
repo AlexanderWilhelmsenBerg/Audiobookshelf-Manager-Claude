@@ -441,8 +441,11 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
   quiet. Calls yield and can resume after a temporary loss ends and Android returns focus. Every continuation
   requires the original output to remain available and the playing track to confirm it before unmuting.
   Listener Pause, Stop, seek, a new book or profile, and an output change cancel pending continuation.
-  A different output or a recognized car or headset arrival alone can leave the book playing. Unresolved
-  loss yields until listener Play. Focus decisions never select a destination.
+  A different output or a recognized car or headset arrival alone can leave the book playing. If a
+  transient request pauses an audible book before the competing player becomes visible, retain the
+  focus request for the verified original output. Resume there once Android returns focus and the
+  interruption clears. An unclassified permanent loss or an unverified original output requires listener Play.
+  Focus decisions never select a destination.
 - The default **Lock headset while playing** setting protects a verified automatic headset output on supported
   Android versions. Connection alone cannot select a replacement. Turn the setting off to release that automatic
   protection. Explicit output choices, explicit locks and route-loss safety remain available.

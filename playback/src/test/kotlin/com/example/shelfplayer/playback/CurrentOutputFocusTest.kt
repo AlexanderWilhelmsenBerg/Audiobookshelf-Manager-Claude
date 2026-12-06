@@ -91,8 +91,8 @@ class CurrentOutputFocusTest {
     }
 
     @Test
-    fun unclassifiedOrdinaryLossPausesAndASubsequentGainCannotResume() {
-        focus.changed(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+    fun permanentLossWithoutAVisiblePlayerAndTemporaryLossWithUnknownRouteStayPaused() {
+        focus.changed(AudioManager.AUDIOFOCUS_LOSS)
         assertEquals(0, pauses)
         settle()
         assertEquals(1, pauses)
@@ -101,8 +101,51 @@ class CurrentOutputFocusTest {
         transition = true
         other = CompetingOutput.Unknown
         output = FocusOutput(1, "headset")
-        focus.changed(AudioManager.AUDIOFOCUS_LOSS)
+        focus.changed(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        focus.changed(AudioManager.AUDIOFOCUS_GAIN)
         assertEquals(2, pauses)
+        assertTrue(resumeRequests.isEmpty())
+    }
+
+    @Test
+    fun garminPromptAppearsAfterBookWavePausesAndEndsBeforeAndroidReturnsFocus() {
+        focus.changed(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        settle()
+        assertEquals(listOf("Pause:NoneVisible"), decisions)
+        other = CompetingOutput.Same
+        callback?.invoke()
+        other = CompetingOutput.NoneVisible
+        callback?.invoke()
+        settle()
+        assertTrue(resumeRequests.isEmpty(), "A quiet output alone cannot resume a transient interruption")
+
+        focus.changed(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals(listOf(false), resumeRequests, "Resume once on the held request after the late prompt")
+        focus.changed(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals(listOf("Pause:NoneVisible", "ResumeRequested:NoneVisible"), decisions)
+    }
+
+    @Test
+    fun focusGainDuringALatePromptWaitsForItsPlaybackToEnd() {
+        focus.changed(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        settle()
+        other = CompetingOutput.Same
+        callback?.invoke()
+        focus.changed(AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue(resumeRequests.isEmpty())
+        other = CompetingOutput.NoneVisible
+        callback?.invoke()
+        assertEquals(listOf(false), resumeRequests)
+    }
+
+    @Test
+    fun latePromptCannotReacquireAfterAnUnconfirmedLossBecomesPermanent() {
+        focus.changed(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        settle()
+        focus.changed(AudioManager.AUDIOFOCUS_LOSS)
+        settle()
+        focus.changed(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals(1, abandoned)
         assertTrue(resumeRequests.isEmpty())
     }
 

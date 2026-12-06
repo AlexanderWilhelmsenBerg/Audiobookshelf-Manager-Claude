@@ -100,7 +100,8 @@ internal class CurrentOutputFocus(
         val sameOutput = other == CompetingOutput.Same
         val temporary = current.change != AudioManager.AUDIOFOCUS_LOSS
         val canResume = if (temporary) {
-            sameOutput || other == CompetingOutput.Call
+            // PLAY-002: a spoken prompt can become visible after the book has already yielded.
+            sameOutput || other == CompetingOutput.Call || other == CompetingOutput.NoneVisible
         } else {
             sameOutput && stopObserving != null
         }

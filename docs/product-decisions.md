@@ -438,6 +438,11 @@ with visible physical-key cues and BookWave theming. [Implementation/acceptance 
 
 ## PD-009 — Optional Bluetooth identity and bounded Auto continuity
 
+**2026-12-06 late spoken prompt (#381).** In **Pause on this output**, Android can report a temporary
+loss before a Garmin prompt starts playing. If the book was audible on a verified output, retain the
+focus request across that pause. Android returning focus and the original output clearing are both
+required for continuation. A listener Pause or loss of the original headset cancels it.
+
 **2026-12-02 owner refinement.** In **Pause on this output**, yield to another app on the measured
 output and continue the book after that interruption. Temporary focus loss can resume on focus return.
 After confirmed same-output playback takes permanent focus, an observed quiet period can authorize one
