@@ -13,6 +13,55 @@ import kotlin.time.Duration.Companion.milliseconds
 @Config(sdk = [34])
 class HeadsetSafetyPositionTest {
     @Test
+    fun `software and track speed count each presented frame once and a stalled frame stays put`() {
+        val start = HeadsetFrameTime(1, 10_000, 48_000, 100.milliseconds)
+        val seed = assertNotNull(start.map(100.milliseconds, 12_000.milliseconds, 2f, null))
+        for (frame in listOf(14_800L, 19_600L)) {
+            val next = start.copy(frame = frame, at = 200.milliseconds)
+            val heard = assertNotNull(next.map(200.milliseconds, 12_200.milliseconds, 2f, seed))
+            assertEquals(true, heard.advancing)
+            assertEquals(12_200.milliseconds, heard.position)
+            assertEquals(heard, next.map(250.milliseconds, 12_300.milliseconds, 2f, heard))
+        }
+    }
+
+    @Test
+    fun `a stalled book clock resumes at the last advancing headset timestamp`() = runTest {
+        val f = MutedPositionEffectsTest.Fixture(this)
+        f.nativeTime = HeadsetFrameTime(1, 10_000, 48_000, 100.milliseconds)
+        f.effects.observeGuardedHeadset(100.milliseconds)
+        f.nativeTime = HeadsetFrameTime(1, 14_800, 48_000, 200.milliseconds)
+        f.effects.observeGuardedHeadset(210.milliseconds)
+        f.observation = AudioTrackObservation(1, AudioTrackPath.RemoteSubmix)
+        f.rawPosition += 900
+        f.effects.observeGuardedHeadset(230.milliseconds)
+        f.router.onBeforeRouteSafetyPause = { f.effects.freezeGuardedHeadset(240.milliseconds) }
+        f.router.positions.guard.pauseForSafety(f.media)
+        assertEquals(12_100L, f.effects.positionMs())
+        f.start()
+        assertEquals(12_100.milliseconds, f.activeProbe()?.positionCheckpoint?.position)
+    }
+
+    @Test
+    fun `stale or replacement track timestamps fall back to the verified book cursor`() = runTest {
+        for (bad in listOf(
+            HeadsetFrameTime(2, 14_800, 48_000, 300.milliseconds),
+            HeadsetFrameTime(1, 14_800, 48_000, 1.milliseconds),
+        )) {
+            val f = MutedPositionEffectsTest.Fixture(this)
+            f.nativeTime = HeadsetFrameTime(1, 10_000, 48_000, 100.milliseconds)
+            f.effects.observeGuardedHeadset(100.milliseconds)
+            f.rawPosition = 12_160
+            f.nativeTime = bad
+            f.effects.observeGuardedHeadset(310.milliseconds)
+            f.router.onBeforeRouteSafetyPause = { f.effects.freezeGuardedHeadset(340.milliseconds) }
+            f.rawPosition += 800
+            f.router.positions.guard.pauseForSafety(f.media)
+            assertEquals(12_160L, f.effects.positionMs())
+        }
+    }
+
+    @Test
     fun `safety pause holds the verified position for progress and the exact headset probe`() = runTest {
         val f = MutedPositionEffectsTest.Fixture(this)
         f.effects.observeGuardedHeadset(100.milliseconds)

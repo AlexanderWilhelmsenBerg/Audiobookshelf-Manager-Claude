@@ -563,6 +563,8 @@ class AppSettingsDataSource @Inject constructor(
 
                 StoredFocusBehaviour.FOCUS_BEHAVIOUR_IGNORE -> FocusBehaviour.Ignore
 
+                StoredFocusBehaviour.FOCUS_BEHAVIOUR_CURRENT_OUTPUT -> FocusBehaviour.CurrentOutput
+
                 // The zero value and anything a newer build wrote. Both mean pause, which is the option
                 // that cannot surprise anybody.
                 StoredFocusBehaviour.FOCUS_BEHAVIOUR_PAUSE,
@@ -632,6 +634,7 @@ class AppSettingsDataSource @Inject constructor(
                         FocusBehaviour.Pause -> StoredFocusBehaviour.FOCUS_BEHAVIOUR_PAUSE
                         FocusBehaviour.Duck -> StoredFocusBehaviour.FOCUS_BEHAVIOUR_DUCK
                         FocusBehaviour.Ignore -> StoredFocusBehaviour.FOCUS_BEHAVIOUR_IGNORE
+                        FocusBehaviour.CurrentOutput -> StoredFocusBehaviour.FOCUS_BEHAVIOUR_CURRENT_OUTPUT
                     },
                 )
                 .build()

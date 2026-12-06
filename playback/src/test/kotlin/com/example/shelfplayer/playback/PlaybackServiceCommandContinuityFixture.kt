@@ -50,6 +50,7 @@ internal class PlaybackServiceCommandContinuityFixture(
     private val scope: TestScope,
     deviceType: Int = AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
     private val seedActualPlayback: Boolean = false,
+    val service: PlaybackService = PlaybackService(),
 ) : AutoCloseable {
     private val context = RuntimeEnvironment.getApplication().also {
         if (seedActualPlayback && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
@@ -89,7 +90,6 @@ internal class PlaybackServiceCommandContinuityFixture(
     ).single()
     private val headset = endpoint.output.copy(id = endpoint.id, isActive = true)
     val endpointId: String get() = endpoint.id
-    val service = PlaybackService()
     val commands: PlaybackCommands get() = service.playbackCommandEffects
     var rawPlayCalls = 0
         private set

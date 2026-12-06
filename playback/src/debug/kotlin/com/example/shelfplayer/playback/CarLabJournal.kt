@@ -14,6 +14,7 @@ data class CarLabStatus(val run: Int = 0, val running: Boolean = false, val mess
 /** Bounded, app-private run history. UTC intervals also identify late-arriving recorder events. */
 class CarLabJournal internal constructor(context: Context) {
     private val prefs = context.getSharedPreferences("car-playback-tests", Context.MODE_PRIVATE)
+    private val outputHistory = JSONArray(prefs.getString("output-history", "[]"))
     private var next = prefs.getInt("next", 1)
     private val runs = JSONArray(
         ((next - MAX_RUNS).coerceAtLeast(1) until next).mapNotNull { id ->
@@ -29,7 +30,17 @@ class CarLabJournal internal constructor(context: Context) {
 
     @Volatile internal var onTraceIncident: ((Int, String) -> Unit)? = null
 
-    internal fun playbackMarker(row: String, at: Instant) = trace?.playback(row, at)
+    @Synchronized
+    internal fun playbackMarker(row: String, at: Instant) {
+        if (row.startsWith("headset-take-back ") && "stage=Early" in row) {
+            val run = active ?: return
+            if (at < Instant.parse(run.getString("startUtc"))) return
+            val outcome = row.substringAfter("outcome=", "").substringBefore(' ')
+            if (outcome in EARLY_OUTCOMES) record("early-take-back-$outcome", now = at)
+        } else {
+            trace?.playback(row, at)
+        }
+    }
 
     init {
         active?.let { finish("process-interrupted", Instant.parse(it.getString("lastObservedUtc")).plusNanos(1)) }
@@ -129,8 +140,25 @@ class CarLabJournal internal constructor(context: Context) {
     }
 
     @Synchronized
+    internal fun outputChoice(
+        requested: HeadsetOutputCase,
+        effective: HeadsetOutputCase,
+        result: HeadsetTestResult?,
+        now: Instant,
+    ) {
+        if (outputHistory.length() >= MAX_EVENTS) outputHistory.remove(0)
+        val row = JSONObject().put("atUtc", now.toString()).put("requestedCase", requested.name)
+            .put("activeCase", effective.name).put("action", if (result == null) "selected" else "apply")
+        result?.let { row.put("result", it.name) }
+        active?.let { row.put("runId", it.getInt("runId")) }
+        outputHistory.put(row)
+        prefs.edit { putString("output-history", outputHistory.toString()) }
+    }
+
+    @Synchronized
     fun clear() {
         trace = null
+        while (outputHistory.length() > 0) outputHistory.remove(outputHistory.length() - 1)
         while (runs.length() > 0) runs.remove(runs.length() - 1)
         prefs.edit { clear().putInt("next", next) }
         publish()
@@ -138,7 +166,7 @@ class CarLabJournal internal constructor(context: Context) {
 
     @Synchronized
     fun attach(report: String): String {
-        if (runs.length() == 0) return report
+        if (runs.length() == 0 && outputHistory.length() == 0) return report
         val root = JSONObject(report)
         val intervals = (0 until runs.length()).map { index ->
             val row = runs.getJSONObject(index)
@@ -160,7 +188,7 @@ class CarLabJournal internal constructor(context: Context) {
         }
         root.put(
             "playbackTestSuite",
-            JSONObject().put("version", 2).put("runs", runs)
+            JSONObject().put("version", REPORT_VERSION).put("runs", runs).put("headsetOutputHistory", outputHistory)
                 .put("activeRunId", active?.getInt("runId") ?: JSONObject.NULL),
         )
         return root.toString(2)
@@ -190,7 +218,13 @@ class CarLabJournal internal constructor(context: Context) {
     }
 
     companion object {
+        private val EARLY_OUTCOMES = setOf(
+            "Armed", "Transferable", "Requested", "Selected", "Failed", "TimedOut", "Unavailable",
+            "Ineligible", "HeadsetRouteUnknown", "TrackReturned", "StreamStopped", "StreamReturned",
+            "NotPlayingAtCarLink", "NoVerifiedHeadsetAtCarLink", "LinkUnavailable",
+        )
         internal const val CASE_ID = "HeadsetRoute"
+        private const val REPORT_VERSION = 3
         private const val MAX_RUNS = 48
         private const val MAX_EVENTS = 160
         private var instance: CarLabJournal? = null

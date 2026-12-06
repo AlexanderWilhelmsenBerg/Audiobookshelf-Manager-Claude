@@ -47,6 +47,9 @@ internal class MutedPositionEffects(private val outputs: AudioOutputRouter, priv
 
     internal interface Source {
         fun player(): ExoPlayer?
+        fun headsetFrame(route: AudioTrackObservation): HeadsetFrameTime? = null
+
+        fun onHeadsetCheckpoint(native: Boolean, age: Duration) = Unit
 
         fun context(): Context
 
@@ -66,6 +69,7 @@ internal class MutedPositionEffects(private val outputs: AudioOutputRouter, priv
         val endpoint: String,
         val at: Duration,
         val checkpoint: MutedPositionCheckpoint,
+        val frame: HeadsetFrameTime.Mapped? = null,
     )
 
     private var lastHeard: HeadsetSample? = null
@@ -76,14 +80,20 @@ internal class MutedPositionEffects(private val outputs: AudioOutputRouter, priv
     fun observeGuardedHeadset(now: Duration) {
         val guard = outputs.positions.guard
         val endpoint = guard.endpointId ?: return
-        val current = source.player() ?: return
-        if (!current.isPlaying || guard.currentProbe != null || guard.endpointMissing) return
+        val current = source.player()?.takeIf { it.isPlaying && guard.currentProbe == null && !guard.endpointMissing }
+            ?: return
         val held = snapshot(current) ?: return
         val sample = HeadsetSample(current, endpoint, now, held)
-        val actualHeadset = outputs.currentTrackObservation()?.path == AudioTrackPath.Endpoint(endpoint)
-        val stillPlaying = current.isPlaying && guard.currentProbe == null
-        if (actualHeadset && stillPlaying && validSample(sample, current)) {
-            lastHeard = sample
+        val route = outputs.currentTrackObservation()?.takeIf { it.path == AudioTrackPath.Endpoint(endpoint) } ?: return
+        val frame = source.headsetFrame(route)?.takeIf { it.epoch == route.observerEpoch }
+        val mapping = if (frame != null && !current.skipSilenceEnabled) {
+            val previous = lastHeard?.takeIf { validSample(it, current) }?.frame
+            frame.map(now, held.position, current.playbackParameters.speed, previous)
+        } else {
+            null
+        }
+        if (current.isPlaying && guard.currentProbe == null && validSample(sample, current)) {
+            lastHeard = sample.copy(frame = mapping)
         }
     }
 
@@ -93,8 +103,16 @@ internal class MutedPositionEffects(private val outputs: AudioOutputRouter, priv
         lastHeard = null
         val recent = now - sample.at in Duration.ZERO..MAX_SAMPLE_AGE
         val stillValid = outputs.positions.guard.currentProbe == null && validSample(sample, sample.player)
-        if (recent && stillValid && sample.checkpoint.position <= sample.player.bookPosition()) {
-            interrupted = sample
+        if (recent && stillValid) {
+            val cursor = sample.player.bookPosition()
+            val frame = sample.frame?.takeIf {
+                it.advancing && now - it.stamp.at in Duration.ZERO..MAX_SAMPLE_AGE && it.position <= cursor
+            }
+            val chosen = frame?.position ?: sample.checkpoint.position
+            if (chosen <= cursor) {
+                interrupted = sample.copy(checkpoint = sample.checkpoint.copy(position = chosen))
+                source.onHeadsetCheckpoint(frame != null, now - (frame?.stamp?.at ?: sample.at))
+            }
         }
     }
 

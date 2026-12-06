@@ -33,8 +33,15 @@ class HeadsetRouteTest @Inject internal constructor(
     val outputCase = monitor.headsetTrials.active
 
     @MainThread
-    fun applyOutputCase(case: HeadsetOutputCase): HeadsetTestResult =
-        monitor.headsetTrials.applyToPausedPlayer?.invoke(case) ?: HeadsetTestResult.PlayHeadsetFirst
+    fun selectOutputCase(case: HeadsetOutputCase) = journal.outputChoice(case, outputCase.value, null, clock.now())
+
+    @MainThread
+    fun applyOutputCase(case: HeadsetOutputCase): HeadsetTestResult {
+        val result = monitor.headsetTrials.applyToPausedPlayer?.invoke(case) ?: HeadsetTestResult.PlayHeadsetFirst
+        journal.outputChoice(case, outputCase.value, result, clock.now())
+        return result
+    }
+
     private var samples: NativeRouteSamples? = null
     private var observation: AudioTrackRouteMonitor.RouteObservation? = null
     private var poll: Job? = null

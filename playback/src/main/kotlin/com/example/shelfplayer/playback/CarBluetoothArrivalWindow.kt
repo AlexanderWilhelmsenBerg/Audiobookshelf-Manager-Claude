@@ -17,6 +17,7 @@ internal class CarBluetoothArrivalWindow(private val now: () -> Duration) {
     private class Link(val openedAt: Duration, val peer: String?) {
         var consumed = false
         var takeBackClaimed = false
+        var mediaConnected = false
     }
 
     private var link: Link? = null
@@ -24,6 +25,13 @@ internal class CarBluetoothArrivalWindow(private val now: () -> Duration) {
     /** [peerKey] is a process-private correlation token; it is compared, never logged or stored elsewhere. */
     fun onCarHandsFreeConnected(peerKey: String?) {
         link = Link(now(), peerKey)
+    }
+
+    fun claimMediaConnection(peerKey: String?): Boolean {
+        val car = current() ?: return false
+        if (peerKey == null || peerKey != car.peer || car.mediaConnected) return false
+        car.mediaConnected = true
+        return true
     }
 
     /** The same car leaving ends its window; an unrelated or unreadable peer does not. */

@@ -1,0 +1,130 @@
+package com.example.shelfplayer.playback
+
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.AudioTrack
+import android.os.Looper
+import com.example.shelfplayer.core.model.playback.FocusBehaviour
+import com.example.shelfplayer.core.model.playback.PlaybackSettings
+import com.google.common.collect.ImmutableList
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.util.ReflectionHelpers
+import java.time.Duration
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], shadows = [AudioTrackRouteQueryTest.QueryAudioTrack::class])
+@OptIn(ExperimentalCoroutinesApi::class)
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+class PlaybackServiceCurrentOutputFocusTest {
+    @Test
+    fun explicitPlayRequestsFocusAndOrdinaryLossPausesUntilAnotherExplicitPlay() = runTest {
+        val service = Robolectric.buildService(PlaybackService::class.java).get()
+        PlaybackServiceCommandContinuityFixture(this, service = service).use { f ->
+            f.configureNoManualGuard()
+            f.installServiceContinuityCallbacks()
+            service.setPlaybackField(
+                "currentPlayerSettings",
+                PlaybackSettings(focusBehaviour = FocusBehaviour.CurrentOutput),
+            )
+            assertTrue(service.governor.transport(true, f.player))
+            assertTrue(f.commands.play(f.player, { true }))
+            val audio = shadowOf(service.getSystemService(AudioManager::class.java))
+            val request = audio.lastAudioFocusRequest.audioFocusRequest
+            val listener = listener(request)
+            listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            assertFalse(f.player.playWhenReady)
+            assertSame(request, audio.lastAbandonedAudioFocusRequest)
+            listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+            assertFalse(f.commands.play(f.player, { true }))
+            assertEquals(1, f.rawPlayCalls)
+            assertEquals(0, f.headsetPreferenceRequests)
+            assertTrue(service.governor.transport(true, f.player))
+            assertTrue(f.commands.play(f.player, { true }))
+            assertTrue(service.governor.transport(false, f.player))
+        }
+    }
+
+    @Test
+    fun transientPromptReturnsToTheSameVerifiedOutputWithoutChangingPreference() =
+        checkPromptResume(monitoredRouteReturns = true)
+
+    @Test
+    fun audioRemainsPausedIfTheOriginalOutputCannotBeVerified() = checkPromptResume(monitoredRouteReturns = false)
+
+    private fun checkPromptResume(monitoredRouteReturns: Boolean) = runTest {
+        val service = Robolectric.buildService(PlaybackService::class.java).get()
+        PlaybackServiceCommandContinuityFixture(this, service = service).use { f ->
+            f.configureNoManualGuard()
+            f.installServiceContinuityCallbacks()
+            f.returnMeasuredHeadset()
+            service.setPlaybackField(
+                "currentPlayerSettings",
+                PlaybackSettings(focusBehaviour = FocusBehaviour.CurrentOutput),
+            )
+            val monitor = service.audioTrackRouteMonitor
+            val track = Shadow.newInstanceOf(AudioTrack::class.java)
+            val native = Shadow.extract<AudioTrackRouteQueryTest.QueryAudioTrack>(track).apply { route = f.device }
+            monitor.setPlaybackField("active", track)
+            service.audioOutputs.setPlaybackField("currentTrackRoutes", monitor::currentRouteIds)
+            f.reportedIsPlaying = true
+
+            assertTrue(service.governor.transport(true, f.player))
+            assertTrue(f.commands.play(f.player, { true }))
+            val audio = shadowOf(service.getSystemService(AudioManager::class.java))
+            val request = audio.lastAudioFocusRequest.audioFocusRequest
+            val listener = listener(request)
+            val book = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+            val prompt = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+            audio.setAudioDevicesForAttributes(prompt, ImmutableList.of(f.device))
+            audio.setActivePlaybackConfigurationsFor(listOf(book, prompt), false)
+
+            listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+            native.trackPlayState = AudioTrack.PLAYSTATE_PAUSED
+            assertFalse(f.player.playWhenReady)
+            audio.setActivePlaybackConfigurationsFor(emptyList(), true)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            assertFalse(f.player.playWhenReady)
+
+            listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+            assertTrue(f.player.playWhenReady)
+            assertTrue(f.isRouteMuted())
+            assertSame(request, audio.lastAudioFocusRequest.audioFocusRequest)
+            assertEquals(2, f.rawPlayCalls)
+            assertEquals(0, f.headsetPreferenceRequests)
+
+            native.trackPlayState = AudioTrack.PLAYSTATE_PLAYING
+            if (!monitoredRouteReturns) native.route = null
+            audio.setActivePlaybackConfigurationsFor(listOf(book), false)
+            service.audioOutputs.onActualTrackRouteChanged()
+            runCurrent()
+            if (!monitoredRouteReturns) {
+                advanceTimeBy(1_001)
+                runCurrent()
+            }
+            assertEquals(monitoredRouteReturns, f.player.playWhenReady)
+            assertFalse(f.isRouteMuted())
+            assertEquals(12_000L, f.player.currentPosition)
+        }
+    }
+
+    private fun listener(request: AudioFocusRequest): AudioManager.OnAudioFocusChangeListener =
+        ReflectionHelpers.callInstanceMethod(request, "getOnAudioFocusChangeListener")
+}

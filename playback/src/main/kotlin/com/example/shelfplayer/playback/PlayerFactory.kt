@@ -77,7 +77,7 @@ internal class DefaultPlayerFactory @Inject constructor(
             .apply { loadControlFor(buffer)?.let(::setLoadControl) }
             .setAudioAttributes(
                 playbackAudioAttributes(focus, audioTrackRouteMonitor.headsetTrials.active.value),
-                focus != FocusBehaviour.Ignore,
+                !focus.manual,
             )
             // Standard Media3 AudioTrack provider, observed in memory for route safety even without
             // diagnostic capture. Null fallback retains Media3's original output provider.

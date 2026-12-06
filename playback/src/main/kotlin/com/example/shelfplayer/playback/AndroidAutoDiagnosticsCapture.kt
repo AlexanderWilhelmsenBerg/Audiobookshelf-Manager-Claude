@@ -347,6 +347,8 @@ class AndroidAutoDiagnosticsCapture @Inject internal constructor(
         private val CONNECTION_WINDOW = 30.seconds
         private val RETENTION = 30.days
         private val DEPARTURE_EVENTS = setOf(
+            "output-focus-decision",
+            "headset-take-back",
             "playback-intent",
             "media3-playback",
             "preferred-output-request",
@@ -357,6 +359,8 @@ class AndroidAutoDiagnosticsCapture @Inject internal constructor(
             "car-output-loss",
         )
         private val CAPTURE_EVENTS = setOf(
+            "headset-checkpoint", "car-media-protection",
+            "output-focus-decision",
             "arrival-settle", "car-bluetooth-inference", "car-bluetooth-window", "car-controller-bound",
             "car-controller-unbound", "car-recovery-outcome", "car-route-intent", "connection-entry",
             "continuity-decision", "focus-observation", "hardware-button", "headset-take-back", "media3-playback",

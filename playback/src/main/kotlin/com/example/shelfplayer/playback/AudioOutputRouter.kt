@@ -756,21 +756,21 @@ class AudioOutputRouter @Inject constructor(
      * without any AudioDeviceCallback, so checking only publish/resettle misses that route race.
      */
     private fun pauseUnsafeGuardedPlayback() {
-        val transfer = headsetGuard.currentProbe?.takeIf { it.transferRequest != null }
-        if (transfer != null) {
-            observeTransfer(transfer)
+        val independentProbe = headsetGuard.currentProbe?.takeIf { it.transferRequest != null || it.sameOutputResume }
+        if (independentProbe != null) {
+            observeProbe(independentProbe)
         } else {
             observeGuardedEndpoint()
         }
     }
 
-    private fun observeTransfer(transfer: HeadsetRouteGuard.Probe) {
+    private fun observeProbe(probe: HeadsetRouteGuard.Probe) {
         applicationScope.launch(mainDispatcher) {
-            if (!headsetGuard.isCurrentProbe(transfer)) return@launch
+            if (!headsetGuard.isCurrentProbe(probe)) return@launch
             val actual = currentTrackRoutes()
-            if (!headsetGuard.isCurrentProbe(transfer)) return@launch
-            val playing = transfer.player.isPlaying
-            if (!headsetGuard.isCurrentProbe(transfer)) return@launch
+            if (!headsetGuard.isCurrentProbe(probe)) return@launch
+            val playing = probe.player.isPlaying
+            if (!headsetGuard.isCurrentProbe(probe)) return@launch
             headsetGuard.verifyProbeIfActive(actual, collidingOutputIds, playing)
         }
     }
@@ -815,19 +815,25 @@ class AudioOutputRouter @Inject constructor(
         preferenceEffects.isCurrent(epoch) && player === target && headsetGuard.endpointId == guarded &&
             _selectedId.value == guarded
 
-    private fun isCurrentProbeScope(probe: HeadsetRouteGuard.Probe): Boolean = if (probe.transferRequest != null) {
-        preferenceEffects.isCurrent(probe.preferenceEpoch) && player === probe.player
-    } else {
-        probe.endpointId?.let { isCurrentGuard(probe.preferenceEpoch, probe.player, it) } == true
+    private fun isCurrentProbeScope(probe: HeadsetRouteGuard.Probe): Boolean {
+        if (!preferenceEffects.isCurrent(probe.preferenceEpoch) || player !== probe.player) return false
+        if (probe.transferRequest != null) return true
+        val id = probe.endpointId ?: return false
+        return if (probe.sameOutputResume) {
+            handoffs.canResumeOnSameOutput(probe.player, id)
+        } else {
+            headsetGuard.endpointId == id && _selectedId.value == id
+        }
     }
 
     /** Preserve fail-closed playback if policy supersedes a probe but still owns a guarded route. */
-    private fun handleInvalidatedProbe(probe: HeadsetRouteGuard.Probe): Boolean = if (probe.transferRequest != null) {
-        handoffs.invalidate(probe)
-        true
-    } else {
-        invalidateEndpointProbe(probe)
-    }
+    private fun handleInvalidatedProbe(probe: HeadsetRouteGuard.Probe): Boolean =
+        if (probe.transferRequest != null || probe.sameOutputResume) {
+            handoffs.invalidate(probe)
+            true
+        } else {
+            invalidateEndpointProbe(probe)
+        }
 
     private fun invalidateEndpointProbe(probe: HeadsetRouteGuard.Probe): Boolean {
         val probePlayer = probe.player
@@ -873,10 +879,12 @@ class AudioOutputRouter @Inject constructor(
         override val guard: HeadsetRouteGuard get() = headsetGuard
         override val preferences: RoutePreferenceEffects get() = preferenceEffects
         override val positions: PositionCheckpointEffects? get() = this@AudioOutputRouter.positions.handlers
+        override val selectedId: String? get() = _selectedId.value
 
         override fun player(): ExoPlayer? = this@AudioOutputRouter.player
         override fun observation(): AudioTrackObservation? = currentTrackObservation()
         override fun endpointRoutes(): Set<String>? = currentTrackRoutes()
+        override fun isLiveEndpoint(id: String): Boolean = id in live && id !in collidingOutputIds
         override fun stage(probe: HeadsetRouteGuard.Probe, stage: OutputTransferStage) {
             logger.info(
                 LogCategory.Playback,

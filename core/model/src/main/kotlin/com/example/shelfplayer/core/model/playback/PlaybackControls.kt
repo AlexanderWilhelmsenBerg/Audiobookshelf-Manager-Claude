@@ -292,7 +292,12 @@ enum class FocusBehaviour {
 
     /** Request focus for explicit Play and leave transport running on subsequent focus callbacks. */
     Ignore,
+
+    /** Yield to competing playback on this output while a route change alone leaves transport alone. */
+    CurrentOutput,
     ;
+
+    val manual get() = this == Ignore || this == CurrentOutput
 
     companion object {
         /** PLAY-002 says so in as many words. */

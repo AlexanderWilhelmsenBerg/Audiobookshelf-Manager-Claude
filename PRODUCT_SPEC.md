@@ -435,6 +435,14 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - In the opt-in Ignore focus loss mode, a fresh listener Play requests Android audio focus, and Pause or Stop
   releases it. Once playing, BookWave records focus callbacks and leaves transport alone. Android still controls
   the route, call muting and whether it grants a new Play request. Changes to the focus setting apply while paused.
+- **Pause on this output** requests focus on explicit Play. Competing audio predicted on the same measured
+  output pauses the book. For temporary loss, resume after Android returns focus and the interruption clears.
+  After permanent loss with an observed same-output competitor, request focus once after playback becomes
+  quiet. Calls yield and can resume after a temporary loss ends and Android returns focus. Every continuation
+  requires the original output to remain available and the playing track to confirm it before unmuting.
+  Listener Pause, Stop, seek, a new book or profile, and an output change cancel pending continuation.
+  A different output or a recognized car or headset arrival alone can leave the book playing. Unresolved
+  loss yields until listener Play. Focus decisions never select a destination.
 - The default **Lock headset while playing** setting protects a verified automatic headset output on supported
   Android versions. Connection alone cannot select a replacement. Turn the setting off to release that automatic
   protection. Explicit output choices, explicit locks and route-loss safety remain available.
@@ -454,14 +462,23 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
   run records the native track's preferred and routed outputs with a shared clock and temporary aliases.
   Two changes observed together have unknown order.
 - A guarded headset safety pause holds a recent book position observed while that exact headset
-  was playing. Pause-time progress and the muted same-headset return share the position. A stale
+  was playing. Prefer advancing presentation timestamps from that same native track. If timing is
+  unavailable or inconsistent, use the last verified book cursor. Both belong to the same book,
+  profile and playback intent. The debug speaker-protection comparison mutes only BookWave when
+  the same hands-free car connects its media profile. Only proof of the original headset permits
+  automatic audible recovery. Connecting a car does not select a new BookWave destination.
+  Pause-time progress and the muted same-headset return share the position. A stale
   observation or a different command, book, profile, player or selected route cannot supply it.
   A debug comparison can independently block capture of BookWave audio and request a 250 ms PCM
   buffer for a paused headset test. For a disconnect comparison, offer 500 ms and 1,000 ms PCM
   targets with normal capture and automatic headset take-back off. A separate connection comparison
-  selects take-back off or on with the same 500 ms target and normal capture. The selected case
+  selects take-back off or on with the same 500 ms target and normal capture. A third comparison
+  tests early headset take-back at 500 ms and 1,000 ms on Android 15 or later. Both cases use
+  normal capture and the same one-transfer allowance for the previously heard headset. Record
+  Android offering the route, BookWave requesting it, native track verification, and the matching
+  headset's A2DP stream restarting as distinct events in the drive and manual test exports. The selected case
   overrides the saved take-back preference for the test. Daily playback defaults to normal capture
-  and Media3 buffering.
+  and Media3 buffering. Phone-wide automatic headset take-back is off unless explicitly enabled.
 - An internal route-safety pause of verified active headset playback may authorize one silent recovery
   of that exact trusted headset. Allow up to five seconds when the pause follows a recent trusted Auto
   arrival for that headset or a recent car-class hands-free connection in normal audio mode. Use two

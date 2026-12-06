@@ -1,6 +1,7 @@
 package com.example.shelfplayer.playback
 
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothA2dp
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothHeadset
@@ -28,16 +29,27 @@ internal class CarBluetoothArrivalMonitor(
     private val context: Context,
     private val window: CarBluetoothArrivalWindow,
     private val logger: Logger,
+    private val onCarMedia: () -> Unit = {},
+    private val watchCarMedia: () -> Boolean = { false },
     private val onCarLink: () -> Unit = {},
 ) {
     private var registered = false
+
+    internal fun onMediaChanged(access: Boolean, state: Int, peer: String?) {
+        if (access && state == BluetoothProfile.STATE_CONNECTED && window.claimMediaConnection(peer)) onCarMedia()
+    }
 
     /** Salted per instance: the same car can be recognized leaving, and nothing outlives this monitor. */
     private val identity = BluetoothEndpointIdentity()
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED) onHandsFreeChanged(intent)
+            when (intent?.action) {
+                BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED -> onProfileChanged(intent, media = false)
+
+                BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED ->
+                    if (watchCarMedia()) onProfileChanged(intent, media = true)
+            }
         }
     }
 
@@ -48,7 +60,9 @@ internal class CarBluetoothArrivalMonitor(
             ContextCompat.registerReceiver(
                 context,
                 receiver,
-                IntentFilter(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED),
+                IntentFilter(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED).apply {
+                    addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
+                },
                 ContextCompat.RECEIVER_EXPORTED,
             )
             true
@@ -69,19 +83,20 @@ internal class CarBluetoothArrivalMonitor(
         window.close()
     }
 
-    private fun onHandsFreeChanged(intent: Intent) {
+    private fun onProfileChanged(intent: Intent, media: Boolean) {
         val access = context.hasBluetoothIdentityAccess()
         val device = if (access) {
             IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
         } else {
             null
         }
-        onHandsFreeChanged(
-            access = access,
-            state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, BluetoothProfile.STATE_DISCONNECTED),
-            deviceClass = device?.let(::deviceClass),
-            peer = device?.let(::peerKey),
-        )
+        val peer = device?.let(::peerKey)
+        val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)
+        if (media) {
+            onMediaChanged(access, state, peer)
+        } else {
+            onHandsFreeChanged(access, state, device?.let(::deviceClass), peer)
+        }
     }
 
     /** The whole policy of this adapter, free of framework objects so it can be tested directly. */

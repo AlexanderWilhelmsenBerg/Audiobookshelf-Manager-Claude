@@ -64,6 +64,16 @@ class HeadsetPlaybackSettingsTest {
     }
 
     @Test
+    fun `current output focus is a distinct persisted choice`() = runTest {
+        val writer = source(MemoryStore(AppSettings.getDefaultInstance()))
+        val focus = FocusBehaviour.valueOf("CurrentOutput")
+        writer.setFocusBehaviour(focus)
+        val restored = source(MemoryStore(AppSettings.parseFrom(writer.current().toByteArray())))
+        assertEquals(focus, restored.playback.first().focusBehaviour)
+        assertTrue(restored.playback.first().lockPlayingHeadset)
+    }
+
+    @Test
     fun `old settings stay flat and custom equalizer gains survive a new reader`() = runTest {
         val writer = source(MemoryStore(AppSettings.newBuilder().setDynamicColor(true).build()))
         assertEquals(PlaybackEqualizer.Original, writer.playback.first().equalizer)

@@ -438,6 +438,29 @@ with visible physical-key cues and BookWave theming. [Implementation/acceptance 
 
 ## PD-009 — Optional Bluetooth identity and bounded Auto continuity
 
+**2026-12-02 owner refinement.** In **Pause on this output**, yield to another app on the measured
+output and continue the book after that interruption. Temporary focus loss can resume on focus return.
+After confirmed same-output playback takes permanent focus, an observed quiet period can authorize one
+new request. Keep the original output, verify it while muted and let any newer listener action win.
+Audio predicted on a different output leaves ongoing playback alone. Calls and unexplained loss keep
+their conservative pause behavior. A call can resume after a temporary loss when focus returns and the
+original output is verified.
+
+**2026-11-30 headset preference and speaker protection.** Keep the verified playing headset as
+BookWave’s preferred output. A listener Play or an explicit output choice can select a different
+destination. Android can override a per-track preference. Phone-wide take-back is an opt-in debug
+experiment. The early speaker-protection case keeps system take-back off and mutes BookWave
+when the same car connects its media profile. Recovery uses the most recent reliable headset
+presentation timestamp and falls back to the verified book cursor. Physical acceptance is pending.
+
+**2026-11-30 owner refinement.** Offer **Pause on this output** alongside the existing focus choices. With a
+book playing in the headset, starting another app on the headset should pause the book. Connecting Android Auto
+alone should leave the book there. A listener Play or explicit output command can choose a new destination.
+Android reports the focus change without a requester or destination. Compare anonymous active audio and the
+predicted outputs for its attributes with BookWave's measured track. A call, an unresolved competing player,
+or an ordinary unexplained loss yields. A recognized transition with a held output can continue and still
+yield if another player starts later. The physical comparison is pending on the owner's headset and car.
+
 **2026-11-26 owner clarification.** Evaluate wireless Android Auto continuity across phone and
 car models with the listener's usual settings. Measure the real player's preferred and actual
 outputs during an ordinary connection and disconnection. [Headset route test](testing/headset-route-test.md)

@@ -177,6 +177,7 @@ private fun AudioFocusChoice(selected: FocusBehaviour, onSelected: (FocusBehavio
                     FocusBehaviour.Pause -> R.string.settings_focus_pause
                     FocusBehaviour.Duck -> R.string.settings_focus_duck
                     FocusBehaviour.Ignore -> R.string.settings_focus_ignore
+                    FocusBehaviour.CurrentOutput -> R.string.settings_focus_current_output
                 },
             )
         },
@@ -184,6 +185,8 @@ private fun AudioFocusChoice(selected: FocusBehaviour, onSelected: (FocusBehavio
     )
     if (selected == FocusBehaviour.Ignore) {
         Hint(stringResource(R.string.settings_focus_ignore_hint))
+    } else if (selected == FocusBehaviour.CurrentOutput) {
+        Hint(stringResource(R.string.settings_focus_current_output_hint))
     }
 }
 

@@ -17,7 +17,13 @@ internal object PlaybackTransportInput {
         val reasonName: String,
     )
 
-    fun interpret(playWhenReady: Boolean, reason: Int, routeSafetyPause: Boolean = false): Interpretation {
+    fun interpret(
+        playWhenReady: Boolean,
+        reason: Int,
+        routeSafetyPause: Boolean = false,
+        outputFocusPause: Boolean = false,
+    ): Interpretation {
+        if (!playWhenReady && outputFocusPause) return Interpretation(false, false, null, "outputFocusLoss")
         val userReason = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST ||
             reason == Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE
         val focusOrNoisy = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||

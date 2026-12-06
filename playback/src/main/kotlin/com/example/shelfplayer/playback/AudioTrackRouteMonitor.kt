@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioRouting
+import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.os.Build
 import android.os.Handler
@@ -18,11 +19,13 @@ import androidx.media3.exoplayer.audio.AudioTrackAudioOutput
 import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
 import androidx.media3.exoplayer.audio.ForwardingAudioOutputProvider
 import com.example.shelfplayer.core.common.time.AppClock
+import com.example.shelfplayer.core.model.playback.FocusBehaviour
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.time.Duration.Companion.nanoseconds
 
 /**
  * Generation tokens reject delayed callbacks from a released or replaced AudioTrack. They do not
@@ -87,12 +90,13 @@ internal class AudioTrackRouteMonitor @Inject constructor(
     private var listener: AudioRouting.OnRoutingChangedListener? = null
     internal val headsetTrials = HeadsetOutputTrials()
     var takeBackEnabled: () -> Boolean? = { null }
+    var focusPolicy: () -> FocusBehaviour? = { null }
 
     internal fun headsetTrialEvidence(): String {
         val selected = headsetTrials.active.value
         val captureMode = if (selected.blockCapture) "blocked" else "normal"
         val prefix = "case=${selected.name} targetPcmMs=${selected.targetPcmMs} captureMode=$captureMode " +
-            "automaticTakeBack=${takeBackEnabled() ?: "unavailable"}"
+            "automaticTakeBack=${takeBackEnabled() ?: "unavailable"} focusPolicy=${focusPolicy()?.name ?: "unknown"}"
         val track = active ?: return "$prefix track=unavailable"
         val token = epoch.nextSnapshot()
         val details = runCatching {
@@ -184,7 +188,37 @@ internal class AudioTrackRouteMonitor @Inject constructor(
     }
 
     /** A fresh, type-only observation authenticated by the existing current-track observer epoch. */
-    fun currentRouteObservation(): AudioTrackObservation? {
+    fun currentRouteObservation(): AudioTrackObservation? = readPlayingRoutes { routes, token ->
+        AudioTrackObservation(token, observedPath(routes))
+    }
+
+    /** Keep the local endpoint and native port number from the same actual-track read. */
+    fun currentFocusOutput(): FocusOutput? = readPlayingRoutes { routes, _ ->
+        routes.singleOrNull()?.let { device ->
+            FocusOutput(device.id, (observedPath(routes) as? AudioTrackPath.Endpoint)?.id)
+        }
+    }
+
+    /** AudioTimestamp and SystemAppClock.elapsed both use CLOCK_MONOTONIC. */
+    fun headsetFrame(route: AudioTrackObservation): HeadsetFrameTime? {
+        val track = active?.takeIf { isCurrent(it, route.observerEpoch) } ?: return null
+        val frame = runCatching {
+            val timestamp = AudioTimestamp()
+            if (track.getTimestamp(timestamp)) {
+                HeadsetFrameTime(
+                    route.observerEpoch,
+                    timestamp.framePosition,
+                    track.sampleRate,
+                    timestamp.nanoTime.nanoseconds,
+                )
+            } else {
+                null
+            }
+        }.getOrNull()
+        return frame?.takeIf { currentRouteObservation() == route && isCurrent(track, route.observerEpoch) }
+    }
+
+    private fun <T> readPlayingRoutes(read: (List<AudioDeviceInfo>, Long) -> T?): T? {
         val token = epoch.nextSnapshot()
         val track = active ?: return null
         val measured = runCatching {
@@ -196,11 +230,11 @@ internal class AudioTrackRouteMonitor @Inject constructor(
             } else {
                 listOfNotNull(track.routedDevice)
             }
-            observedPath(routed)
+            read(routed, token)
         }.getOrNull() ?: return null
         // Media3 may replace/release the output while the platform route query is in progress.
         // Even an identical endpoint cannot authenticate the successor's playing AudioTrack.
-        return AudioTrackObservation(token, measured).takeIf { isCurrent(track, token) }
+        return measured.takeIf { isCurrent(track, token) }
     }
 
     internal fun isCurrent(track: AudioTrack?, token: Long): Boolean = epoch.isCurrent(token) && active === track
