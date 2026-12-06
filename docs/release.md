@@ -397,6 +397,35 @@ build.
 The equivalent `.github/workflows/apk.yml` remains available as the GitHub fallback while that mirror is
 maintained; its older picker mechanism does not define the active Forgejo workflow.
 
+## Publishing in-app updates
+
+In GitHub Actions, run **Build APK** with **Publish to GitHub Releases for in-app updates** on and
+**Embed the private Loopbound game bundle** off. The workflow runs verification before publication.
+Every APK build uses BookWave’s pinned Android Build Tools to verify the package, version code and
+signing certificate, then stages the APK under its update filename. You can verify staging in a
+test run with publication turned off.
+Publishing creates a publicly downloadable GitHub Release. Leave publication off for ordinary test
+artifacts and internal Loopbound builds. The protected signing identity is the same for in-place
+updates within each package.
+
+- For the stable channel, run the workflow from `main` with variant `release`. The workflow enables
+  `bookwave.githubRelease`, then publishes `bookwave-release-<versionCode>.apk` on a regular release.
+- For the debug channel, select the branch and variant `debug`. The workflow publishes
+  `bookwave-debug-<versionCode>.apk` as a prerelease. Select a branch whose build is ready for all
+  debug-channel users.
+
+The first APK with the updater is installed normally. Then open **Settings → About → Check for
+updates** and choose **Download update** followed by **Install update**. Android can ask you to
+allow installations from BookWave. Return to About and tap **Install update** again to open the
+system confirmation. The check uses the numeric Android version code across the channel’s published
+releases. Stable and debug installations retain separate package IDs.
+
+Use the ordinary release configuration for Google Play. It excludes the GitHub updater source,
+the APK provider and its installer permission. On a device, verify a higher-code update preserves
+the signed-in profile and downloads and that cancelling Android’s installer leaves the current
+version usable. Exercise both GitHub channels and verify the default release manifest stays
+Store-compatible.
+
 ## Building this locally
 
 `./scripts/check-local-environment.sh` reports whether this machine can build, test and device-test the
