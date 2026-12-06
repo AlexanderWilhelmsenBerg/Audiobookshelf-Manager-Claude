@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,50 +61,9 @@ fun UnifiedDiagnosticsSheet(
     val lab by capture.labState.collectAsStateWithLifecycle()
     val state by settings.uiState.collectAsStateWithLifecycle()
     val clearing by capture.clearing.collectAsStateWithLifecycle()
-    val clipboard = LocalClipboard.current
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var advanced by remember { mutableStateOf(false) }
-    var preparing by remember { mutableStateOf(false) }
-    // Keep the snapshot selected when opening the system file picker.
-    var pendingExport by remember { mutableStateOf<String?>(null) }
-    val saveJson =
-        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-            val report = pendingExport
-            pendingExport = null
-            if (uri != null && report != null) {
-                scope.launch {
-                    val message = if (capture.saveJson(uri, report)) {
-                        R.string.unified_diag_save_success
-                    } else {
-                        R.string.unified_diag_save_failed
-                    }
-                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-                }
-            }
-        }
+    val preparing = remember { mutableStateOf(false) }
     val build = state.versionLabel + " ${BuildConfig.BUILD_TYPE} ${BuildConfig.GIT_COMMIT} ${state.sourceLabel}"
-
-    fun export(range: DiagnosticExportScope, save: Boolean) {
-        if (preparing || clearing) return
-        preparing = true
-        scope.launch {
-            try {
-                val report = capture.jsonReport(build, range)
-                if (save) {
-                    pendingExport = report
-                    saveJson.launch(UnifiedDiagnosticsFileExport.filename(Instant.now()))
-                } else if (report.length > MAX_CLIPBOARD_CHARS) {
-                    Toast.makeText(context, R.string.unified_diag_copy_too_large, Toast.LENGTH_LONG).show()
-                } else {
-                    val text = AnnotatedString(report)
-                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("BookWave diagnostics JSON", text)))
-                }
-            } finally {
-                preparing = false
-            }
-        }
-    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -127,21 +87,11 @@ fun UnifiedDiagnosticsSheet(
             Text(stringResource(status), style = MaterialTheme.typography.labelLarge)
             CaptureActions(
                 active = active,
-                enabled = !clearing && !preparing,
+                enabled = !clearing && !preparing.value,
                 onToggle = { if (active) capture.stop() else capture.start() },
-                onClear = {
-                    pendingExport = null
-                    capture.clear()
-                },
+                onClear = capture::clear,
             )
-            val canExport = !clearing && !preparing
-            DiagnosticExportControls(enabled = canExport) { range ->
-                ExportActions(
-                    enabled = canExport && range != null,
-                    onSave = { range?.let { export(it, save = true) } },
-                    onCopy = { range?.let { export(it, save = false) } },
-                )
-            }
+            PlaybackDiagnosticsExport(capture, build, !clearing, preparing)
             if (active) {
                 Text(lab.reportStatus, style = MaterialTheme.typography.bodySmall)
                 AudioRouteLabMarkers(enabled = !clearing, onMark = capture::mark, onHeard = capture::heardAt)
@@ -158,6 +108,66 @@ fun UnifiedDiagnosticsSheet(
                 if (advanced) SystemRouteExperimentSection()
             }
         }
+    }
+}
+
+@Composable
+private fun PlaybackDiagnosticsExport(
+    capture: UnifiedDiagnosticsViewModel,
+    build: String,
+    enabled: Boolean,
+    preparingState: MutableState<Boolean>,
+) {
+    val clipboard = LocalClipboard.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var preparing by preparingState
+    // The picker receives the snapshot taken with the selected range.
+    var pendingExport by remember { mutableStateOf<String?>(null) }
+    val saveJson =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            val report = pendingExport
+            pendingExport = null
+            if (uri != null && report != null) {
+                scope.launch {
+                    val message = if (capture.saveJson(uri, report)) {
+                        R.string.unified_diag_save_success
+                    } else {
+                        R.string.unified_diag_save_failed
+                    }
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+    fun export(range: DiagnosticExportScope?, save: Boolean) {
+        if (!enabled || preparing || range == null) return
+        preparing = true
+        scope.launch {
+            try {
+                val report = capture.jsonReport(build, range)
+                if (save) {
+                    pendingExport = report
+                    saveJson.launch(UnifiedDiagnosticsFileExport.filename(Instant.now()))
+                } else if (report.length > MAX_CLIPBOARD_CHARS) {
+                    Toast.makeText(context, R.string.unified_diag_copy_too_large, Toast.LENGTH_LONG).show()
+                } else {
+                    val text = AnnotatedString(report)
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("BookWave diagnostics JSON", text)))
+                }
+            } finally {
+                preparing = false
+            }
+        }
+    }
+
+    val canExport = enabled && !preparing
+    DiagnosticExportControls(enabled = canExport) { range ->
+        ExportActions(
+            enabled = canExport && range != null,
+            onSave = { export(range, save = true) },
+            onCopy = { export(range, save = false) },
+        )
     }
 }
 
