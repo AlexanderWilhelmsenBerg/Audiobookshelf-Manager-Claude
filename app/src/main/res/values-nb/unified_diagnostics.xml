@@ -12,6 +12,13 @@
     <string name="unified_diag_clearing">Tømmer diagnosedata…</string>
     <string name="unified_diag_copy_json">Kopier JSON</string>
     <string name="unified_diag_save_json">Lagre JSON-fil</string>
+    <string name="diag_export_time_range">Tidsrom for eksport</string>
+    <string name="diag_export_all">Alle hendelser</string>
+    <string name="diag_export_first">De første minuttene</string>
+    <string name="diag_export_last">De siste minuttene</string>
+    <string name="diag_export_minutes">Minutter</string>
+    <string name="diag_export_invalid_minutes">Oppgi et positivt antall minutter.</string>
+    <string name="diag_export_window_hint">Måles fra den første eller siste registrerte hendelsen.</string>
     <string name="unified_diag_save_success">Diagnostikkfilen er lagret</string>
     <string name="unified_diag_save_failed">Kunne ikke lagre diagnostikkfilen</string>
     <string name="unified_diag_copy_too_large">Rapporten er for stor til å kopiere. Bruk Lagre JSON-fil.</string>
