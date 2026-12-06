@@ -17,6 +17,62 @@ S = drive.SECOND
 
 
 class DriveSummaryTest(unittest.TestCase):
+    def test_extracts_first_and_last_minutes_from_event_times(self):
+        doc = {
+            "build": "123",
+            "generatedAtUtc": "2026-11-30T00:00:00Z",
+            "timeline": [
+                {"atUtc": "2026-11-28T15:05:00+01:00", "event": "last"},
+                {"atUtc": "2026-11-28T14:01:00Z", "event": "first-edge"},
+                {"atUtc": "2026-11-28T14:00:00Z", "event": "first"},
+                {"atUtc": "2026-11-28T14:01:00.000001Z", "event": "outside"},
+                {"atUtc": "no timestamp", "event": "invalid"},
+            ],
+            "attempts": [{"attempt": 2, "events": [
+                {"atUtc": "2026-11-28T14:04:00Z", "event": "last-edge", "details": "gapUs=140000"}
+            ]}],
+            "playbackTestSuite": {"runs": [{"runId": 3, "observations": [
+                {"atUtc": "2026-11-28T14:04:10Z", "heard": "Skip"}
+            ]}]},
+            "current": {"note": "not an event"},
+        }
+
+        first = drive.event_window(doc, "first", 1)
+        last = drive.event_window(doc, "last", 1)
+
+        self.assertEqual(["first", "first-edge"], [row["event"] for row in first["events"]])
+        self.assertEqual("2026-11-28T14:05:00+00:00", last["window"]["toUtc"])
+        self.assertEqual(["last-edge", None, "last"], [row.get("event") for row in last["events"]])
+        self.assertEqual("gapUs=140000", last["events"][0]["details"])
+        self.assertEqual(2, last["events"][0]["attempt"])
+        self.assertEqual(3, last["events"][1]["runId"])
+        self.assertNotIn("current", last)
+
+    def test_refuses_empty_event_windows_and_preserves_original_export(self):
+        with self.assertRaisesRegex(ValueError, "timestamped"):
+            drive.event_window({"generatedAtUtc": "2026-11-28T14:01:00Z"}, "first", 1)
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "bookwave-diagnostics.json"
+            doc = {"timeline": [{"atUtc": "2026-11-28T14:05:00Z", "event": "pause"}]}
+            source.write_text(json.dumps(doc), encoding="utf-8")
+            report = drive.event_window(doc, "first", 0.5)
+            with self.assertRaises(ValueError):
+                drive.save_report(report, source)
+            self.assertEqual(doc, json.loads(source.read_text(encoding="utf-8")))
+
+    def test_pause_evidence_is_selected_by_its_own_timestamp(self):
+        doc = {"pauseReviews": [{"pausedAtUtc": "2026-11-28T14:01:10Z", "symptom": "Skip", "evidence": [
+            "2026-11-28T14:00:05Z audio-write gapUs=120000",
+            "2026-11-28T14:01:09Z audio-write gapUs=220000 zeroWrites=2",
+        ]}]}
+        first = drive.event_window(doc, "first", 1)
+        last = drive.event_window(doc, "last", 1)
+        self.assertEqual(["gapUs=120000"], [row["details"] for row in first["events"]])
+        evidence, review = last["events"]
+        self.assertEqual("gapUs=220000 zeroWrites=2", evidence["details"])
+        self.assertEqual("Skip", review["symptom"])
+        self.assertNotIn("evidence", review)
+
     def test_speaker_trial_and_checkpoint_source_survive_drive_cleanup(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)

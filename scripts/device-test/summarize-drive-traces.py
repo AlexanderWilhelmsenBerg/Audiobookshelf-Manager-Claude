@@ -1,4 +1,4 @@
-"""Reduce BookWave exports, Android btsnoop and Perfetto to a local, time-aligned drive report."""
+"""Summarize drive traces or extract a timed window from one BookWave diagnostics export."""
 
 import argparse
 import bisect
@@ -7,6 +7,7 @@ import csv
 import datetime as dt
 import io
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -36,8 +37,8 @@ def utc(value):
     return round(instant.timestamp() * SECOND)
 
 
-def stamp(t):
-    return dt.datetime.fromtimestamp(t / SECOND, dt.timezone.utc).isoformat(timespec="milliseconds")
+def stamp(t, timespec="milliseconds"):
+    return dt.datetime.fromtimestamp(t / SECOND, dt.timezone.utc).isoformat(timespec=timespec)
 
 
 def ms(value):
@@ -557,6 +558,68 @@ def summarize(folder, processor=None, hci_offset=None):
     return report
 
 
+def diagnostic_event_rows(doc):
+    def rows(group, key, section=None, **context):
+        entries = group.get(key)
+        if isinstance(entries, list):
+            for row in entries:
+                if isinstance(row, dict):
+                    yield {**context, **row, "section": section or key}
+
+    for key in ("timeline", "firstIncident", "problems"):
+        yield from rows(doc, key)
+    for review in rows(doc, "pauseReviews"):
+        evidence = review.pop("evidence", [])
+        yield review
+        if isinstance(evidence, list):
+            for line in evidence:
+                if isinstance(line, str):
+                    timestamp, _, body = line.partition(" ")
+                    kind, _, details = body.partition(" ")
+                    yield {"atUtc": timestamp, "event": kind, "details": details,
+                           "section": "pauseEvidence", "pausedAtUtc": review.get("pausedAtUtc")}
+    for attempt in rows(doc, "attempts"):
+        yield from rows(attempt, "events", "driveEvents", attempt=attempt.get("attempt"))
+    suite = doc.get("playbackTestSuite")
+    if isinstance(suite, dict):
+        yield from rows(suite, "headsetOutputHistory")
+        for run in rows(suite, "runs"):
+            context = {"runId": run.get("runId"), "caseId": run.get("caseId")}
+            yield from rows(run, "events", "testRunEvents", **context)
+            yield from rows(run, "observations", "testRunObservations", **context)
+
+
+def event_window(doc, mode, minutes):
+    if not math.isfinite(minutes) or minutes <= 0:
+        raise ValueError("The number of minutes must be positive and finite.")
+    if not isinstance(doc, dict):
+        raise ValueError("Choose a BookWave diagnostics JSON export.")
+    events = []
+    for row in diagnostic_event_rows(doc):
+        value = row.get("atUtc", row.get("pausedAtUtc"))
+        try:
+            at = utc(value) if isinstance(value, str) else None
+        except ValueError:
+            continue
+        if at is not None:
+            events.append((at, row))
+    if not events:
+        raise ValueError("The export contains no timestamped BookWave events.")
+    events.sort(key=lambda item: item[0])
+    start, end = events[0][0], events[-1][0]
+    interval = round(min(minutes * 60 * SECOND, end - start))
+    if mode == "first":
+        end = start + interval
+    else:
+        start = end - interval
+    return {
+        "schema": "bookwave-event-window-v1",
+        "build": doc.get("build"),
+        "window": {"mode": mode, "minutes": minutes, "fromUtc": stamp(start, "auto"), "toUtc": stamp(end, "auto")},
+        "events": [row for at, row in events if start <= at <= end],
+    }
+
+
 def save_report(report, output):
     if output.suffix.lower() != ".json":
         raise ValueError("Choose a .json filename for the generated summary.")
@@ -565,8 +628,8 @@ def save_report(report, output):
             previous = json.loads(output.read_text(encoding="utf-8-sig"))
         except (ValueError, OSError, UnicodeError):
             previous = None
-        if not isinstance(previous, dict) or previous.get("schema") != SCHEMA:
-            raise ValueError("Choose another --output; the existing file is not a generated drive summary.")
+        if not isinstance(previous, dict) or previous.get("schema") != report["schema"]:
+            raise ValueError("Choose another --output; the existing file uses a different report format.")
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=output.parent, suffix=".tmp", delete=False) as f:
         temp = Path(f.name)
         try:
@@ -580,16 +643,37 @@ def save_report(report, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("folder", type=Path, nargs="?", default=Path.cwd(), help="capture folder (default: current directory)")
-    parser.add_argument("--output", type=Path, help="default: bookwave-drive-summary.json inside capture folder")
+    parser.add_argument("path", type=Path, nargs="?", default=Path.cwd(), help="capture folder or one JSON export for a timed extract")
+    parser.add_argument("--output", type=Path, help="path to the generated JSON")
     parser.add_argument("--trace-processor", help="path to Perfetto trace_processor executable")
     parser.add_argument("--hci-offset-seconds", type=int, help="known seconds to ADD to raw Bluetooth timestamps to obtain UTC")
+    window = parser.add_mutually_exclusive_group()
+    window.add_argument("--first-minutes", type=float, help="extract events from the start of the provided JSON log")
+    window.add_argument("--last-minutes", type=float, help="extract events from the end of the provided JSON log")
     args = parser.parse_args()
+    mode = "first" if args.first_minutes is not None else "last"
+    minutes = args.first_minutes if mode == "first" else args.last_minutes
+    if minutes is not None:
+        if not args.path.is_file() or args.path.suffix.lower() != ".json":
+            parser.error("Pass a BookWave diagnostics JSON file for a timed extract.")
+        if args.trace_processor is not None or args.hci_offset_seconds is not None:
+            parser.error("The timed extract reads only the supplied BookWave JSON.")
+        output = args.output or args.path.with_name(f"{args.path.stem}-{mode}-{minutes:g}m.json")
+        try:
+            doc = json.loads(args.path.read_text(encoding="utf-8-sig"))
+            report = event_window(doc, mode, minutes)
+            save_report(report, output)
+        except (ValueError, OSError) as err:
+            parser.exit(1, f"{err}\n")
+        print(f"{len(report['events'])} events, {output.stat().st_size:,} bytes -> {output}")
+        return
     if args.hci_offset_seconds is not None and abs(args.hci_offset_seconds) > 14 * 3600:
         parser.error("HCI clock offset must be within 14 hours")
-    output = args.output or args.folder / "bookwave-drive-summary.json"
+    if not args.path.is_dir():
+        parser.error("Pass a capture folder, or select --first-minutes or --last-minutes for a JSON file.")
+    output = args.output or args.path / "bookwave-drive-summary.json"
     try:
-        report = summarize(args.folder, find_processor(args.trace_processor), args.hci_offset_seconds)
+        report = summarize(args.path, find_processor(args.trace_processor), args.hci_offset_seconds)
         save_report(report, output)
     except (ValueError, OSError) as err:
         parser.exit(1, f"{err}\n")

@@ -53,6 +53,9 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
         val offsetBytes: Int,
         val acceptedBytes: Int,
         val completed: Boolean,
+        val gapNs: Long?,
+        val delegateNs: Long,
+        val zeroWrites: Int,
     ) {
         fun fields(): String {
             val frames = format.pcmFrameBytes?.takeIf { acceptedBytes % it == 0 }?.let { acceptedBytes / it }
@@ -60,8 +63,12 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
             return "ptsUs=$pts offsetBytes=$offsetBytes acceptedBytes=$acceptedBytes " +
                 "acceptedFrames=${frames?.toString() ?: "null"} complete=$completed " +
                 "encoding=${format.encoding} sampleRate=${format.sampleRate} " +
-                "pcmFrameBytes=${format.pcmFrameBytes?.toString() ?: "null"}"
+                "pcmFrameBytes=${format.pcmFrameBytes?.toString() ?: "null"} " +
+                "gapUs=${gapNs.micros()} delegateUs=${delegateNs / 1_000} " +
+                "outsideWriteUs=${gapNs?.minus(delegateNs).micros()} zeroWrites=$zeroWrites"
         }
+
+        private fun Long?.micros(): String = this?.div(1_000)?.toString() ?: "null"
     }
 
     private class Row(
@@ -110,9 +117,9 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
     }
 
     @Synchronized
-    fun write(capture: Capture, epoch: Long, write: Write) {
+    fun write(capture: Capture, epoch: Long, returnedAt: Long, write: Write) {
         if (active !== capture) return
-        add(Row(capture, nowNs(), epoch, "audio-write", write))
+        add(Row(capture, returnedAt, epoch, "audio-write", write))
     }
 
     @Synchronized
@@ -191,7 +198,7 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
     @Synchronized
     private fun snapshot(): List<Row> = windows.flatMap(Window::rows)
 
-    private fun nowNs(): Long = clock.elapsed().inWholeNanoseconds
+    fun nowNs(): Long = clock.elapsed().inWholeNanoseconds
 
     private companion object {
         const val MAX_PAUSE_CLOCK_ROWS = 120

@@ -18,6 +18,10 @@ internal class DiagnosticAudioOutput(
     private val samplePreference: (String) -> Unit,
 ) : ForwardingAudioOutput(delegate) {
     private var blockedCapture: AudioOutputWriteTrace.Capture? = null
+    private var timingCapture: AudioOutputWriteTrace.Capture? = null
+    private var lastAcceptedNs: Long? = null
+    private var delegateNs = 0L
+    private var zeroWrites = 0
     private val position = trace.ClockSampler(AudioOutputWriteTrace.ClockStage.AudioOutput, epoch)
 
     init {
@@ -44,19 +48,48 @@ internal class DiagnosticAudioOutput(
         val drive = playerProbe.recording
         if (capture == null && drive == null) return super.write(buffer, encodedAccessUnitCount, presentationTimeUs)
         val offset = buffer.position()
+        val enteredAt = if (capture == null) 0L else trace.nowNs()
         val completed = super.write(buffer, encodedAccessUnitCount, presentationTimeUs)
+        val returnedAt = if (capture == null) 0L else trace.nowNs()
         val accepted = buffer.position() - offset
         drive?.accepted(playerProbe, epoch, format, buffer, offset, accepted)
-        // A retry loop with no accepted data must not hide the preceding progress in the rolling buffer.
-        if (capture != null && (accepted > 0 || blockedCapture !== capture)) {
-            trace.write(
-                capture,
-                epoch,
-                AudioOutputWriteTrace.Write(format, presentationTimeUs, offset, accepted, completed),
-            )
-            blockedCapture = capture.takeIf { accepted == 0 }
+        if (capture != null) {
+            if (timingCapture !== capture) resetTiming(capture)
+            delegateNs += returnedAt - enteredAt
+            if (accepted == 0) zeroWrites++
+            // Keep timing every retry without letting zero-byte writes crowd out evidence of progress.
+            if (accepted > 0 || blockedCapture !== capture) {
+                trace.write(
+                    capture,
+                    epoch,
+                    returnedAt,
+                    AudioOutputWriteTrace.Write(
+                        format,
+                        presentationTimeUs,
+                        offset,
+                        accepted,
+                        completed,
+                        lastAcceptedNs?.let { returnedAt - it },
+                        delegateNs,
+                        zeroWrites,
+                    ),
+                )
+                blockedCapture = capture.takeIf { accepted == 0 }
+            }
+            if (accepted > 0) {
+                lastAcceptedNs = returnedAt
+                delegateNs = 0
+                zeroWrites = 0
+            }
         }
         return completed
+    }
+
+    private fun resetTiming(capture: AudioOutputWriteTrace.Capture?) {
+        timingCapture = capture
+        lastAcceptedNs = null
+        delegateNs = 0
+        zeroWrites = 0
     }
 
     override fun flush() {
@@ -64,6 +97,7 @@ internal class DiagnosticAudioOutput(
         val capture = trace.active
         super.flush()
         blockedCapture = null
+        resetTiming(null)
         capture?.let { trace.outputEvent(it, epoch, "audio-output-flush") }
     }
 

@@ -176,3 +176,31 @@ Perfetto timestamps use the trace's wall-clock snapshots. Bluetooth time is matc
 independent BookWave and HCI connection events. If multiple offsets fit, packet timings are left
 unaligned. Supply `--hci-offset-seconds N` only if you independently know the seconds to add to the
 raw HCI clock to obtain UTC. The report distinguishes partial trace coverage and ambiguous streams.
+
+## Extract a time window from one JSON file
+
+To extract only the first or last five minutes of a BookWave JSON export, pass the file and a duration.
+The window starts at the earliest event or ends at the latest event. The extract keeps events in
+timestamp order, including pause review evidence within the window, and saves a separate JSON file
+next to the original. Use `--output` to choose a different destination.
+
+```powershell
+python .\summarize-drive-traces.py .\bookwave-diagnostics.json --first-minutes 5
+python .\summarize-drive-traces.py .\bookwave-diagnostics.json --last-minutes 5
+```
+
+## Read audio-write timing
+
+During opt-in playback capture, `audio-write` events in the full diagnostics and pause review evidence
+include four timing fields. On a write that accepted audio:
+
+| Field | Meaning |
+| --- | --- |
+| `gapUs` | Microseconds since the previous write that accepted audio on this output. |
+| `delegateUs` | Time spent inside the output write calls during that gap, including retries. |
+| `outsideWriteUs` | Time outside those calls during the same gap. |
+| `zeroWrites` | Attempts that accepted zero bytes since the previous successful write. |
+
+The first write, and the first write after a flush or a new capture, have no preceding gap. These
+measurements describe writes inside the phone. Use a listening observation to establish what reached
+the headset.
