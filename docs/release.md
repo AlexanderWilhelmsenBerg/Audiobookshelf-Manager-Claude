@@ -401,6 +401,9 @@ maintained; its older picker mechanism does not define the active Forgejo workfl
 
 In GitHub Actions, run **Build APK** with **Publish to GitHub Releases for in-app updates** on and
 **Embed the private Loopbound game bundle** off. The workflow runs verification before publication.
+Every APK build uses BookWave’s pinned Android Build Tools to verify the package, version code and
+signing certificate, then stages the APK under its update filename. You can verify staging in a
+test run with publication turned off.
 Publishing creates a publicly downloadable GitHub Release. Leave publication off for ordinary test
 artifacts and internal Loopbound builds. The protected signing identity is the same for in-place
 updates within each package.

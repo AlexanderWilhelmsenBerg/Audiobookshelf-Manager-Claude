@@ -218,6 +218,8 @@ jobs:
     if: ${{ always() && needs.source.result == 'success' && (needs.loopbound.result == 'success' || needs.loopbound.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      BOOKWAVE_APK_BUILD_TOOLS: '36.0.0'
     outputs:
       update_tag: ${{ steps.update.outputs.tag }}
     steps:
@@ -257,6 +259,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Ensure the pinned Android Build Tools are available
+        run: |
+          TOOLS="$ANDROID_HOME/build-tools/$BOOKWAVE_APK_BUILD_TOOLS"
+          if [[ ! -x "$TOOLS/aapt2" || ! -x "$TOOLS/apksigner" ]]; then
+            sdkmanager "build-tools;$BOOKWAVE_APK_BUILD_TOOLS"
+          fi
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -348,10 +357,8 @@ jobs:
       # artefact's name should describe the bytes attached to it. R-04 is exactly this failure: a
       # versionName that had not moved in nine builds made every field report name the wrong build.
       #
-      # `versionCode` is 1000 + this run's number, so every APK this workflow produces installs over the
-      # one before it regardless of which branch each came from. The pull request is in the artefact name
-      # and on the About tab instead of in the code — see `BuildIdentity`.
-      - name: Read the built version
+      # The workflow run number drives versionCode, and the PR number stays in the artifact name.
+      - name: Read and verify the built APK
         id: version
         env:
           VARIANT: ${{ needs.source.outputs.variant }}
@@ -360,23 +367,45 @@ jobs:
           SOURCE_BRANCH: ${{ needs.source.outputs.branch }}
           INCLUDE_LOOPBOUND: ${{ needs.source.outputs.include_loopbound }}
           LOOPBOUND_SHA: ${{ needs.loopbound.outputs.sha }}
+          EXPECTED_SIGNER: ${{ steps.keystore.outputs.signer }}
         run: |
           set -euo pipefail
-          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)
+          TOOLS="$ANDROID_HOME/build-tools/$BOOKWAVE_APK_BUILD_TOOLS"
+          if [[ ! -x "$TOOLS/aapt2" || ! -x "$TOOLS/apksigner" ]]; then
+            echo "::error::Android Build Tools $BOOKWAVE_APK_BUILD_TOOLS are required to verify the APK."
+            exit 1
+          fi
           APK=$(find "app/build/outputs/apk/$VARIANT" -maxdepth 1 -name '*.apk' | head -1)
-          test -n "$APK"
-          BADGING=$("$AAPT" dump badging "$APK")
+          if [[ -z "$APK" ]]; then
+            echo "::error::No $VARIANT APK was assembled."
+            exit 1
+          fi
+          BADGING=$("$TOOLS/aapt2" dump badging "$APK")
           NAME=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<<"$BADGING" | head -1)
           CODE=$(sed -n "s/.*versionCode='\([^']*\)'.*/\1/p" <<<"$BADGING" | head -1)
           PKG=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<<"$BADGING" | head -1)
+          EXPECTED_PACKAGE=org.homebord.bookwave
+          if [[ "$VARIANT" == debug ]]; then EXPECTED_PACKAGE+=.debug; fi
+          if [[ "$PKG" != "$EXPECTED_PACKAGE" || ! "$CODE" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::Expected $EXPECTED_PACKAGE and a positive version code. Got package '$PKG', code '$CODE'."
+            exit 1
+          fi
+          if ! CERTS=$("$TOOLS/apksigner" verify --print-certs "$APK"); then
+            echo "::error::apksigner could not verify the $VARIANT APK."
+            exit 1
+          fi
+          SIGNER=$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([[:xdigit:]]{64})[[:space:]]*$/\1/p' <<<"$CERTS")
+          if [[ ! "$EXPECTED_SIGNER" =~ ^[[:xdigit:]]{64}$ || "$SIGNER" != "$EXPECTED_SIGNER" ]]; then
+            echo "::error::The APK must have exactly one signer matching the configured BookWave certificate."
+            exit 1
+          fi
           echo "apk=$APK" >> "$GITHUB_OUTPUT"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
-          echo "pkg=$PKG" >> "$GITHUB_OUTPUT"
           # The pull request goes in the artefact's name because it is no longer in the code. A downloads
           # folder holding three of these has to be readable without opening any of them.
           echo "label=$NAME-$CODE${PR_NUMBER:+-pr$PR_NUMBER}" >> "$GITHUB_OUTPUT"
           {
-            echo "### ${{ inputs.variant }} APK"
+            echo "### $VARIANT APK"
             echo
             echo "| | |"
             echo "| --- | --- |"
@@ -390,28 +419,9 @@ jobs:
               echo "| Loopbound | not bundled |"
             fi
             echo "| Checks | ${{ needs.source.outputs.run_checks == 'true' && 'verifyDebug passed' || 'not run — assembled only' }} |"
+            echo "| Signer | \`${SIGNER:0:16}…\` |"
             echo
-            # Asked of the artefact rather than inferred from whether a secret was set: the point is to
-            # tell somebody whether the file they are about to download will install, and — for debug —
-            # whether it will install *over the one already on the phone*.
-            APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-            SIGNER=$("$APKSIGNER" verify --print-certs "$APK" 2>/dev/null \
-              | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
-            if [ -n "$SIGNER" ]; then
-              echo "| Signer | \`${SIGNER:0:16}…\` |"
-            fi
-            echo
-            if [ -z "$SIGNER" ]; then
-              echo "> **Unsigned**, because the signing secrets are not set on this repository."
-              if [ "${{ inputs.variant }}" = "release" ]; then
-                echo "> It cannot be installed as-is — it is for inspecting what R8 produced."
-              else
-                echo "> Signed with a key this runner generated and then threw away, so it will **not**"
-                echo "> install over an existing BookWave: \`adb install -r\` fails and you must"
-                echo "> uninstall first, losing the sign-in and the downloads."
-              fi
-              echo "> \`docs/release.md\` § Signing lists the four secrets that fix this."
-            elif [ "${{ inputs.variant }}" = "release" ]; then
+            if [[ "$VARIANT" == release ]]; then
               echo "> **Signed** with the upload key, and installable. Play App Signing re-signs it"
               echo "> on upload (ADR-0024), so this is not the key end users will verify against."
             else
@@ -467,26 +477,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+      # Prepare the exact artifact on test builds too so staging can be verified without publishing.
       - name: Stage the verified in-app update
-        if: ${{ needs.source.outputs.publish_update == 'true' }}
         id: update
         env:
           VARIANT: ${{ needs.source.outputs.variant }}
           APK: ${{ steps.version.outputs.apk }}
           CODE: ${{ steps.version.outputs.code }}
-          PACKAGE: ${{ steps.version.outputs.pkg }}
-          EXPECTED_SIGNER: ${{ steps.keystore.outputs.signer }}
         run: |
           set -euo pipefail
-          [[ "$CODE" =~ ^[1-9][0-9]*$ ]]
-          EXPECTED_PACKAGE=org.homebord.bookwave
-          if [ "$VARIANT" = "debug" ]; then EXPECTED_PACKAGE+=.debug; fi
-          test "$PACKAGE" = "$EXPECTED_PACKAGE"
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-          CERTS=$("$APKSIGNER" verify --print-certs "$APK")
-          SIGNER=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<<"$CERTS")
-          test -n "$EXPECTED_SIGNER"
-          test "$SIGNER" = "$EXPECTED_SIGNER"
           TAG="bookwave-$VARIANT-$CODE"
           mkdir -p update
           cp "$APK" "update/$TAG.apk"
