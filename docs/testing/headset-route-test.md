@@ -24,6 +24,10 @@ Keep the usual headset and car settings for all runs.
    The book should pause. End the competing audio and listen for the book to continue on the same headset.
    Repeat while issuing an explicit Pause or disconnecting the headset during the interruption. In those
    cases the book should stay paused.
+   For #381, trigger a Garmin spoken prompt during ordinary headset listening. Let it finish without
+   pressing Play. In the playback JSON, look for a temporary loss (`-3` or `-2`), a
+   `Pause` decision with `NoneVisible` if the prompt appeared late, then focus gain (`1`) and one
+   `ResumeRequested`. Confirm narration is audible on the same headset. Record any manual button press.
 2. Start the parked car while you hear the book. If the headset stays available, narration should stay there.
    With the car still connected, try the same headset video again. A later competing player must still pause
    the book even if Android already took permanent focus during connection.
