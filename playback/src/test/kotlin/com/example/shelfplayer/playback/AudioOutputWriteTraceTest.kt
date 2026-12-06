@@ -125,6 +125,56 @@ class AudioOutputWriteTraceTest {
     }
 
     @Test
+    fun `write gap separates time in the delegate and between calls including retries`() {
+        val clock = TestAppClock()
+        val trace = AudioOutputWriteTrace(clock)
+        var accept = true
+        val output = output(trace, pcm) { buffer ->
+            clock.advanceBy(5.milliseconds)
+            accept && consume(buffer)
+        }
+        trace.start()
+        output.write(ByteBuffer.allocateDirect(4), 1, 10)
+        accept = false
+        clock.advanceBy(200.milliseconds)
+        val next = ByteBuffer.allocateDirect(4)
+        repeat(2) { output.write(next, 1, 20) }
+        clock.advanceBy(300.milliseconds)
+        accept = true
+        output.write(next, 1, 20)
+        trace.mark("ProjectionDeparture", 7)
+
+        val row = trace.entries().last { " audio-write " in it }
+        assertTrue("gapUs=515000 delegateUs=15000 outsideWriteUs=500000 zeroWrites=2" in row, row)
+    }
+
+    @Test
+    fun `write timing does not bridge a flush or a new capture`() {
+        val clock = TestAppClock()
+        val trace = AudioOutputWriteTrace(clock)
+        val output = output(trace, pcm) { buffer ->
+            clock.advanceBy(5.milliseconds)
+            consume(buffer)
+        }
+        trace.start()
+        output.write(ByteBuffer.allocateDirect(4), 1, 10)
+        output.flush()
+        clock.advanceBy(500.milliseconds)
+        output.write(ByteBuffer.allocateDirect(4), 1, 20)
+        trace.mark("RouteSafetyPause", 7)
+
+        val afterFlush = trace.entries().last { " audio-write " in it }
+        assertTrue("gapUs=null delegateUs=5000 outsideWriteUs=null zeroWrites=0" in afterFlush, afterFlush)
+        trace.clear(keepRecording = true)
+        clock.advanceBy(500.milliseconds)
+        output.write(ByteBuffer.allocateDirect(4), 1, 30)
+        trace.mark("RouteSafetyPause", 7)
+
+        val afterRestart = trace.entries().single { " audio-write " in it }
+        assertTrue("gapUs=null delegateUs=5000 outsideWriteUs=null zeroWrites=0" in afterRestart, afterRestart)
+    }
+
+    @Test
     fun `native preference observations bracket exactly one Media3 delegate write`() {
         val calls = mutableListOf<String>()
         val type = AudioOutput::class.java
