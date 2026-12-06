@@ -5,6 +5,7 @@ import com.example.shelfplayer.core.common.time.AppClock
 import java.time.Instant
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
 internal enum class PlaybackPositionWrite {
@@ -64,11 +65,11 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
                 "acceptedFrames=${frames?.toString() ?: "null"} complete=$completed " +
                 "encoding=${format.encoding} sampleRate=${format.sampleRate} " +
                 "pcmFrameBytes=${format.pcmFrameBytes?.toString() ?: "null"} " +
-                "gapUs=${gapNs.micros()} delegateUs=${delegateNs / 1_000} " +
+                "gapUs=${gapNs.micros()} delegateUs=${delegateNs.nanoseconds.inWholeMicroseconds} " +
                 "outsideWriteUs=${gapNs?.minus(delegateNs).micros()} zeroWrites=$zeroWrites"
         }
 
-        private fun Long?.micros(): String = this?.div(1_000)?.toString() ?: "null"
+        private fun Long?.micros(): String = this?.nanoseconds?.inWholeMicroseconds?.toString() ?: "null"
     }
 
     private class Row(
