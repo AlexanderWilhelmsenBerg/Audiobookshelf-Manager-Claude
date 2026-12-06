@@ -61,6 +61,7 @@ import com.example.shelfplayer.feature.player.HistorySheet
 import com.example.shelfplayer.feature.player.MINI_PLAYER_MIN_HEIGHT
 import com.example.shelfplayer.feature.player.MiniPlayer
 import com.example.shelfplayer.feature.player.OutputControls
+import com.example.shelfplayer.feature.player.PauseReviewControl
 import com.example.shelfplayer.feature.player.PlayerActions
 import com.example.shelfplayer.feature.player.PlayerMotion
 import com.example.shelfplayer.feature.player.PlayerViewModel
@@ -411,6 +412,9 @@ private fun ShelfPlayerContent(
             state = playback,
             timer = timer,
             isNotificationBlocked = isNotificationBlocked,
+            pauseReview = {
+                playback.ownerProfileId?.let { PauseReviewControl(it) }
+            },
             skips = skipControls,
             // PRODUCT_SPEC PLAY-002 — collected here rather than inside the player, so the list and the
             // callback that acts on it come from the one view model that owns the session.

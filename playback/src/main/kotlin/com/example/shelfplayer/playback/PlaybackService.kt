@@ -2001,6 +2001,7 @@ class PlaybackService : MediaLibraryService() {
                 routeSafetyPause = routeSafetyPause,
                 outputFocusPause = focusPause,
             )
+            audioRouteLab.reviewTransport(input) { player?.currentMediaItem }
             when {
                 routeSafetyPause || input.interruptionReason != null -> autoCapture?.interrupted(input.reasonName)
                 input.isUserPause -> autoCapture?.transport(play = false)
@@ -2021,6 +2022,7 @@ class PlaybackService : MediaLibraryService() {
          * History sampler. Chapter lists remain in-process rather than duplicated in MediaItem extras.
          */
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            audioRouteLab.pauseReviews.resetPending()
             cancelOutputFocusResume()
             if (mediaItem == null && appliedFocus.manual) manualFocus.release()
             autoCapture?.intentReset()

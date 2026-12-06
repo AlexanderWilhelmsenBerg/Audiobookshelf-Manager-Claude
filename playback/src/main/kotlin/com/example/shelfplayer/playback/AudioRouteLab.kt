@@ -78,6 +78,7 @@ class AudioRouteLab @Inject constructor(
     private var unsubscribe: (() -> Unit)? = null
     private val recordingGeneration = AtomicLong(0)
     internal val outputWrites = AudioOutputWriteTrace(clock)
+    val pauseReviews = PlaybackPauseReviews(context, clock)
     private val frameProgress = AudioTrackProgressEvidence()
     private data class TimingRow(val capture: Long, val track: Long, val atNs: Long)
     private var lastTimingRow: TimingRow? = null
@@ -235,6 +236,7 @@ class AudioRouteLab @Inject constructor(
     }
 
     fun serviceActive(active: Boolean) {
+        pauseReviews.resetPending()
         if (_state.value.recording) record(if (active) "playback-service-started" else "playback-service-stopped")
     }
 
@@ -299,6 +301,7 @@ class AudioRouteLab @Inject constructor(
 
     fun stop() {
         if (!_state.value.recording) return
+        pauseReviews.resetPending()
         outputWrites.stop()
         closeEventObserver()
         stopDeviceObserver()
@@ -346,6 +349,7 @@ class AudioRouteLab @Inject constructor(
         _state.update { it.copy(entries = emptyList(), stallIncident = emptyList()) }
         if (_state.value.recording) startEventObserver(recordingGeneration.get())
         withContext(io) {
+            pauseReviews.clear()
             mutex.withLock { atomicIncident.delete() }
         }
         // Fresh rows may have arrived while the old file was being deleted.

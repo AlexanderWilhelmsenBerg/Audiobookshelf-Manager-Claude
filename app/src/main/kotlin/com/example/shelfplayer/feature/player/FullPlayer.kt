@@ -133,6 +133,7 @@ fun FullPlayer(
     isNotificationBlocked: Boolean = false,
     /** False while a player-owned modal surface should consume Back before the player itself. */
     backEnabled: Boolean = true,
+    pauseReview: @Composable () -> Unit = {},
 ) {
     var isMoreMenuOpen by remember { mutableStateOf(false) }
     var isOutputMenuOpen by remember { mutableStateOf(false) }
@@ -181,6 +182,7 @@ fun FullPlayer(
                 isMoreMenuOpen = isMoreMenuOpen,
                 onMoreMenuOpenChange = { isMoreMenuOpen = it },
             )
+            pauseReview()
 
             // In short windows the title and transport can need more height than the entire viewport.
             // Keep the top bar fixed and place the artwork beside the title in the scrolling control stack.

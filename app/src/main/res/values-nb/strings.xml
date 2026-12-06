@@ -1041,4 +1041,21 @@
     <string name="settings_equalizer_presence">Nærvær</string>
     <string name="settings_equalizer_treble">Diskant</string>
     <string name="settings_equalizer_gain">%1$+d dB</string>
+    <string name="pause_review_latest">Nylige pauser · %1$s</string>
+    <string name="pause_review_title">Nylige pauser</string>
+    <string name="pause_review_question">Hva hørte du?</string>
+    <string name="pause_review_unanswered">Ingen problemer meldt</string>
+    <string name="pause_review_no_problem">Ingen problemer</string>
+    <string name="pause_review_skip">Hakk eller hopp fremover</string>
+    <string name="pause_review_pause">Uventet pause</string>
+    <string name="pause_review_focus">Mulig tap av lydfokus</string>
+    <string name="pause_review_repeat">Lyden gjentok seg</string>
+    <string name="pause_review_speed">Avspillingen gikk raskere eller saktere</string>
+    <string name="pause_review_silence">Stille under avspilling</string>
+    <string name="pause_review_output">Lyden byttet utgang</string>
+    <string name="pause_review_no_resume">Avspillingen fortsatte ikke automatisk</string>
+    <string name="pause_review_new">Nytt problem</string>
+    <string name="pause_review_describe">Beskriv hva du hørte på dette tidspunktet når du deler rapporten.</string>
+    <string name="pause_review_wasnt_me">Det var ikke meg</string>
+    <string name="pause_review_remove">Fjern fra listen</string>
 </resources>
