@@ -1125,6 +1125,12 @@ Settings precedence:
 
 ### SET-002 Settings inventory
 
+GitHub-distributed BookWave APKs let the listener check for updates in **About**. The debug APK
+checks approved prereleases and the stable APK checks published releases built from `main`. Compare
+Android version codes and verify the downloaded checksum, application ID, version code, and signing
+certificate before opening the Android installer. The listener starts the download and confirms
+the installation. Google Play distributes updates to the Store build.
+
 **Playback**
 - default speed;
 - skip back/forward;

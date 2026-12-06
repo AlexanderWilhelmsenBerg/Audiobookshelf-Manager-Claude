@@ -6,8 +6,24 @@ plugins {
     alias(libs.plugins.kover)
 }
 
+val githubRelease = providers.gradleProperty("bookwave.githubRelease").map(String::toBooleanStrict).orElse(false)
+
 android {
     namespace = "com.example.shelfplayer"
+
+    // Only GitHub-distributed APKs include the installer.
+    sourceSets {
+        named("debug") { java.srcDir("src/githubUpdates/kotlin") }
+        named("release") {
+            if (githubRelease.get()) {
+                java.srcDir("src/githubUpdates/kotlin")
+                manifest.srcFile("src/githubUpdates/AndroidManifest.xml")
+            } else {
+                java.srcDir("src/storeDistribution/kotlin")
+            }
+        }
+        named("benchmark") { java.srcDir("src/storeDistribution/kotlin") }
+    }
 
     buildFeatures {
         buildConfig = true
@@ -89,6 +105,8 @@ dependencies {
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.robolectric)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
+    debugImplementation(libs.okhttp)
+    if (githubRelease.get()) add("releaseImplementation", libs.okhttp)
 }
 
 /*
