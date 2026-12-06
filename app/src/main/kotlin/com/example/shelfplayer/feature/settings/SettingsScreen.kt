@@ -80,6 +80,7 @@ import com.example.shelfplayer.ui.glass.glassContentColor
 import com.example.shelfplayer.ui.glass.playerChromeClearance
 import com.example.shelfplayer.ui.glass.reportsBackdropScroll
 import com.example.shelfplayer.ui.glass.systemGlass
+import com.example.shelfplayer.updates.AppUpdateRow
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import kotlin.math.ceil
@@ -210,6 +211,7 @@ fun SettingsRoute(
         ),
         onNavigateUp = onNavigateUp,
         modifier = modifier,
+        appUpdate = { AppUpdateRow() },
     )
 }
 
@@ -241,6 +243,7 @@ fun SettingsScreen(
     // AUTH-004 — debug only, and defaulted so `SettingsScreen` stays a pure function its tests can
     // render without a ViewModel (PRODUCT_SPEC 16.4).
     recovery: RecoveryTestInputs = RecoveryTestInputs(),
+    appUpdate: @Composable () -> Unit = {},
 ) {
     // The first tab, whichever that is. Named through `entries` rather than by hand so that reordering
     // the enum cannot leave the screen opening on a tab that is no longer the one the pager starts on —
@@ -465,6 +468,7 @@ fun SettingsScreen(
                             launcherIcon = launcherIcon,
                             onLauncherIconChanged = onLauncherIconChanged,
                             recovery = recovery,
+                            appUpdate = appUpdate,
                         )
                     }
                 }
@@ -555,10 +559,11 @@ private fun LazyListScope.aboutTab(
     launcherIcon: LauncherIcon,
     onLauncherIconChanged: (LauncherIcon) -> Unit,
     recovery: RecoveryTestInputs,
+    appUpdate: @Composable () -> Unit,
 ) {
     item { SectionHeader(text = stringResource(R.string.about_section_app)) }
     item { TextRow(labelRes = R.string.about_version, value = uiState.versionLabel) }
-    item(key = "about-app-update") { com.example.shelfplayer.updates.AppUpdateRow() }
+    item(key = "about-app-update") { appUpdate() }
     // Which build this is, for a report filed against it. The commit pins it to one revision; the type
     // separates a debug APK from a release one on a device where both can be installed side by side.
     item { TextRow(labelRes = R.string.about_build, value = uiState.buildLabel) }
