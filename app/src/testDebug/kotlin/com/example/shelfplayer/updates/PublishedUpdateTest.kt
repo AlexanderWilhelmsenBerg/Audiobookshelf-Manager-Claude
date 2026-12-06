@@ -1,5 +1,6 @@
 package com.example.shelfplayer.updates
 
+import android.annotation.SuppressLint
 import android.content.pm.PackageInfo
 import android.content.pm.Signature
 import android.content.pm.SigningInfo
@@ -75,6 +76,8 @@ class PublishedUpdateTest {
             ),
         )
 
+    // Robolectric runs this fixture at API 34, as specified above.
+    @SuppressLint("NewApi")
     private fun apk(id: String, version: Long, signer: String?) = PackageInfo().apply {
         packageName = id
         setLongVersionCode(version)

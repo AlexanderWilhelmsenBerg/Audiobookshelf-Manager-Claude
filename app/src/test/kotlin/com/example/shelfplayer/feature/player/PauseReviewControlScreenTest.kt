@@ -20,7 +20,7 @@ import kotlin.test.assertEquals
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "en")
-class PauseReviewControlTest {
+class PauseReviewControlScreenTest {
     @get:Rule val compose = createComposeRule()
 
     @Test fun `review a timestamp mark unexpected control and dismiss an accidental pair`() {
