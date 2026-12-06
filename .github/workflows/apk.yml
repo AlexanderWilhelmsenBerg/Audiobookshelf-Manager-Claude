@@ -25,6 +25,10 @@ on:
         description: 'Run verifyDebug before building'
         type: boolean
         default: false
+      publish_update:
+        description: 'Publish to GitHub Releases for in-app updates (requires Loopbound off, runs checks)'
+        type: boolean
+        default: false
       include_loopbound:
         description: 'Embed the private Loopbound game bundle'
         type: boolean
@@ -61,6 +65,7 @@ jobs:
       run_checks: ${{ steps.source.outputs.run_checks }}
       include_loopbound: ${{ steps.source.outputs.include_loopbound }}
       loopbound_ref: ${{ steps.source.outputs.loopbound_ref }}
+      publish_update: ${{ steps.source.outputs.publish_update }}
     steps:
       - name: Resolve and validate source
         id: source
@@ -74,8 +79,10 @@ jobs:
           MANUAL_RUN_CHECKS: ${{ inputs.run_checks }}
           MANUAL_INCLUDE_LOOPBOUND: ${{ inputs.include_loopbound }}
           MANUAL_LOOPBOUND_REF: ${{ inputs.loopbound_ref }}
+          MANUAL_PUBLISH_UPDATE: ${{ inputs.publish_update }}
         run: |
           set -euo pipefail
+          PUBLISH_UPDATE=false
 
           if [ "$EVENT_NAME" = "repository_dispatch" ]; then
             SHA="${VERIFIED_SHA,,}"
@@ -122,10 +129,22 @@ jobs:
             RUN_CHECKS="${MANUAL_RUN_CHECKS:-false}"
             INCLUDE_LOOPBOUND="${MANUAL_INCLUDE_LOOPBOUND:-true}"
             LOOPBOUND_REF="${MANUAL_LOOPBOUND_REF:-main}"
+            PUBLISH_UPDATE="${MANUAL_PUBLISH_UPDATE:-false}"
             echo "Manual build: $BRANCH @ ${SHA:0:8}; PR ${NUMBER:-none}."
           fi
 
           case "$VARIANT" in debug|release) ;; *) echo "::error::Unsupported APK variant: $VARIANT"; exit 1 ;; esac
+          if [ "$PUBLISH_UPDATE" = "true" ]; then
+            if [ "$GITHUB_REF_TYPE" != "branch" ] || { [ "$VARIANT" = "release" ] && [ "$BRANCH" != "main" ]; }; then
+              echo "::error::Public stable updates must be built from main. Debug updates must be built from a branch."
+              exit 1
+            fi
+            if [ "$INCLUDE_LOOPBOUND" != "false" ]; then
+              echo "::error::Turn off the private Loopbound bundle for public update APKs."
+              exit 1
+            fi
+            RUN_CHECKS=true
+          fi
           {
             echo "pr=${NUMBER:-}"
             echo "branch=$BRANCH"
@@ -134,6 +153,7 @@ jobs:
             echo "run_checks=$RUN_CHECKS"
             echo "include_loopbound=$INCLUDE_LOOPBOUND"
             echo "loopbound_ref=$LOOPBOUND_REF"
+            echo "publish_update=$PUBLISH_UPDATE"
           } >> "$GITHUB_OUTPUT"
 
   loopbound:
@@ -198,6 +218,8 @@ jobs:
     if: ${{ always() && needs.source.result == 'success' && (needs.loopbound.result == 'success' || needs.loopbound.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      update_tag: ${{ steps.update.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -283,7 +305,17 @@ jobs:
           BOOKWAVE_DEBUG_STORE_PASSWORD: ${{ secrets.BOOKWAVE_SIGNING_STORE_PASSWORD }}
           BOOKWAVE_DEBUG_KEY_ALIAS: ${{ secrets.BOOKWAVE_SIGNING_KEY_ALIAS }}
           BOOKWAVE_DEBUG_KEY_PASSWORD: ${{ secrets.BOOKWAVE_SIGNING_KEY_PASSWORD }}
-        run: ./gradlew verifyDebug -Pshelfplayer.warningsAsErrors=true
+          VARIANT: ${{ needs.source.outputs.variant }}
+          PUBLISH_UPDATE: ${{ needs.source.outputs.publish_update }}
+        run: |
+          set -euo pipefail
+          tasks=(verifyDebug)
+          options=(-Pshelfplayer.warningsAsErrors=true)
+          if [ "$VARIANT" = "release" ] && [ "$PUBLISH_UPDATE" = "true" ]; then
+            tasks+=(:app:lintRelease :app:testReleaseUnitTest)
+            options+=(-Pbookwave.githubRelease=true)
+          fi
+          ./gradlew "${tasks[@]}" "${options[@]}"
 
       - name: Assemble debug
         if: ${{ needs.source.outputs.variant == 'debug' }}
@@ -309,7 +341,8 @@ jobs:
           BOOKWAVE_SIGNING_STORE_PASSWORD: ${{ secrets.BOOKWAVE_SIGNING_STORE_PASSWORD }}
           BOOKWAVE_SIGNING_KEY_ALIAS: ${{ secrets.BOOKWAVE_SIGNING_KEY_ALIAS }}
           BOOKWAVE_SIGNING_KEY_PASSWORD: ${{ secrets.BOOKWAVE_SIGNING_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease
+          PUBLISH_UPDATE: ${{ needs.source.outputs.publish_update }}
+        run: ./gradlew :app:assembleRelease "-Pbookwave.githubRelease=$PUBLISH_UPDATE"
 
       # The version is read back out of the built APK rather than out of the build script, because the
       # artefact's name should describe the bytes attached to it. R-04 is exactly this failure: a
@@ -321,6 +354,7 @@ jobs:
       - name: Read the built version
         id: version
         env:
+          VARIANT: ${{ needs.source.outputs.variant }}
           PR_NUMBER: ${{ needs.source.outputs.pr }}
           SOURCE_SHA: ${{ needs.source.outputs.sha }}
           SOURCE_BRANCH: ${{ needs.source.outputs.branch }}
@@ -329,12 +363,15 @@ jobs:
         run: |
           set -euo pipefail
           AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)
-          APK=$(find app/build/outputs/apk -name '*.apk' | head -1)
+          APK=$(find "app/build/outputs/apk/$VARIANT" -maxdepth 1 -name '*.apk' | head -1)
+          test -n "$APK"
           BADGING=$("$AAPT" dump badging "$APK")
           NAME=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<<"$BADGING" | head -1)
           CODE=$(sed -n "s/.*versionCode='\([^']*\)'.*/\1/p" <<<"$BADGING" | head -1)
           PKG=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<<"$BADGING" | head -1)
           echo "apk=$APK" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "pkg=$PKG" >> "$GITHUB_OUTPUT"
           # The pull request goes in the artefact's name because it is no longer in the code. A downloads
           # folder holding three of these has to be readable without opening any of them.
           echo "label=$NAME-$CODE${PR_NUMBER:+-pr$PR_NUMBER}" >> "$GITHUB_OUTPUT"
@@ -429,3 +466,68 @@ jobs:
           path: app/build/outputs/mapping/release/**
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Stage the verified in-app update
+        if: ${{ needs.source.outputs.publish_update == 'true' }}
+        id: update
+        env:
+          VARIANT: ${{ needs.source.outputs.variant }}
+          APK: ${{ steps.version.outputs.apk }}
+          CODE: ${{ steps.version.outputs.code }}
+          PACKAGE: ${{ steps.version.outputs.pkg }}
+          EXPECTED_SIGNER: ${{ steps.keystore.outputs.signer }}
+        run: |
+          set -euo pipefail
+          [[ "$CODE" =~ ^[1-9][0-9]*$ ]]
+          EXPECTED_PACKAGE=org.homebord.bookwave
+          if [ "$VARIANT" = "debug" ]; then EXPECTED_PACKAGE+=.debug; fi
+          test "$PACKAGE" = "$EXPECTED_PACKAGE"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          CERTS=$("$APKSIGNER" verify --print-certs "$APK")
+          SIGNER=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<<"$CERTS")
+          test -n "$EXPECTED_SIGNER"
+          test "$SIGNER" = "$EXPECTED_SIGNER"
+          TAG="bookwave-$VARIANT-$CODE"
+          mkdir -p update
+          cp "$APK" "update/$TAG.apk"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK for the publishing job
+        if: ${{ needs.source.outputs.publish_update == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: pending-bookwave-update
+          path: update/*.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-update:
+    name: Publish the signed APK to GitHub Releases
+    needs: [source, apk]
+    if: ${{ !cancelled() && needs.source.result == 'success' && needs.apk.result == 'success' && needs.source.outputs.publish_update == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: pending-bookwave-update
+      - name: Publish update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.apk.outputs.update_tag }}
+          VARIANT: ${{ needs.source.outputs.variant }}
+          SOURCE_SHA: ${{ needs.source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^bookwave-(debug|release)-[1-9][0-9]*$ ]]
+          if TAG_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null); then
+            test "$TAG_SHA" = "$SOURCE_SHA"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SOURCE_SHA" >/dev/null
+          fi
+          flags=()
+          if [ "$VARIANT" = "debug" ]; then flags=(--prerelease --latest=false); fi
+          gh release create "$TAG" "$TAG.apk" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "BookWave $VARIANT build ${TAG##*-}" --notes "Verified signed APK from $SOURCE_SHA." "${flags[@]}"

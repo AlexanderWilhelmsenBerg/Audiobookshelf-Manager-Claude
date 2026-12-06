@@ -558,6 +558,7 @@ private fun LazyListScope.aboutTab(
 ) {
     item { SectionHeader(text = stringResource(R.string.about_section_app)) }
     item { TextRow(labelRes = R.string.about_version, value = uiState.versionLabel) }
+    item(key = "about-app-update") { com.example.shelfplayer.updates.AppUpdateRow() }
     // Which build this is, for a report filed against it. The commit pins it to one revision; the type
     // separates a debug APK from a release one on a device where both can be installed side by side.
     item { TextRow(labelRes = R.string.about_build, value = uiState.buildLabel) }
