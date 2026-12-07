@@ -116,6 +116,7 @@
     <string name="profiles_add">Legg til en server</string>
     <string name="profiles_active">I bruk</string>
     <string name="profiles_manage_named">Administrer %1$s</string>
+    <string name="profiles_working_named">Oppdaterer %1$s…</string>
     <string name="profiles_use_named">Bruk %1$s</string>
     <string name="profiles_sign_out">Logg av</string>
     <string name="profiles_sign_in_again">Logg på igjen</string>

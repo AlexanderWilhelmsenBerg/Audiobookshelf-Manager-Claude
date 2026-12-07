@@ -54,6 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.shelfplayer.R
 import com.example.shelfplayer.core.designsystem.component.ShelfEmptyState
 import com.example.shelfplayer.core.model.Profile
+import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.feature.lock.FailureText
 import com.example.shelfplayer.ui.glass.playerChromeClearance
 
@@ -166,9 +167,6 @@ private fun ProfileList(uiState: ProfileSwitcherUiState, actions: ProfileSwitche
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (uiState.isBusy) {
-            item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
-        }
         uiState.error?.let { error ->
             item {
                 Text(
@@ -188,7 +186,7 @@ private fun ProfileList(uiState: ProfileSwitcherUiState, actions: ProfileSwitche
             ProfileCard(
                 row = row,
                 isActive = row.profile.id == uiState.activeProfileId,
-                isBusy = uiState.isBusy,
+                workingProfileId = uiState.workingProfileId,
                 onSelected = { actions.onProfileSelected(row.profile.id) },
                 onSignOut = { actions.onSignOut(row.profile.id) },
                 onSignInAgain = { actions.onSignInAgain(row.serverUrl, row.profile.username) },
@@ -208,32 +206,19 @@ private fun ProfileList(uiState: ProfileSwitcherUiState, actions: ProfileSwitche
     }
 }
 
-/**
- * PRODUCT_SPEC AUTH-002 / 6.5 — one saved account.
- *
- * Three things a device run said were unclear, fixed here:
- *
- * - **Which account is in use.** "In use" as plain text between two buttons read as a third, disabled
- *   button. The active card now carries the theme's selected container colour and a filled badge, so the
- *   answer is visible before anything is read.
- * - **How to switch.** The whole card is the target, not a small text button. Tapping an inactive card
- *   switches to it; the active card is not clickable, because switching to what is already active is not
- *   an action.
- * - **What to do with a signed-out profile.** It offered *Sign out* — an action already taken, and no way
- *   back. A profile that needs to sign in again now offers exactly that, and carries its server address
- *   and username with it so nothing has to be retyped.
- */
+/** PRODUCT_SPEC AUTH-002 / 6.5: choose an account or open its management menu. */
 @Composable
 private fun ProfileCard(
     row: ProfileRow,
     isActive: Boolean,
-    isBusy: Boolean,
+    workingProfileId: ProfileId?,
     onSelected: () -> Unit,
     onSignOut: () -> Unit,
     onSignInAgain: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val profile = row.profile
+    val isBusy = workingProfileId != null
     val canSwitch = !isActive && !profile.requiresReauthentication
     val cardModifier = Modifier
         .fillMaxWidth()
@@ -263,7 +248,14 @@ private fun ProfileCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.Top,
         ) {
-            ProfileIdentity(row, isActive, isBusy, onSignInAgain, modifier = Modifier.weight(1f))
+            ProfileIdentity(
+                row = row,
+                isActive = isActive,
+                isBusy = isBusy,
+                isWorking = workingProfileId == profile.id,
+                onSignInAgain = onSignInAgain,
+                modifier = Modifier.weight(1f),
+            )
             ProfileManagementMenu(profile, isBusy, onSignOut, onRemove)
         }
     }
@@ -274,6 +266,7 @@ private fun ProfileIdentity(
     row: ProfileRow,
     isActive: Boolean,
     isBusy: Boolean,
+    isWorking: Boolean,
     onSignInAgain: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -283,8 +276,23 @@ private fun ProfileIdentity(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(text = profile.displayName, style = MaterialTheme.typography.titleMedium)
+        if (profile.username != profile.displayName) {
+            Text(
+                text = profile.username,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         if (isActive) {
             ActiveBadge()
+        }
+        if (isWorking) {
+            Text(
+                text = stringResource(R.string.profiles_working_named, profile.displayName),
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
         Text(
             text = stringResource(R.string.profiles_role, profile.role.name),

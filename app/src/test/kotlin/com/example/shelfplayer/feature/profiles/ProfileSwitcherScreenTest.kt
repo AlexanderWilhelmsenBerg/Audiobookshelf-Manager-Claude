@@ -2,6 +2,7 @@ package com.example.shelfplayer.feature.profiles
 
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -92,6 +93,24 @@ class ProfileSwitcherScreenTest {
         compose.onNode(hasText("kari") and hasClickAction()).performScrollTo().performClick()
 
         assertEquals(listOf(ProfileId("prf_kari")), chosen)
+    }
+
+    @Test
+    fun `the affected profile shows its username and the operation in progress`() {
+        val profile = row("kari")
+        compose.setContent {
+            ProfileSwitcherScreen(
+                uiState = ProfileSwitcherUiState(
+                    profiles = listOf(row("ada"), profile.copy(profile = profile.profile.copy(displayName = "Kari B"))),
+                    activeProfileId = ProfileId("prf_ada"),
+                    workingProfileId = profile.profile.id,
+                ),
+                actions = noActions(),
+            )
+        }
+
+        compose.onNode(hasText("Kari B") and hasText("kari") and hasText("Updating Kari B…")).assertIsNotEnabled()
+        compose.onNodeWithText("Updating ada…").assertDoesNotExist()
     }
 
     @Test

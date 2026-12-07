@@ -88,7 +88,7 @@ class ProfileSwitcherViewModel @Inject constructor(
                 ProfileRow(profile, byId[profile.serverId], hasPasscode = profile.id in protectedProfiles)
             },
             activeProfileId = active?.id,
-            isBusy = current.inFlight,
+            workingProfileId = current.workingProfileId,
             error = current.error,
             // Removing the last profile leaves nothing to show and nothing to switch to, which is the
             // signal the navigation graph uses to return to onboarding.
@@ -112,17 +112,15 @@ class ProfileSwitcherViewModel @Inject constructor(
      * nothing behind it.
      */
     fun onProfileSelected(profileId: ProfileId) {
-        if (action.value.inFlight) return
-        action.update { it.copy(inFlight = true, error = null) }
+        if (action.value.workingProfileId != null) return
+        action.update { it.copy(workingProfileId = profileId, error = null) }
         viewModelScope.launch {
             if (locks.isLocked(profileId)) {
-                action.update { it.copy(inFlight = false) }
+                action.update { it.copy(workingProfileId = null) }
                 unlock.value = UnlockPrompt(profileId = profileId)
                 return@launch
             }
-            val result = switchProfile(profileId)
-            action.update { it.copy(inFlight = false, error = (result as? AppResult.Failure)?.error) }
-            restoreAfter(profileId, result)
+            switchAndRestore(profileId)
         }
     }
 
@@ -146,11 +144,16 @@ class ProfileSwitcherViewModel @Inject constructor(
                 unlock.value = target.copy(isChecking = false, failure = failure)
                 return@launch
             }
+            action.update { it.copy(workingProfileId = target.profileId, error = null) }
             unlock.value = null
-            val result = switchProfile(target.profileId)
-            action.update { it.copy(error = (result as? AppResult.Failure)?.error) }
-            restoreAfter(target.profileId, result)
+            switchAndRestore(target.profileId)
         }
+    }
+
+    private suspend fun switchAndRestore(profileId: ProfileId) {
+        val result = switchProfile(profileId)
+        action.update { it.copy(workingProfileId = null, error = (result as? AppResult.Failure)?.error) }
+        restoreAfter(profileId, result)
     }
 
     /**
@@ -194,17 +197,17 @@ class ProfileSwitcherViewModel @Inject constructor(
      * profiles, which is the state PRODUCT_SPEC 6.5's "atomically" rules out.
      */
     private fun run(profileId: ProfileId, block: suspend (ProfileId) -> AppResult<Unit>) {
-        if (action.value.inFlight) return
-        action.update { it.copy(inFlight = true, error = null) }
+        if (action.value.workingProfileId != null) return
+        action.update { it.copy(workingProfileId = profileId, error = null) }
         viewModelScope.launch {
             val result = block(profileId)
             action.update {
-                it.copy(inFlight = false, error = (result as? AppResult.Failure)?.error)
+                it.copy(workingProfileId = null, error = (result as? AppResult.Failure)?.error)
             }
         }
     }
 
-    private data class ActionState(val inFlight: Boolean = false, val error: AppError? = null)
+    private data class ActionState(val workingProfileId: ProfileId? = null, val error: AppError? = null)
 
     private companion object {
         const val STOP_TIMEOUT_MILLIS = 5_000L
@@ -244,7 +247,9 @@ data class UnlockPrompt(val profileId: ProfileId, val isChecking: Boolean = fals
 data class ProfileSwitcherUiState(
     val profiles: List<ProfileRow> = emptyList(),
     val activeProfileId: ProfileId? = null,
-    val isBusy: Boolean = false,
+    val workingProfileId: ProfileId? = null,
     val error: AppError? = null,
     val hasNoProfiles: Boolean = false,
-)
+) {
+    val isBusy: Boolean get() = workingProfileId != null
+}

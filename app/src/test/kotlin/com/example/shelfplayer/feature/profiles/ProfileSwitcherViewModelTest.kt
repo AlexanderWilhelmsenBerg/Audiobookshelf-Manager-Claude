@@ -229,7 +229,11 @@ class ProfileSwitcherViewModelTest {
         // The second selection never started, so the first is still the one in progress and the one the
         // selection reflects — the two cannot end up describing different profiles.
         assertEquals(grace.id, state.value.activeProfileId)
+        assertEquals(grace.id, state.value.workingProfileId)
+
         auth.releaseRestore()
+
+        assertNull(state.value.workingProfileId)
     }
 
     /*
