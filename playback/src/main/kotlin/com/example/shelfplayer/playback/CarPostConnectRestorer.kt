@@ -15,6 +15,7 @@ import com.example.shelfplayer.domain.repository.PlaybackOpenOwner
  * testable against a real player without constructing the service. Behaviour is the service's original
  * post-connect behaviour, with AUTH-002 profile checks across suspensions:
  * - Arm / ArmAndPlay open a playable queue, set it, prepare it, and play only for ArmAndPlay.
+ *   If the queue cannot open, hold the same cached book for display without preparing or playing.
  * - None (the Never policy) installs the display-only holder: no prepare, no play, no /play session.
  * - Every install re-checks profile identity, the profile lock and player emptiness after suspension, because the
  *   driver or phone may have changed state while a network read was in flight.
@@ -27,8 +28,8 @@ internal class CarPostConnectRestorer(
     private val isProfileLocked: suspend () -> Boolean,
     /** The last played book id, after one allowed account refresh when the cache was empty. */
     private val lastPlayedBookId: suspend () -> LibraryItemId?,
-    /** The metadata-only holder for the resume candidate, after one allowed account refresh. */
-    private val heldResume: suspend () -> AutoLibrary.HeldResume?,
+    /** The metadata-only holder for the resume candidate, optionally allowing one account refresh. */
+    private val heldResume: suspend (allowRefresh: Boolean) -> AutoLibrary.HeldResume?,
     private val openQueue: suspend (PlaybackOpenOwner, LibraryItemId) -> Prepared?,
     private val acceptQueue: suspend (Prepared, suspend () -> Boolean, () -> Unit) -> Boolean,
     private val observer: Observer,
@@ -77,6 +78,9 @@ internal class CarPostConnectRestorer(
         val prepared = openQueue(claim, bookId)
         if (prepared == null) {
             observer.note("Android Auto post-connect could not open the resume queue", null)
+            if (!superseded(current, claim)) {
+                holdLastBook(current, claim, expectedBookId = bookId)
+            }
             return
         }
         if (prepared.session.profileId != claim.profileId || superseded(current, claim)) {
@@ -117,18 +121,26 @@ internal class CarPostConnectRestorer(
     }
 
     /**
-     * Issue #88 — gives a Never-policy car a current book without opening /play or preparing audio.
+     * Publishes the last book for Never or for a failed automatic queue open.
      *
      * The second profile/lock/emptiness check is after the possible account reconcile.
      */
-    private suspend fun holdLastBook(current: Player, claim: PlaybackOpenOwner) {
-        val held = heldResume()
+    private suspend fun holdLastBook(
+        current: Player,
+        claim: PlaybackOpenOwner,
+        expectedBookId: LibraryItemId? = null,
+    ) {
+        val held = heldResume(expectedBookId == null)
         if (held == null) {
             observer.note("Android Auto held resume candidate was empty", null)
             return
         }
         if (superseded(current, claim)) {
             observer.note("Android Auto held resume install was superseded", current)
+            return
+        }
+        if (expectedBookId != null && MediaItems.bookIdOf(held.item) != expectedBookId) {
+            observer.note("Android Auto cached resume candidate changed after queue open failed", null)
             return
         }
         observer.installing(

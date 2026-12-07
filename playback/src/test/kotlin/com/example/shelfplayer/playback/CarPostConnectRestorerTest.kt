@@ -79,7 +79,7 @@ class CarPostConnectRestorerTest {
 
     private fun restorer(
         lastPlayed: suspend () -> LibraryItemId? = { BOOK },
-        heldResume: suspend () -> AutoLibrary.HeldResume? = { held },
+        heldResume: suspend (Boolean) -> AutoLibrary.HeldResume? = { held },
         isRequestCurrent: () -> Boolean = { true },
         activeProfileLookup: suspend () -> ProfileId? = { activeProfile },
         beforeAcceptance: () -> Unit = {},
@@ -179,6 +179,70 @@ class CarPostConnectRestorerTest {
         assertEquals("queued", player.currentMediaItem?.mediaId)
         assertTrue(player.playbackState != Player.STATE_IDLE)
         assertTrue(player.playWhenReady)
+    }
+
+    @Test
+    fun `failed car queue restores the same cached book at its saved position and stays idle`() = runBlocking {
+        val cachedBook = AutoLibrary.HeldResume(item(BOOK.value), HELD_START_MS)
+        val attempts = mutableListOf<LibraryItemId>()
+        val unableToOpen = restorer(
+            heldResume = { allowRefresh ->
+                assertFalse(allowRefresh, "a failed queue must use cached metadata")
+                cachedBook
+            },
+            openQueue = {
+                attempts += it
+                null
+            },
+            commands = playbackCommands(),
+        )
+
+        for (action in listOf(AutoStartAction.Arm, AutoStartAction.ArmAndPlay)) {
+            player.play()
+            unableToOpen.restore(action, player)
+
+            assertEquals(BOOK.value, player.currentMediaItem?.mediaId)
+            assertEquals(HELD_START_MS, player.currentPosition)
+            assertEquals(Player.STATE_IDLE, player.playbackState)
+            assertFalse(player.playWhenReady)
+            player.clearMediaItems()
+        }
+        assertEquals(listOf(BOOK, BOOK), attempts, "the display fallback must not open another queue")
+    }
+
+    @Test
+    fun `failed car queue does not display a different resume candidate`() = runBlocking {
+        restorer(openQueue = { null }).restore(AutoStartAction.Arm, player)
+
+        assertEquals(0, player.mediaItemCount)
+    }
+
+    @Test
+    fun `failed car queue skips fallback once a newer command owns the player`() = runBlocking {
+        var currentRequest = true
+        restorer(
+            heldResume = { error("the obsolete car request must not resolve metadata") },
+            isRequestCurrent = { currentRequest },
+            openQueue = {
+                currentRequest = false
+                null
+            },
+        ).restore(AutoStartAction.ArmAndPlay, player)
+
+        assertEquals(0, player.mediaItemCount)
+    }
+
+    @Test
+    fun `failed car queue discards cached metadata if the profile changes during fallback`() = runBlocking {
+        restorer(
+            heldResume = {
+                activeProfile = ProfileId("second")
+                AutoLibrary.HeldResume(item(BOOK.value), HELD_START_MS)
+            },
+            openQueue = { null },
+        ).restore(AutoStartAction.Arm, player)
+
+        assertEquals(0, player.mediaItemCount)
     }
 
     @Test
