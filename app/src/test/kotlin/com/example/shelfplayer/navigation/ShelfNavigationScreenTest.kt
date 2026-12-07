@@ -1,7 +1,11 @@
 package com.example.shelfplayer.navigation
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -24,6 +28,28 @@ import kotlin.test.assertNull
 class ShelfNavigationScreenTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun `the screens stay in place during the cover transition in both directions`() {
+        val controller = render()
+        val listLeft = compose.onNodeWithText("Books").getUnclippedBoundsInRoot().left
+        compose.mainClock.autoAdvance = false
+
+        compose.runOnIdle {
+            val origin = checkNotNull(controller.currentBackStackEntry).id
+            controller.navigate(ShelfDestinations.bookFromFlatList(BOOK, origin, PROFILE))
+        }
+        compose.mainClock.advanceTimeBy(64)
+        val enteringLeft = compose.onNodeWithText("Back to books").getUnclippedBoundsInRoot().left
+        compose.mainClock.autoAdvance = true
+        val detailsLeft = compose.onNodeWithText("Back to books").getUnclippedBoundsInRoot().left
+        assertEquals(detailsLeft, enteringLeft, "the detail background should fade in at its final position")
+
+        compose.mainClock.autoAdvance = false
+        compose.runOnIdle { controller.popBackStack() }
+        compose.mainClock.advanceTimeBy(64)
+        assertEquals(listLeft, compose.onNodeWithText("Books").getUnclippedBoundsInRoot().left)
+    }
 
     @Test
     fun `flat Books retains the original entry and profile and Back returns to that entry`() {
@@ -58,9 +84,13 @@ class ShelfNavigationScreenTest {
         compose.setContent {
             controller = rememberNavController()
             ShelfAnimatedNavHost(controller, ShelfDestinations.HOME) {
-                composable(ShelfDestinations.HOME) { Text("Books") }
+                composable(ShelfDestinations.HOME) {
+                    Box(Modifier.fillMaxSize()) { Text("Books") }
+                }
                 composable(ShelfDestinations.BOOK, arguments = ShelfDestinations.bookArguments) {
-                    Button(onClick = { controller.navigateUp() }) { Text("Back to books") }
+                    Box(Modifier.fillMaxSize()) {
+                        Button(onClick = { controller.navigateUp() }) { Text("Back to books") }
+                    }
                 }
             }
         }

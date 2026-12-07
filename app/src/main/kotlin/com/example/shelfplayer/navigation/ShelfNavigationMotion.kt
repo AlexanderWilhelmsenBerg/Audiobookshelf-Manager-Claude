@@ -14,6 +14,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.navigation.NavBackStackEntry
 import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.ServerId
@@ -21,29 +22,51 @@ import com.example.shelfplayer.core.model.library.Book
 
 private const val UTILITY_MILLIS = 140
 private const val DETAIL_MILLIS = 200
+private const val SHARED_COVER_MILLIS = 300
 internal const val DETAIL_TRAVEL = 10
 internal const val BACKGROUND_TRAVEL = 20
 
-internal fun String?.isShelfDetailDestination(): Boolean = when (this) {
-    ShelfDestinations.BOOK, ShelfDestinations.AUTHOR, ShelfDestinations.SERIES, ShelfDestinations.EDIT_METADATA -> true
-    else -> false
+internal enum class ShelfRouteMotion(val durationMillis: Int) {
+    Utility(UTILITY_MILLIS),
+    Detail(DETAIL_MILLIS),
+    SharedCover(SHARED_COVER_MILLIS),
 }
 
-internal fun shelfRouteEnter(isDetail: Boolean, direction: Int, divisor: Int): EnterTransition {
+/** The shared artwork moves in the overlay while the two screens crossfade in place. */
+internal fun shelfRouteMotion(source: NavBackStackEntry, destination: NavBackStackEntry): ShelfRouteMotion {
+    val route = destination.destination.route
+    val arguments = destination.arguments
+    return when {
+        route == ShelfDestinations.BOOK &&
+            source.destination.route == ShelfDestinations.HOME &&
+            arguments != null &&
+            arguments.getString(ShelfDestinations.ARG_COVER_ENTRY) == source.id &&
+            arguments.getString(ShelfDestinations.ARG_COVER_PROFILE) != null -> ShelfRouteMotion.SharedCover
+
+        route == ShelfDestinations.BOOK ||
+            route == ShelfDestinations.AUTHOR ||
+            route == ShelfDestinations.SERIES ||
+            route == ShelfDestinations.EDIT_METADATA -> ShelfRouteMotion.Detail
+
+        else -> ShelfRouteMotion.Utility
+    }
+}
+
+internal fun ShelfRouteMotion.enter(direction: Int, divisor: Int): EnterTransition {
     if (!ValueAnimator.areAnimatorsEnabled()) return EnterTransition.None
-    val fade = fadeIn(tween(if (isDetail) DETAIL_MILLIS else UTILITY_MILLIS))
-    return if (isDetail) {
-        fade + slideInHorizontally(tween(DETAIL_MILLIS)) { width -> width * direction / divisor }
+    val fade = fadeIn(tween(durationMillis))
+    return if (this == ShelfRouteMotion.Detail) {
+        fade + slideInHorizontally(tween(durationMillis)) { width -> width * direction / divisor }
     } else {
         fade
     }
 }
 
-internal fun shelfRouteExit(isDetail: Boolean, direction: Int, divisor: Int): ExitTransition {
+internal fun ShelfRouteMotion.exit(direction: Int, divisor: Int): ExitTransition {
     if (!ValueAnimator.areAnimatorsEnabled()) return ExitTransition.None
-    val fade = fadeOut(tween(if (isDetail) DETAIL_MILLIS else UTILITY_MILLIS))
-    return if (isDetail) {
-        fade + slideOutHorizontally(tween(DETAIL_MILLIS)) { width -> width * direction / divisor }
+    val fade = fadeOut(tween(durationMillis))
+    return if (this == ShelfRouteMotion.Detail) {
+        fade + slideOutHorizontally(tween(durationMillis)) { width -> width * direction / divisor }
     } else {
         fade
     }
@@ -78,7 +101,7 @@ internal class BookCoverMotion(
                     CoverKey(originEntry, profileId, book.serverId, book.id),
                 ),
                 animatedVisibilityScope = visibility,
-                boundsTransform = { _, _ -> tween(DETAIL_MILLIS) },
+                boundsTransform = { _, _ -> tween(SHARED_COVER_MILLIS) },
             )
         }
     }

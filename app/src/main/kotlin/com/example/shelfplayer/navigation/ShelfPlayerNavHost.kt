@@ -242,16 +242,16 @@ internal fun ShelfAnimatedNavHost(
         startDestination = startDestination,
         modifier = Modifier.fillMaxSize(),
         enterTransition = {
-            shelfRouteEnter(targetState.destination.route.isShelfDetailDestination(), trailing, DETAIL_TRAVEL)
+            shelfRouteMotion(initialState, targetState).enter(trailing, DETAIL_TRAVEL)
         },
         exitTransition = {
-            shelfRouteExit(targetState.destination.route.isShelfDetailDestination(), -trailing, BACKGROUND_TRAVEL)
+            shelfRouteMotion(initialState, targetState).exit(-trailing, BACKGROUND_TRAVEL)
         },
         popEnterTransition = {
-            shelfRouteEnter(initialState.destination.route.isShelfDetailDestination(), -trailing, BACKGROUND_TRAVEL)
+            shelfRouteMotion(targetState, initialState).enter(-trailing, BACKGROUND_TRAVEL)
         },
         popExitTransition = {
-            shelfRouteExit(initialState.destination.route.isShelfDetailDestination(), trailing, DETAIL_TRAVEL)
+            shelfRouteMotion(targetState, initialState).exit(trailing, DETAIL_TRAVEL)
         },
         builder = builder,
     )
