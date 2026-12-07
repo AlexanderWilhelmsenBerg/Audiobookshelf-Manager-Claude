@@ -1,7 +1,10 @@
 package com.example.shelfplayer.navigation
 
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import com.example.shelfplayer.core.model.AuthorId
 import com.example.shelfplayer.core.model.LibraryItemId
+import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.SeriesId
 import java.net.URLEncoder
 
@@ -35,7 +38,7 @@ object ShelfDestinations {
 
     /** PRODUCT_SPEC EPIC USER — the server's own accounts. Admin only; the screen and the server both check. */
     const val SERVER_USERS = "server-users"
-    const val BOOK = "book/{bookId}"
+    const val BOOK = "book/{bookId}?coverEntry={coverEntry}&coverProfile={coverProfile}"
 
     /** PRODUCT_SPEC MGR-001 — the metadata editor, addressed at the book it edits. */
     const val EDIT_METADATA = "book/{bookId}/metadata"
@@ -47,6 +50,22 @@ object ShelfDestinations {
     const val ARG_BOOK_ID = "bookId"
     const val ARG_SERIES_ID = "seriesId"
     const val ARG_AUTHOR_ID = "authorId"
+    internal const val ARG_COVER_ENTRY = "coverEntry"
+    internal const val ARG_COVER_PROFILE = "coverProfile"
+
+    internal val bookArguments = listOf(
+        navArgument(ARG_BOOK_ID) { type = NavType.StringType },
+        navArgument(ARG_COVER_ENTRY) {
+            type = NavType.StringType
+            nullable = true
+            defaultValue = null
+        },
+        navArgument(ARG_COVER_PROFILE) {
+            type = NavType.StringType
+            nullable = true
+            defaultValue = null
+        },
+    )
 
     /**
      * The arguments are URL-encoded: a server address contains `:` and `/`, which would otherwise end the
@@ -58,6 +77,9 @@ object ShelfDestinations {
     private fun encode(value: String?): String = URLEncoder.encode(value.orEmpty(), Charsets.UTF_8.name())
 
     fun book(bookId: LibraryItemId): String = "book/${bookId.value}"
+
+    internal fun bookFromFlatList(bookId: LibraryItemId, originEntry: String, profileId: ProfileId): String =
+        book(bookId) + "?$ARG_COVER_ENTRY=${encode(originEntry)}&$ARG_COVER_PROFILE=${encode(profileId.value)}"
 
     fun editMetadata(bookId: LibraryItemId): String = "book/${bookId.value}/metadata"
 

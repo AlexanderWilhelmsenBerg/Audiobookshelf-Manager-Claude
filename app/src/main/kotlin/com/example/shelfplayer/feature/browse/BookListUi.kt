@@ -65,6 +65,7 @@ internal fun BookCard(
      * the adaptive SeriesBookCard, whose text must remain readable at large font scales.
      */
     onPlay: (() -> Unit)? = null,
+    coverModifier: Modifier = Modifier,
 ) {
     // LIB-002 / PRODUCT_SPEC 17.3: the scroll trace points to layer/drawing cost. Let Haze
     // sample this row's backdrop input; title, cover, progress and hit targets remain full size.
@@ -80,7 +81,10 @@ internal fun BookCard(
             modifier = Modifier.heightIn(min = ROW_MIN_HEIGHT),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BookCoverThumbnail(book = book, modifier = Modifier.coverPadding().height(ROW_MIN_HEIGHT))
+            BookCoverThumbnail(
+                book = book,
+                modifier = Modifier.coverPadding().height(ROW_MIN_HEIGHT).then(coverModifier),
+            )
             Column(
                 modifier = Modifier
                     .weight(1f)

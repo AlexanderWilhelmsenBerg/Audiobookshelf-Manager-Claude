@@ -29,8 +29,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -68,6 +70,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -108,6 +111,7 @@ import com.example.shelfplayer.core.designsystem.component.ShelfLoadingState
 import com.example.shelfplayer.core.designsystem.theme.LocalBookWaveDesign
 import com.example.shelfplayer.core.model.AuthorId
 import com.example.shelfplayer.core.model.LibraryItemId
+import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.SeriesId
 import com.example.shelfplayer.core.model.SyncStatus
 import com.example.shelfplayer.core.model.library.Book
@@ -117,6 +121,7 @@ import com.example.shelfplayer.feature.browse.BookSortRow
 import com.example.shelfplayer.feature.browse.GroupCard
 import com.example.shelfplayer.feature.browse.GroupCardEditAction
 import com.example.shelfplayer.feature.browse.SeriesCard
+import com.example.shelfplayer.navigation.LocalBookCoverMotion
 import com.example.shelfplayer.ui.gesture.PAGE_EDGE_INSET
 import com.example.shelfplayer.ui.gesture.offscreenPage
 import com.example.shelfplayer.ui.gesture.rememberEdgeOverspill
@@ -1187,7 +1192,9 @@ private fun AxisContent(
     // Each axis is a different list. Reusing one remembered LazyColumn position made a newly selected
     // axis open halfway down when the previous one had been scrolled.
     key(uiState.axis, uiState.booksView, uiState.focus) {
+        val listState = rememberLazyListState()
         LazyColumn(
+            state = listState,
             modifier = modifier
                 .fillMaxSize()
                 .testTag(HOME_AXIS_LIST_TEST_TAG),
@@ -1209,10 +1216,11 @@ private fun AxisContent(
                     )
                 } else {
                     items(items = uiState.books, key = { it.id.value }) { book ->
-                        BookCard(
+                        FlatBookRow(
                             book = book,
-                            onClick = { actions.onBookSelected(book.id) },
-                            modifier = Modifier.padding(horizontal = 16.dp),
+                            profileId = uiState.profile?.id,
+                            listState = listState,
+                            onOpen = actions.onBookSelected,
                         )
                     }
                 }
@@ -1267,6 +1275,28 @@ private fun AxisContent(
             }
         }
     }
+}
+
+@Composable
+private fun FlatBookRow(book: Book, profileId: ProfileId?, listState: LazyListState, onOpen: (LibraryItemId) -> Unit) {
+    val motion = LocalBookCoverMotion.current
+    val isVisible by remember(listState, book.id) {
+        derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == book.id.value } }
+    }
+    val cover = if (motion != null && isVisible) motion.cover(book, profileId) else null
+    val openWithCover = motion?.openFromList
+    BookCard(
+        book = book,
+        onClick = {
+            if (cover != null && openWithCover != null && profileId != null) {
+                openWithCover(book.id, profileId)
+            } else {
+                onOpen(book.id)
+            }
+        },
+        modifier = Modifier.padding(horizontal = 16.dp),
+        coverModifier = cover ?: Modifier,
+    )
 }
 
 /**

@@ -1,0 +1,75 @@
+package com.example.shelfplayer.navigation
+
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.example.shelfplayer.core.model.LibraryItemId
+import com.example.shelfplayer.core.model.ProfileId
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+/** The optional cover origin must survive navigation without changing ordinary Book links or Back. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ShelfNavigationScreenTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    @Test
+    fun `flat Books retains the original entry and profile and Back returns to that entry`() {
+        val controller = render()
+        var origin = ""
+        compose.runOnIdle {
+            origin = checkNotNull(controller.currentBackStackEntry).id
+            controller.navigate(ShelfDestinations.bookFromFlatList(BOOK, origin, PROFILE))
+        }
+        compose.runOnIdle {
+            val arguments = checkNotNull(controller.currentBackStackEntry?.arguments)
+            assertEquals(BOOK.value, arguments.getString(ShelfDestinations.ARG_BOOK_ID))
+            assertEquals(origin, arguments.getString(ShelfDestinations.ARG_COVER_ENTRY))
+            assertEquals(PROFILE.value, arguments.getString(ShelfDestinations.ARG_COVER_PROFILE))
+        }
+        compose.onNodeWithText("Back to books").performClick()
+        compose.runOnIdle {
+            assertEquals(origin, controller.currentBackStackEntry?.id)
+        }
+
+        compose.runOnIdle { controller.navigate(ShelfDestinations.book(BOOK)) }
+        compose.runOnIdle {
+            val arguments = checkNotNull(controller.currentBackStackEntry?.arguments)
+            assertEquals(BOOK.value, arguments.getString(ShelfDestinations.ARG_BOOK_ID))
+            assertNull(arguments.getString(ShelfDestinations.ARG_COVER_ENTRY))
+            assertNull(arguments.getString(ShelfDestinations.ARG_COVER_PROFILE))
+        }
+    }
+
+    private fun render(): NavHostController {
+        lateinit var controller: NavHostController
+        compose.setContent {
+            controller = rememberNavController()
+            ShelfAnimatedNavHost(controller, ShelfDestinations.HOME) {
+                composable(ShelfDestinations.HOME) { Text("Books") }
+                composable(ShelfDestinations.BOOK, arguments = ShelfDestinations.bookArguments) {
+                    Button(onClick = { controller.navigateUp() }) { Text("Back to books") }
+                }
+            }
+        }
+        compose.waitForIdle()
+        return controller
+    }
+
+    private companion object {
+        val BOOK = LibraryItemId("book-one")
+        val PROFILE = ProfileId("listener-one")
+    }
+}
