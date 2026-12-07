@@ -2,22 +2,29 @@ package com.example.shelfplayer.feature.profiles
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -35,7 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -48,6 +55,7 @@ import com.example.shelfplayer.R
 import com.example.shelfplayer.core.designsystem.component.ShelfEmptyState
 import com.example.shelfplayer.core.model.Profile
 import com.example.shelfplayer.feature.lock.FailureText
+import com.example.shelfplayer.ui.glass.playerChromeClearance
 
 @Composable
 fun ProfileSwitcherRoute(
@@ -120,47 +128,8 @@ fun ProfileSwitcherScreen(
             return@Scaffold
         }
 
-        LazyColumn(
-            modifier = content,
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            uiState.error?.let { error ->
-                item {
-                    Text(
-                        text = error.summary,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { liveRegion = LiveRegionMode.Assertive },
-                    )
-                    TextButton(onClick = actions.onErrorDismissed) {
-                        Text(text = stringResource(R.string.profiles_dismiss))
-                    }
-                }
-            }
-
-            items(uiState.profiles, key = { it.profile.id.value }) { row ->
-                ProfileCard(
-                    row = row,
-                    isActive = row.profile.id == uiState.activeProfileId,
-                    isBusy = uiState.isBusy,
-                    onSelected = { actions.onProfileSelected(row.profile.id) },
-                    onSignOut = { actions.onSignOut(row.profile.id) },
-                    onSignInAgain = { actions.onSignInAgain(row.serverUrl, row.profile.username) },
-                    onRemove = { pendingRemoval = row.profile },
-                )
-            }
-
-            item {
-                TextButton(
-                    onClick = actions.onAddProfile,
-                    enabled = !uiState.isBusy,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(text = stringResource(R.string.profiles_add))
-                }
-            }
+        Box(modifier = content, contentAlignment = Alignment.TopCenter) {
+            ProfileList(uiState, actions, onRemove = { pendingRemoval = it })
         }
     }
 
@@ -182,6 +151,60 @@ fun ProfileSwitcherScreen(
             },
             onDismiss = { pendingRemoval = null },
         )
+    }
+}
+
+@Composable
+private fun ProfileList(uiState: ProfileSwitcherUiState, actions: ProfileSwitcherActions, onRemove: (Profile) -> Unit) {
+    LazyColumn(
+        modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            top = 16.dp,
+            end = 16.dp,
+            bottom = 16.dp + playerChromeClearance(),
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (uiState.isBusy) {
+            item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+        }
+        uiState.error?.let { error ->
+            item {
+                Text(
+                    text = error.summary,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { liveRegion = LiveRegionMode.Assertive },
+                )
+                TextButton(onClick = actions.onErrorDismissed) {
+                    Text(text = stringResource(R.string.profiles_dismiss))
+                }
+            }
+        }
+
+        items(uiState.profiles, key = { it.profile.id.value }) { row ->
+            ProfileCard(
+                row = row,
+                isActive = row.profile.id == uiState.activeProfileId,
+                isBusy = uiState.isBusy,
+                onSelected = { actions.onProfileSelected(row.profile.id) },
+                onSignOut = { actions.onSignOut(row.profile.id) },
+                onSignInAgain = { actions.onSignInAgain(row.serverUrl, row.profile.username) },
+                onRemove = { onRemove(row.profile) },
+            )
+        }
+
+        item {
+            TextButton(
+                onClick = actions.onAddProfile,
+                enabled = !uiState.isBusy,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(text = stringResource(R.string.profiles_add))
+            }
+        }
     }
 }
 
@@ -211,16 +234,19 @@ private fun ProfileCard(
     onRemove: () -> Unit,
 ) {
     val profile = row.profile
-    val selectLabel = stringResource(R.string.profiles_use_named, profile.displayName)
+    val canSwitch = !isActive && !profile.requiresReauthentication
     val cardModifier = Modifier
         .fillMaxWidth()
         .then(
-            if (isActive || isBusy) {
-                Modifier
+            if (canSwitch) {
+                Modifier.clickable(
+                    enabled = !isBusy,
+                    onClickLabel = stringResource(R.string.profiles_use_named, profile.displayName),
+                    role = Role.Button,
+                    onClick = onSelected,
+                )
             } else {
                 Modifier
-                    .clickable(onClick = onSelected)
-                    .semantics { contentDescription = selectLabel }
             },
         )
 
@@ -232,81 +258,101 @@ private fun ProfileCard(
             CardDefaults.cardColors()
         },
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Top,
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = profile.displayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                if (isActive) {
-                    ActiveBadge()
-                }
-            }
+            ProfileIdentity(row, isActive, isBusy, onSignInAgain, modifier = Modifier.weight(1f))
+            ProfileManagementMenu(profile, isBusy, onSignOut, onRemove)
+        }
+    }
+}
+
+@Composable
+private fun ProfileIdentity(
+    row: ProfileRow,
+    isActive: Boolean,
+    isBusy: Boolean,
+    onSignInAgain: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val profile = row.profile
+    Column(
+        modifier = modifier.padding(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(text = profile.displayName, style = MaterialTheme.typography.titleMedium)
+        if (isActive) {
+            ActiveBadge()
+        }
+        Text(
+            text = stringResource(R.string.profiles_role, profile.role.name),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        // PRODUCT_SPEC AUTH-002 — which server this account is on. Two profiles on one server look
+        // identical without it, and two accounts with the same username on different servers are the
+        // case where guessing wrong actually costs something.
+        row.server?.let { server ->
             Text(
-                text = stringResource(R.string.profiles_role, profile.role.name),
+                text = server.baseUrl,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            // PRODUCT_SPEC AUTH-002 — which server this account is on. Two profiles on one server look
-            // identical without it, and two accounts with the same username on different servers are the
-            // case where guessing wrong actually costs something.
-            row.server?.let { server ->
-                Text(
-                    text = server.baseUrl,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+        }
+        // AUTH-005 — the same reasoning as the reauthentication mark below, and it arrived for the
+        // same reason: `SwitchProfileUseCase` refuses a locked profile, so a card that gave no sign of
+        // it offered an action the app would decline. Stating it turns a failure into an expectation.
+        if (row.hasPasscode) {
+            Text(
+                text = stringResource(R.string.profiles_locked),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        // PRODUCT_SPEC AUTH-004 — the mark is visible rather than only enforced, so the user learns why
+        // a refresh is refused before they try one.
+        if (profile.requiresReauthentication) {
+            Text(
+                text = stringResource(R.string.profiles_needs_sign_in),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            TextButton(onClick = onSignInAgain, enabled = !isBusy) {
+                Text(text = stringResource(R.string.profiles_sign_in_again))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileManagementMenu(profile: Profile, isBusy: Boolean, onSignOut: () -> Unit, onRemove: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }, enabled = !isBusy) {
+            Icon(
+                imageVector = Icons.Filled.MoreVert,
+                contentDescription = stringResource(R.string.profiles_manage_named, profile.displayName),
+            )
+        }
+        DropdownMenu(expanded = expanded && !isBusy, onDismissRequest = { expanded = false }) {
+            if (!profile.requiresReauthentication) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.profiles_sign_out)) },
+                    onClick = {
+                        expanded = false
+                        onSignOut()
+                    },
                 )
             }
-            // AUTH-005 — the same reasoning as the reauthentication mark below, and it arrived for the
-            // same reason: `SwitchProfileUseCase` refuses a locked profile, so a card that gave no sign of
-            // it offered an action the app would decline. Stating it turns a failure into an expectation.
-            if (row.hasPasscode) {
-                Text(
-                    text = stringResource(R.string.profiles_locked),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            // PRODUCT_SPEC AUTH-004 — the mark is visible rather than only enforced, so the user learns why
-            // a refresh is refused before they try one.
-            if (profile.requiresReauthentication) {
-                Text(
-                    text = stringResource(R.string.profiles_needs_sign_in),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                if (!isActive) {
-                    TextButton(onClick = onSelected, enabled = !isBusy) {
-                        Text(text = stringResource(R.string.profiles_use))
-                    }
-                }
-                if (profile.requiresReauthentication) {
-                    TextButton(onClick = onSignInAgain, enabled = !isBusy) {
-                        Text(text = stringResource(R.string.profiles_sign_in_again))
-                    }
-                } else {
-                    TextButton(onClick = onSignOut, enabled = !isBusy) {
-                        Text(text = stringResource(R.string.profiles_sign_out))
-                    }
-                }
-                TextButton(onClick = onRemove, enabled = !isBusy) {
-                    Text(text = stringResource(R.string.profiles_remove))
-                }
-            }
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.profiles_remove)) },
+                onClick = {
+                    expanded = false
+                    onRemove()
+                },
+            )
         }
     }
 }
