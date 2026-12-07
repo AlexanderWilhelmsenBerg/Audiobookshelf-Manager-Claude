@@ -122,6 +122,7 @@ import com.example.shelfplayer.feature.browse.GroupCard
 import com.example.shelfplayer.feature.browse.GroupCardEditAction
 import com.example.shelfplayer.feature.browse.SeriesCard
 import com.example.shelfplayer.navigation.LocalBookCoverMotion
+import com.example.shelfplayer.navigation.sharedBookCover
 import com.example.shelfplayer.ui.gesture.PAGE_EDGE_INSET
 import com.example.shelfplayer.ui.gesture.offscreenPage
 import com.example.shelfplayer.ui.gesture.rememberEdgeOverspill
@@ -1283,19 +1284,19 @@ private fun FlatBookRow(book: Book, profileId: ProfileId?, listState: LazyListSt
     val isVisible by remember(listState, book.id) {
         derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == book.id.value } }
     }
-    val cover = if (motion != null && isVisible) motion.cover(book, profileId) else null
     val openWithCover = motion?.openFromList
+    val cover = if (openWithCover != null && isVisible) Modifier.sharedBookCover(book, profileId) else Modifier
     BookCard(
         book = book,
         onClick = {
-            if (cover != null && openWithCover != null && profileId != null) {
+            if (cover != Modifier && openWithCover != null && profileId != null) {
                 openWithCover(book.id, profileId)
             } else {
                 onOpen(book.id)
             }
         },
         modifier = Modifier.padding(horizontal = 16.dp),
-        coverModifier = cover ?: Modifier,
+        coverModifier = cover,
     )
 }
 

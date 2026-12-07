@@ -51,6 +51,12 @@ internal fun shelfRouteExit(isDetail: Boolean, direction: Int, divisor: Int): Ex
 
 internal val LocalBookCoverMotion = staticCompositionLocalOf<BookCoverMotion?> { null }
 
+@Composable
+internal fun Modifier.sharedBookCover(book: Book, profileId: ProfileId?): Modifier {
+    val motion = LocalBookCoverMotion.current ?: return this
+    return with(motion) { shareArtwork(book, profileId) }
+}
+
 /** Artwork only. The identity is bound to an exact Home entry, profile, server, and book. */
 @OptIn(ExperimentalSharedTransitionApi::class)
 internal class BookCoverMotion(
@@ -61,13 +67,13 @@ internal class BookCoverMotion(
     val openFromList: ((LibraryItemId, ProfileId) -> Unit)? = null,
 ) {
     @Composable
-    fun cover(book: Book, profileId: ProfileId?): Modifier? {
+    fun Modifier.shareArtwork(book: Book, profileId: ProfileId?): Modifier {
         if (!ValueAnimator.areAnimatorsEnabled() || book.coverPath.isNullOrBlank() || profileId == null) {
-            return null
+            return this
         }
-        if (expectedProfile != null && profileId != expectedProfile) return null
+        if (expectedProfile != null && profileId != expectedProfile) return this
         return with(shared) {
-            Modifier.sharedElement(
+            this@shareArtwork.sharedElement(
                 sharedContentState = rememberSharedContentState(
                     CoverKey(originEntry, profileId, book.serverId, book.id),
                 ),

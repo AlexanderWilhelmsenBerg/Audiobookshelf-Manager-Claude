@@ -68,13 +68,14 @@ import com.example.shelfplayer.core.designsystem.layout.windowWidth
 import com.example.shelfplayer.core.designsystem.theme.LocalBookWaveDesign
 import com.example.shelfplayer.core.model.AuthorId
 import com.example.shelfplayer.core.model.LibraryItemId
+import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.SeriesId
 import com.example.shelfplayer.core.model.library.Book
 import com.example.shelfplayer.core.model.library.LocalAvailability
 import com.example.shelfplayer.feature.browse.BookCover
 import com.example.shelfplayer.feature.player.HistorySheet
 import com.example.shelfplayer.feature.player.PlayerViewModel
-import com.example.shelfplayer.navigation.LocalBookCoverMotion
+import com.example.shelfplayer.navigation.sharedBookCover
 import com.example.shelfplayer.playback.PlaybackUiState
 import com.example.shelfplayer.ui.glass.playerChromeClearance
 import java.time.Instant
@@ -220,7 +221,7 @@ fun BookScreen(
                     book = uiState.book,
                     playback = playback,
                     actions = actions,
-                    coverModifier = LocalBookCoverMotion.current?.cover(uiState.book, menu.profileId) ?: Modifier,
+                    coverProfileId = menu.profileId,
                     download = DownloadControl(
                         isPermitted = menu.canDownload,
                         state = menu.download,
@@ -543,8 +544,8 @@ private fun BookDetails(
     playback: PlaybackUiState,
     actions: BookActions,
     download: DownloadControl,
+    coverProfileId: ProfileId?,
     modifier: Modifier = Modifier,
-    coverModifier: Modifier = Modifier,
 ) {
     if (windowWidth().hasRoomForTwoPanes) {
         Row(modifier = modifier) {
@@ -556,7 +557,7 @@ private fun BookDetails(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                ActionPane(book, playback, actions, download, coverModifier)
+                ActionPane(book, playback, actions, download, coverProfileId)
                 Spacer(modifier = Modifier.height(24.dp + playerChromeClearance()))
             }
             VerticalDivider()
@@ -583,7 +584,7 @@ private fun BookDetails(
             .padding(bottom = playerChromeClearance()),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        ActionPane(book, playback, actions, download, coverModifier)
+        ActionPane(book, playback, actions, download, coverProfileId)
         AboutPane(book)
         Spacer(modifier = Modifier.height(24.dp))
     }
@@ -596,9 +597,9 @@ private fun ActionPane(
     playback: PlaybackUiState,
     actions: BookActions,
     download: DownloadControl,
-    coverModifier: Modifier,
+    coverProfileId: ProfileId?,
 ) {
-    BookHeader(book = book, links = actions.links, coverModifier = coverModifier)
+    BookHeader(book = book, links = actions.links, coverProfileId = coverProfileId)
     FlowRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -744,13 +745,13 @@ private fun FactStrip(book: Book, downloadState: DownloadButtonState, modifier: 
 private const val FACT_SEPARATOR = "  ·  "
 
 @Composable
-private fun BookHeader(book: Book, links: CollectionLinks, coverModifier: Modifier) {
+private fun BookHeader(book: Book, links: CollectionLinks, coverProfileId: ProfileId?) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         val largeText = LocalDensity.current.fontScale >= HERO_STACK_FONT_SCALE
         when {
             largeText || maxWidth < MIN_SIDE_BY_SIDE_HERO -> {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    BookHeroCover(book, width = COMPACT_COVER_WIDTH, modifier = coverModifier)
+                    BookHeroCover(book, width = COMPACT_COVER_WIDTH, coverProfileId = coverProfileId)
                     BookIdentity(book, links)
                 }
             }
@@ -758,7 +759,7 @@ private fun BookHeader(book: Book, links: CollectionLinks, coverModifier: Modifi
             else -> {
                 val coverWidth = if (maxWidth < FULL_COVER_HERO_WIDTH) COMPACT_COVER_WIDTH else COVER_WIDTH
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    BookHeroCover(book, width = coverWidth, modifier = coverModifier)
+                    BookHeroCover(book, width = coverWidth, coverProfileId = coverProfileId)
                     BookIdentity(book, links, modifier = Modifier.weight(1f))
                 }
             }
@@ -767,10 +768,12 @@ private fun BookHeader(book: Book, links: CollectionLinks, coverModifier: Modifi
 }
 
 @Composable
-private fun BookHeroCover(book: Book, width: Dp, modifier: Modifier) {
+private fun BookHeroCover(book: Book, width: Dp, coverProfileId: ProfileId?) {
     BookCover(
         book = book,
-        modifier = Modifier.width(width).then(modifier).shadow(elevation = 8.dp, shape = MaterialTheme.shapes.medium),
+        modifier = Modifier.width(width)
+            .sharedBookCover(book, coverProfileId)
+            .shadow(elevation = 8.dp, shape = MaterialTheme.shapes.medium),
     )
 }
 
