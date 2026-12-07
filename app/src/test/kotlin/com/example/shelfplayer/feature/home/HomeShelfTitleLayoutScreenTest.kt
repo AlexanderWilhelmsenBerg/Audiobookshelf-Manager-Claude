@@ -1,5 +1,8 @@
 package com.example.shelfplayer.feature.home
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsActions
@@ -8,12 +11,14 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import com.example.shelfplayer.core.designsystem.theme.BookWaveDesign
 import com.example.shelfplayer.core.designsystem.theme.LocalBookWaveDesign
 import com.example.shelfplayer.core.model.LibraryItemId
+import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.SeriesId
 import com.example.shelfplayer.core.model.SeriesSequence
 import com.example.shelfplayer.core.model.library.Series
@@ -21,6 +26,11 @@ import com.example.shelfplayer.core.model.library.SeriesMembership
 import com.example.shelfplayer.core.model.settings.ShelfCardAppearance
 import com.example.shelfplayer.domain.library.HomeShelves
 import com.example.shelfplayer.domain.library.SeriesProgress
+import com.example.shelfplayer.feature.browse.CoverUrls
+import com.example.shelfplayer.feature.browse.LocalCoverUrls
+import com.example.shelfplayer.navigation.BookCoverMotion
+import com.example.shelfplayer.navigation.BookCoverSlot
+import com.example.shelfplayer.navigation.LocalBookCoverMotion
 import com.example.shelfplayer.ui.LocalShelfCardAppearance
 import org.junit.Rule
 import org.junit.Test
@@ -79,6 +89,37 @@ class HomeShelfTitleLayoutScreenTest {
         assertTrue(name.left >= card.left + 80.dp)
         assertTrue(textLayout(series.name).isLineEllipsized(0))
         assertTrue(textLayout(first.title).isLineEllipsized(0))
+    }
+
+    @OptIn(ExperimentalSharedTransitionApi::class)
+    @Test
+    fun `the same book opens from the exact shelf that was tapped`() {
+        val openedFrom = mutableListOf<BookCoverSlot>()
+        val listener = ProfileId("listener")
+        val content = shelves.copy(recentlyAdded = listOf(first), listenAgain = listOf(first))
+        compose.setContent {
+            SharedTransitionLayout {
+                val scope = this
+                AnimatedVisibility(visible = true) {
+                    val motion = BookCoverMotion(scope, this, "home-entry", openFromCover = { _, _, slot ->
+                        openedFrom.add(slot)
+                    })
+                    CompositionLocalProvider(
+                        LocalBookCoverMotion provides motion,
+                        LocalCoverUrls provides CoverUrls { "file:///test-cover.jpg" },
+                    ) {
+                        LazyColumn {
+                            homeShelves(content, { error("The visible cover should open the book") }, {}, {}, listener)
+                        }
+                    }
+                }
+            }
+        }
+        val cards = compose.onAllNodes(hasText(first.title) and hasClickAction())
+        cards[0].performClick()
+        cards[1].performClick()
+
+        compose.runOnIdle { assertEquals(listOf(BookCoverSlot.Recent, BookCoverSlot.ListenAgain), openedFrom) }
     }
 
     private fun cardBounds(title: String) =

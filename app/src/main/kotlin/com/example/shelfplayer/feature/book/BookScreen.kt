@@ -772,8 +772,8 @@ private fun BookHeroCover(book: Book, width: Dp, coverProfileId: ProfileId?) {
     BookCover(
         book = book,
         modifier = Modifier.width(width)
-            .sharedBookCover(book, coverProfileId)
-            .shadow(elevation = 8.dp, shape = MaterialTheme.shapes.medium),
+            .shadow(elevation = 8.dp, shape = MaterialTheme.shapes.medium)
+            .sharedBookCover(book, coverProfileId),
     )
 }
 

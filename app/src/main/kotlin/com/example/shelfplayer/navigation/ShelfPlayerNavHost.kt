@@ -109,8 +109,8 @@ private fun SharedTransitionScope.ShelfNavigationGraph(
                 shared = this@ShelfNavigationGraph,
                 visibility = this,
                 originEntry = entry.id,
-                openFromList = { bookId, profileId ->
-                    navController.navigate(ShelfDestinations.bookFromFlatList(bookId, entry.id, profileId))
+                openFromCover = { bookId, profileId, slot ->
+                    navController.navigate(ShelfDestinations.bookFromCover(bookId, entry.id, profileId, slot))
                 },
             )
             CompositionLocalProvider(LocalBookCoverMotion provides coverMotion) {
@@ -170,8 +170,9 @@ private fun SharedTransitionScope.ShelfNavigationGraph(
         ) { entry ->
             val origin = entry.arguments?.getString(ShelfDestinations.ARG_COVER_ENTRY)
             val profile = entry.arguments?.getString(ShelfDestinations.ARG_COVER_PROFILE)
-            val coverMotion = if (origin != null && profile != null) {
-                BookCoverMotion(this@ShelfNavigationGraph, this, origin, ProfileId(profile))
+            val slot = entry.bookCoverSlot()
+            val coverMotion = if (origin != null && profile != null && slot != null) {
+                BookCoverMotion(this@ShelfNavigationGraph, this, origin, ProfileId(profile), slot)
             } else {
                 null
             }

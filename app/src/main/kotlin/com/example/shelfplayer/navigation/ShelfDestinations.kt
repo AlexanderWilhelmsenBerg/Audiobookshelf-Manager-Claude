@@ -38,7 +38,7 @@ object ShelfDestinations {
 
     /** PRODUCT_SPEC EPIC USER — the server's own accounts. Admin only; the screen and the server both check. */
     const val SERVER_USERS = "server-users"
-    const val BOOK = "book/{bookId}?coverEntry={coverEntry}&coverProfile={coverProfile}"
+    const val BOOK = "book/{bookId}?coverEntry={coverEntry}&coverProfile={coverProfile}&coverSlot={coverSlot}"
 
     /** PRODUCT_SPEC MGR-001 — the metadata editor, addressed at the book it edits. */
     const val EDIT_METADATA = "book/{bookId}/metadata"
@@ -52,6 +52,7 @@ object ShelfDestinations {
     const val ARG_AUTHOR_ID = "authorId"
     internal const val ARG_COVER_ENTRY = "coverEntry"
     internal const val ARG_COVER_PROFILE = "coverProfile"
+    internal const val ARG_COVER_SLOT = "coverSlot"
 
     internal val bookArguments = listOf(
         navArgument(ARG_BOOK_ID) { type = NavType.StringType },
@@ -61,6 +62,11 @@ object ShelfDestinations {
             defaultValue = null
         },
         navArgument(ARG_COVER_PROFILE) {
+            type = NavType.StringType
+            nullable = true
+            defaultValue = null
+        },
+        navArgument(ARG_COVER_SLOT) {
             type = NavType.StringType
             nullable = true
             defaultValue = null
@@ -78,8 +84,15 @@ object ShelfDestinations {
 
     fun book(bookId: LibraryItemId): String = "book/${bookId.value}"
 
-    internal fun bookFromFlatList(bookId: LibraryItemId, originEntry: String, profileId: ProfileId): String =
-        book(bookId) + "?$ARG_COVER_ENTRY=${encode(originEntry)}&$ARG_COVER_PROFILE=${encode(profileId.value)}"
+    internal fun bookFromCover(
+        bookId: LibraryItemId,
+        originEntry: String,
+        profileId: ProfileId,
+        slot: BookCoverSlot,
+    ): String = book(bookId) +
+        "?$ARG_COVER_ENTRY=${encode(
+            originEntry,
+        )}&$ARG_COVER_PROFILE=${encode(profileId.value)}&$ARG_COVER_SLOT=${slot.name}"
 
     fun editMetadata(bookId: LibraryItemId): String = "book/${bookId.value}/metadata"
 

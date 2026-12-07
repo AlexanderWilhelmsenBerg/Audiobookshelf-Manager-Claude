@@ -1,6 +1,7 @@
 package com.example.shelfplayer
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -11,12 +12,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,17 +57,23 @@ import com.example.shelfplayer.feature.player.BookmarkSheet
 import com.example.shelfplayer.feature.player.ChapterSheet
 import com.example.shelfplayer.feature.player.FullPlayer
 import com.example.shelfplayer.feature.player.HistorySheet
+import com.example.shelfplayer.feature.player.LocalPlayerCoverArtwork
 import com.example.shelfplayer.feature.player.MINI_PLAYER_MIN_HEIGHT
 import com.example.shelfplayer.feature.player.MiniPlayer
 import com.example.shelfplayer.feature.player.OutputControls
 import com.example.shelfplayer.feature.player.PauseReviewControl
 import com.example.shelfplayer.feature.player.PlayerActions
+import com.example.shelfplayer.feature.player.PlayerCoverKey
 import com.example.shelfplayer.feature.player.PlayerMotion
 import com.example.shelfplayer.feature.player.PlayerViewModel
 import com.example.shelfplayer.feature.player.RewindNotice
 import com.example.shelfplayer.feature.player.SkipControls
 import com.example.shelfplayer.feature.player.SleepTimerSheet
 import com.example.shelfplayer.feature.player.SpeedSheet
+import com.example.shelfplayer.feature.player.playerCoverKey
+import com.example.shelfplayer.feature.player.playerCoverModifier
+import com.example.shelfplayer.feature.player.playerOverlayEnter
+import com.example.shelfplayer.feature.player.playerOverlayExit
 import com.example.shelfplayer.feature.settings.resolvedColor
 import com.example.shelfplayer.navigation.ShelfDestinations
 import com.example.shelfplayer.navigation.ShelfPlayerNavHost
@@ -236,6 +241,7 @@ private fun AppAppearance(
  * the bar to frost. The graph now remains full-height as the Haze source and the player is an overlay; Home
  * receives the player's height separately so its floating axis bar still moves clear of the controls.
  */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun ShelfPlayerContent(
     startDestination: String,
@@ -313,6 +319,14 @@ private fun ShelfPlayerContent(
         currentState = playerOverlayVisibility.currentState,
         targetState = playerOverlayVisibility.targetState,
     )
+    var expandedFromCover by remember { mutableStateOf<PlayerCoverKey?>(null) }
+    val currentCoverKey = playback.playerCoverKey()
+    val playerCoverKey = expandedFromCover?.takeIf {
+        it == currentCoverKey && ValueAnimator.areAnimatorsEnabled()
+    }
+    LaunchedEffect(isPlayerOverlayComposed) {
+        if (!isPlayerOverlayComposed) expandedFromCover = null
+    }
     val hazeState = remember { HazeState() }
     /*
      * What the mini player is actually covering, as the bar itself measured it.
@@ -345,111 +359,126 @@ private fun ShelfPlayerContent(
     // Owned here because the backdrop is drawn here and the scrolling happens inside the graph.
     val backdropScroll = remember { BackdropScroll() }
 
-    CompositionLocalProvider(
-        LocalGlassHazeState provides hazeState,
-        LocalCardHazeState provides backdropHaze,
-        LocalGlassPreferences provides glass,
-        LocalBackdropScroll provides backdropScroll,
-        LocalPlayerChromeBottomInset provides playerChromeInset,
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .playerOverlaySemantics(isPlayerOverlayComposed),
+    SharedTransitionLayout(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(
+            LocalGlassHazeState provides hazeState,
+            LocalCardHazeState provides backdropHaze,
+            LocalGlassPreferences provides glass,
+            LocalBackdropScroll provides backdropScroll,
+            LocalPlayerChromeBottomInset provides playerChromeInset,
         ) {
-            /*
-             * Drawn first and measured to the window, so it is behind the graph rather than inside it.
-             *
-             * The haze source is on the **outer** box so that whichever ground is in use — a pack's
-             * artwork or the accent gradient — is what the glass refracts. Putting it on the artwork
-             * alone would leave the gradient case with nothing behind the cards again.
-             */
-            PlayerBackdrop(
-                flatBackdrop = flatBackdrop,
-                backgroundTheme = backgroundTheme,
-                backdropHaze = backdropHaze,
-            )
-            ShelfPlayerNavHost(
-                startDestination = startDestination,
-                onBookPlaySelected = playerViewModel::onPlayFromShelf,
-                playbackMessage = playbackMessage,
-                onPlaybackMessageShown = playerViewModel::onMessageShown,
-                openDownloadsRequest = openDownloadsRequest,
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .hazeSource(state = hazeState),
-            )
-            MiniPlayer(
-                state = playback,
-                timer = timer,
-                onTogglePlayPause = playerViewModel::onTogglePlayPause,
-                onOpenSleepTimer = { isTimerSheetOpen = true },
-                onExpand = playerViewModel::onExpand,
-                onHeightMeasured = { measured -> playerHeight = measured },
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
+                    .playerOverlaySemantics(isPlayerOverlayComposed),
+            ) {
+                /*
+                 * Drawn first and measured to the window, so it is behind the graph rather than inside it.
+                 *
+                 * The haze source is on the **outer** box so that whichever ground is in use — a pack's
+                 * artwork or the accent gradient — is what the glass refracts. Putting it on the artwork
+                 * alone would leave the gradient case with nothing behind the cards again.
+                 */
+                PlayerBackdrop(
+                    flatBackdrop = flatBackdrop,
+                    backgroundTheme = backgroundTheme,
+                    backdropHaze = backdropHaze,
+                )
+                ShelfPlayerNavHost(
+                    startDestination = startDestination,
+                    onBookPlaySelected = playerViewModel::onPlayFromShelf,
+                    playbackMessage = playbackMessage,
+                    onPlaybackMessageShown = playerViewModel::onMessageShown,
+                    openDownloadsRequest = openDownloadsRequest,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .hazeSource(state = hazeState),
+                )
+                CompositionLocalProvider(
+                    LocalPlayerCoverArtwork provides playerCoverModifier(
+                        currentCoverKey,
+                        visible = playerCoverKey == null || !isPlayerOverlayVisible,
+                    ),
+                ) {
+                    MiniPlayer(
+                        state = playback,
+                        timer = timer,
+                        onTogglePlayPause = playerViewModel::onTogglePlayPause,
+                        onOpenSleepTimer = { isTimerSheetOpen = true },
+                        onExpand = {
+                            expandedFromCover = currentCoverKey
+                            playerViewModel.onExpand()
+                        },
+                        onHeightMeasured = { measured -> playerHeight = measured },
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+            }
         }
-    }
 
-    // PRODUCT_SPEC PLAY-001 — the full player, over everything.
-    //
-    // Drawn after the chrome rather than instead of it, so collapsing reveals the screen the listener
-    // was on with its scroll intact. A book that stopped while the player was open collapses it: an
-    // expanded player showing nothing has no content and no obvious way out.
-    AnimatedVisibility(
-        visibleState = playerOverlayVisibility,
-        modifier = Modifier.fillMaxSize(),
-        enter = slideInVertically(
-            initialOffsetY = { height -> height },
-            animationSpec = PlayerMotion.largeEnter(),
-        ) + fadeIn(animationSpec = PlayerMotion.largeEnter()),
-        exit = slideOutVertically(
-            targetOffsetY = { height -> height },
-            animationSpec = PlayerMotion.largeExit(),
-        ) + fadeOut(animationSpec = PlayerMotion.largeExit()),
-    ) {
-        FullPlayer(
-            state = playback,
-            timer = timer,
-            isNotificationBlocked = isNotificationBlocked,
-            pauseReview = {
-                playback.ownerProfileId?.let { PauseReviewControl(it) }
-            },
-            skips = skipControls,
-            // PRODUCT_SPEC PLAY-002 — collected here rather than inside the player, so the list and the
-            // callback that acts on it come from the one view model that owns the session.
-            outputs = OutputControls(
-                outputs = audioOutputs,
-                presentation = outputPresentation,
-                identityCapability = outputIdentityCapability,
-                onRefreshIdentityAccess = playerViewModel::refreshOutputIdentityAccess,
-                selectedId = selectedOutput,
-                onSelect = playerViewModel::onOutputSelected,
-                onSelectCar = playerViewModel::onCarOutputSelected,
-                lockStatus = outputLock,
-                canKeepAudioHere = canKeepAudioHere,
-                onKeepAudioHere = playerViewModel::onKeepAudioHere,
-                onReleaseLock = playerViewModel::onReleaseOutputLock,
-            ),
-            actions = PlayerActions(
-                onTogglePlayPause = playerViewModel::onTogglePlayPause,
-                onSeekTo = playerViewModel::onSeekTo,
-                onOpenSleepTimer = { isTimerSheetOpen = true },
-                onOpenChapters = { isChapterSheetOpen = true },
-                onOpenSpeed = { isSpeedSheetOpen = true },
-                onCollapse = playerViewModel::onCollapse,
-                onRetry = playerViewModel::onRetry,
-                onOpenHistory = {
-                    isHistorySheetOpen = true
-                    // PRODUCT_SPEC PLAY-003 — pull the server's own session records in as the pane opens.
-                    // Persisted, so the pane fills from Room and the rows stay when the network does not.
-                    playerViewModel.onOpenHistory()
-                },
-                onOpenBookmarks = { isBookmarkSheetOpen = true },
-                onAddBookmark = playerViewModel::onAddBookmark,
-            ),
-            backEnabled = isPlayerOverlayVisible && !isPlayerModalOpen,
-        )
+        // PRODUCT_SPEC PLAY-001 — the full player, over everything.
+        //
+        // Drawn after the chrome rather than instead of it, so collapsing reveals the screen the listener
+        // was on with its scroll intact. A book that stopped while the player was open collapses it: an
+        // expanded player showing nothing has no content and no obvious way out.
+        AnimatedVisibility(
+            visibleState = playerOverlayVisibility,
+            modifier = Modifier.fillMaxSize(),
+            enter = playerOverlayEnter(sharedCover = playerCoverKey != null),
+            exit = playerOverlayExit(sharedCover = playerCoverKey != null),
+        ) {
+            CompositionLocalProvider(
+                LocalPlayerCoverArtwork provides playerCoverModifier(playerCoverKey, isPlayerOverlayVisible),
+            ) {
+                FullPlayer(
+                    state = playback,
+                    timer = timer,
+                    isNotificationBlocked = isNotificationBlocked,
+                    pauseReview = {
+                        playback.ownerProfileId?.let { PauseReviewControl(it) }
+                    },
+                    skips = skipControls,
+                    // PRODUCT_SPEC PLAY-002 — collected here rather than inside the player, so the list and the
+                    // callback that acts on it come from the one view model that owns the session.
+                    outputs = OutputControls(
+                        outputs = audioOutputs,
+                        presentation = outputPresentation,
+                        identityCapability = outputIdentityCapability,
+                        onRefreshIdentityAccess = playerViewModel::refreshOutputIdentityAccess,
+                        selectedId = selectedOutput,
+                        onSelect = playerViewModel::onOutputSelected,
+                        onSelectCar = playerViewModel::onCarOutputSelected,
+                        lockStatus = outputLock,
+                        canKeepAudioHere = canKeepAudioHere,
+                        onKeepAudioHere = playerViewModel::onKeepAudioHere,
+                        onReleaseLock = playerViewModel::onReleaseOutputLock,
+                    ),
+                    actions = PlayerActions(
+                        onTogglePlayPause = playerViewModel::onTogglePlayPause,
+                        onSeekTo = playerViewModel::onSeekTo,
+                        onOpenSleepTimer = { isTimerSheetOpen = true },
+                        onOpenChapters = { isChapterSheetOpen = true },
+                        onOpenSpeed = { isSpeedSheetOpen = true },
+                        onCollapse = playerViewModel::onCollapse,
+                        onRetry = playerViewModel::onRetry,
+                        onOpenHistory = {
+                            isHistorySheetOpen = true
+                            // PRODUCT_SPEC PLAY-003 — pull the server's own session records in as the pane opens.
+                            // Persisted, so the pane fills from Room and the rows stay when the network does not.
+                            playerViewModel.onOpenHistory()
+                        },
+                        onOpenBookmarks = { isBookmarkSheetOpen = true },
+                        onAddBookmark = playerViewModel::onAddBookmark,
+                    ),
+                    backEnabled = isPlayerOverlayVisible && !isPlayerModalOpen,
+                    onPredictiveCollapse = {
+                        // The gesture already moved the player. A second cover animation would jump back onto the screen.
+                        expandedFromCover = null
+                        playerViewModel.onCollapse()
+                    },
+                )
+            }
+        }
     }
 
     // PRODUCT_SPEC PLAY-003 — the jumps this book has seen. Tapping one returns to where it started, which
