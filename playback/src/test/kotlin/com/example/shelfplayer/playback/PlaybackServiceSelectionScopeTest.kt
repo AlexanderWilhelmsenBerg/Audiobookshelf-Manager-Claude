@@ -114,7 +114,7 @@ class PlaybackServiceSelectionScopeTest {
     }
 
     @Test
-    fun `current onPostConnect request reaches one queue lookup before a controlled lookup failure`() = runTest {
+    fun `current onPostConnect shows the cached book after one failed queue lookup`() = runTest {
         PlaybackServiceCommandContinuityFixture(this).use { fixture ->
             fixture.configurePostConnectRace()
             fixture.invokePostConnect(selectCar = false)
@@ -127,7 +127,13 @@ class PlaybackServiceSelectionScopeTest {
             )
             assertEquals(0, fixture.rawPrepareCalls)
             assertEquals(0, fixture.rawPlayCalls)
-            assertEquals(0, fixture.player.mediaItemCount)
+            val book = postConnectFixtureBook()
+            val held = assertNotNull(fixture.player.currentMediaItem)
+            assertEquals(book.id, MediaItems.bookIdOf(held))
+            assertEquals(book.title, held.mediaMetadata.title)
+            assertTrue(MediaItems.isResumePlaceholder(held))
+            assertEquals(Player.STATE_IDLE, fixture.player.playbackState)
+            assertFalse(fixture.player.playWhenReady)
         }
     }
 }
