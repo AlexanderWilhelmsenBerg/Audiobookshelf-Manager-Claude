@@ -242,9 +242,6 @@
     <string name="book_published">Utgitt %1$s</string>
     <string name="book_publisher">Forlag: %1$s</string>
     <string name="book_language">Språk: %1$s</string>
-    <string name="book_isbn">ISBN: %1$s</string>
-    <string name="book_asin">ASIN: %1$s</string>
-    <string name="book_size">Størrelse: %1$s</string>
     <!-- PRODUCT_SPEC PLAY-001 — avspillingskontrollene. -->
     <string name="player_play">Spill av</string>
     <string name="player_resume">Fortsett</string>
@@ -438,6 +435,15 @@
     </plurals>
     <string name="book_synopsis_more">Vis mer</string>
     <string name="book_synopsis_less">Vis mindre</string>
+    <string name="book_details_title">Bokdetaljer</string>
+    <string name="book_listening_progress">%1$s hørt · %2$s igjen</string>
+    <string name="book_genres_heading">Sjangre</string>
+    <string name="book_tags_heading">Emneknagger</string>
+    <string name="book_menu_listening_heading">Lytting</string>
+    <string name="book_menu_offline_heading">Frakoblet</string>
+    <string name="book_menu_library_heading">Bibliotekadministrasjon</string>
+    <string name="book_menu_information_heading">Informasjon</string>
+    <string name="book_info_size">Størrelse</string>
     <string name="book_section_about">Om boken</string>
     <string name="book_download">Last ned</string>
     <string name="book_download_use_device_copy">Bruk den nedlastede kopien</string>
@@ -696,10 +702,6 @@
         <item quantity="other">%1$d bøker. Den siste oppdateringen nådde ikke alle.</item>
     </plurals>
 
-    <plurals name="book_tracks">
-        <item quantity="one">%1$d lydfil</item>
-        <item quantity="other">%1$d lydfiler</item>
-    </plurals>
 
     <!-- PRODUCT_SPEC MGR-001 - the metadata editor. -->
     <string name="edit_metadata_title">Rediger metadata</string>

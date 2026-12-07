@@ -1,8 +1,13 @@
 package com.example.shelfplayer.feature.book
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.shelfplayer.core.model.LibraryId
@@ -17,6 +22,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.time.Instant
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
@@ -42,6 +48,17 @@ class BookDetailsPanesScreenTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    @Config(qualifiers = "w320dp-h800dp")
+    fun `large text has one title and a visible play action on a narrow phone`() {
+        val opened = mutableListOf<LibraryItemId>()
+        render(fontScale = 2f, onPlay = { opened += it })
+
+        composeRule.onNodeWithText("The Salt Harbour").assertIsDisplayed()
+        composeRule.onNodeWithText("Play").assertIsDisplayed().performClick()
+        assertEquals(listOf(book().id), opened)
+    }
 
     /** A phone stacks: the synopsis heading sits at the left margin, under everything else. */
     @Test
@@ -78,33 +95,40 @@ class BookDetailsPanesScreenTest {
     /** Where the synopsis heading starts, in dp from the left edge of the window. */
     private fun aboutHeadingLeftEdge(): Dp = composeRule.onNodeWithText(ABOUT).getUnclippedBoundsInRoot().left
 
-    private fun render() {
+    private fun render(fontScale: Float = 1f, onPlay: (LibraryItemId) -> Unit = {}) {
         composeRule.setContent {
-            BookScreen(
-                uiState = BookUiState.Loaded(book()),
-                playback = PlaybackUiState(
-                    bookId = null,
-                    title = "",
-                    author = null,
-                    artworkUri = null,
-                    isPlaying = false,
-                    isLoading = false,
-                    position = Duration.ZERO,
-                    duration = Duration.ZERO,
-                ),
-                menu = BookMenuState(webUrl = null, canDownload = false, download = DownloadButtonState.NotDownloaded),
-                actions = BookActions(
-                    onPlay = {},
-                    onTogglePlayPause = {},
-                    onFinishedChanged = {},
-                    onDiscardProgress = {},
-                    onOpenWebClient = {},
-                    onDownloadClicked = {},
-                    onRemoveDownload = {},
-                    onManageDownloads = {},
-                ),
-                onNavigateUp = {},
-            )
+            val density = Density(density = LocalDensity.current.density, fontScale = fontScale)
+            CompositionLocalProvider(LocalDensity provides density) {
+                BookScreen(
+                    uiState = BookUiState.Loaded(book()),
+                    playback = PlaybackUiState(
+                        bookId = null,
+                        title = "",
+                        author = null,
+                        artworkUri = null,
+                        isPlaying = false,
+                        isLoading = false,
+                        position = Duration.ZERO,
+                        duration = Duration.ZERO,
+                    ),
+                    menu = BookMenuState(
+                        webUrl = null,
+                        canDownload = false,
+                        download = DownloadButtonState.NotDownloaded,
+                    ),
+                    actions = BookActions(
+                        onPlay = onPlay,
+                        onTogglePlayPause = {},
+                        onFinishedChanged = {},
+                        onDiscardProgress = {},
+                        onOpenWebClient = {},
+                        onDownloadClicked = {},
+                        onRemoveDownload = {},
+                        onManageDownloads = {},
+                    ),
+                    onNavigateUp = {},
+                )
+            }
         }
     }
 
@@ -143,13 +167,6 @@ class BookDetailsPanesScreenTest {
     private companion object {
         val LONG_BLURB = "A harbour town, a missing keeper, and a winter nobody was ready for. ".repeat(8)
 
-        /**
-         * The synopsis heading, which is the *only* thing these tests assert on.
-         *
-         * The book's title would have been the obvious second anchor and is the wrong one: it appears
-         * twice — in the top bar and in the header — so it is displayed at every width regardless of the
-         * layout, and asserting it would have passed for a reason unrelated to panes.
-         */
         const val ABOUT = "About this book"
 
         /**

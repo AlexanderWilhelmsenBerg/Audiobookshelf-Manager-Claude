@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.example.shelfplayer.core.model.LibraryId
 import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ProfileId
@@ -42,22 +43,26 @@ class BookOverflowMenuScreenTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    /** Everything the owner asked for is in the menu, in the order they asked for it. */
+    /** Reader actions stay discoverable in their respective groups. */
     @Test
     fun `the menu offers every action`() {
         render()
         openMenu()
 
         listOf(
+            "Listening",
             "History",
             "Mark as finished",
             "Discard progress",
+            "Offline",
             "Manage local files",
             "Delete local item",
+            "Library management",
             "Go to web client",
+            "Information",
             "More info",
         ).forEach { label ->
-            composeRule.onNodeWithText(label).assertIsDisplayed()
+            composeRule.onNodeWithText(label).performScrollTo().assertIsDisplayed()
         }
     }
 
