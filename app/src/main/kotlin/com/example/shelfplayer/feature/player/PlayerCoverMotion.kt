@@ -45,6 +45,9 @@ internal class PlayerCoverHandoff {
 
     fun matchingKey(current: PlayerCoverKey?): PlayerCoverKey? =
         current?.takeIf { it == origin && ValueAnimator.areAnimatorsEnabled() }
+
+    fun miniCoverVisible(current: PlayerCoverKey?, expanded: Boolean): Boolean =
+        !expanded || matchingKey(current) == null
 }
 
 internal fun PlaybackUiState.playerCoverKey(): PlayerCoverKey? {
@@ -56,7 +59,11 @@ internal fun PlaybackUiState.playerCoverKey(): PlayerCoverKey? {
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-internal fun Modifier.sharedPlayerCover(scope: SharedTransitionScope, key: PlayerCoverKey?, visible: Boolean): Modifier {
+internal fun Modifier.sharedPlayerCover(
+    scope: SharedTransitionScope,
+    key: PlayerCoverKey?,
+    visible: Boolean,
+): Modifier {
     if (key == null || !ValueAnimator.areAnimatorsEnabled()) return this
     return with(scope) {
         this@sharedPlayerCover.sharedElementWithCallerManagedVisibility(

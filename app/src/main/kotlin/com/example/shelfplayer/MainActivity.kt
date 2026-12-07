@@ -392,7 +392,7 @@ private fun ShelfPlayerContent(
                     LocalPlayerCoverArtwork provides Modifier.sharedPlayerCover(
                         this@SharedTransitionLayout,
                         currentCoverKey,
-                        visible = playerCoverKey == null || !isPlayerOverlayVisible,
+                        visible = coverHandoff.miniCoverVisible(currentCoverKey, isPlayerOverlayVisible),
                     ),
                 ) {
                     MiniPlayer(
