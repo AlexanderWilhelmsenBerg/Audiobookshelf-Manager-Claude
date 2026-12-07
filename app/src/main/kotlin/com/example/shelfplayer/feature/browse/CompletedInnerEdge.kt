@@ -10,28 +10,35 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.shelfplayer.core.designsystem.theme.LocalBookWaveDesign
 import com.example.shelfplayer.ui.glass.GlassDefaults
 
 /** Completion is semantic status, independent of decorative border preferences. */
 @Composable
-internal fun Modifier.completedInnerEdge(completed: Boolean): Modifier {
+internal fun Modifier.completedInnerEdge(
+    completed: Boolean,
+    cornerRadius: Dp = GlassDefaults.CardCornerRadius,
+): Modifier {
     if (!completed) return this
     val color = if (MaterialTheme.colorScheme.surface.luminance() < DARK_SURFACE_LUMINANCE) {
         CompletedEdgeDark
     } else {
         CompletedEdgeLight
     }
-    return completedInnerEdge(color)
+    val radius = if (LocalBookWaveDesign.current.sharpEdges) 0.dp else cornerRadius
+    return completedInnerEdge(color, radius)
 }
 
 /** Owner-approved completion cue: fade inward, keeping every stroke inside the card's rounded boundary. */
-private fun Modifier.completedInnerEdge(color: Color): Modifier = drawWithContent {
+private fun Modifier.completedInnerEdge(color: Color, radius: Dp): Modifier = drawWithContent {
     drawContent()
-    val cornerRadius = GlassDefaults.CardCornerRadius.toPx()
+    val cornerRadius = radius.toPx().coerceAtMost(size.minDimension / 2f)
     val stepWidth = GLOW_STEP_WIDTH.toPx()
     for (step in GLOW_STEPS downTo 1) {
         val strokeWidth = stepWidth * step
+        if (strokeWidth >= size.minDimension) continue
         val inset = strokeWidth / 2f
         drawRoundRect(
             color = color.copy(alpha = GLOW_EDGE_ALPHA / (step * step)),
