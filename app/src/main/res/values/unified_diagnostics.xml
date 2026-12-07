@@ -12,6 +12,13 @@
     <string name="unified_diag_clearing">Clearing diagnostic data…</string>
     <string name="unified_diag_copy_json">Copy JSON</string>
     <string name="unified_diag_save_json">Save JSON file</string>
+    <string name="diag_export_time_range">Export time range</string>
+    <string name="diag_export_all">All events</string>
+    <string name="diag_export_first">First minutes</string>
+    <string name="diag_export_last">Last minutes</string>
+    <string name="diag_export_minutes">Minutes</string>
+    <string name="diag_export_invalid_minutes">Enter a positive number of minutes.</string>
+    <string name="diag_export_window_hint">Measured from the first or last recorded event.</string>
     <string name="unified_diag_save_success">Diagnostic JSON file saved</string>
     <string name="unified_diag_save_failed">Could not save the diagnostic JSON file</string>
     <string name="unified_diag_copy_too_large">This report is too large to copy. Use Save JSON file.</string>

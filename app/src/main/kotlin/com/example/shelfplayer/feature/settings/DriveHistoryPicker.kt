@@ -42,7 +42,7 @@ internal fun DriveHistoryPicker(
     preparing: Boolean,
     onEnable: (Boolean) -> Unit,
     onClear: () -> Unit,
-    onExport: (Boolean, Set<Long>) -> Unit,
+    onExport: (Boolean, Set<Long>, DiagnosticExportScope) -> Unit,
 ) {
     var filter by rememberSaveable { mutableStateOf(DriveFilter.All) }
     var selection by rememberSaveable { mutableStateOf(longArrayOf()) }
@@ -66,13 +66,16 @@ internal fun DriveHistoryPicker(
             }
         }
         item {
-            DriveExportActions(
-                ids.size,
-                selected.isEmpty(),
-                !clearing && !preparing && ids.isNotEmpty(),
-                onShare = { onExport(true, ids) },
-                onSave = { onExport(false, ids) },
-            )
+            val canExport = !clearing && !preparing && ids.isNotEmpty()
+            DiagnosticExportControls(enabled = canExport) { range ->
+                DriveExportActions(
+                    ids.size,
+                    selected.isEmpty(),
+                    canExport && range != null,
+                    onShare = { range?.let { onExport(true, ids, it) } },
+                    onSave = { range?.let { onExport(false, ids, it) } },
+                )
+            }
         }
         item {
             DriveSelectionControl(drives, visible, selected.isEmpty()) {
