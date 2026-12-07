@@ -42,7 +42,7 @@ class PlayerCoverMotionScreenTest {
                     Box(
                         Modifier.align(Alignment.BottomStart)
                             .size(46.dp)
-                            .then(playerCoverModifier(key, visible = !expanded.value)),
+                            .sharedPlayerCover(this@SharedTransitionLayout, key, visible = !expanded.value),
                     )
                     AnimatedVisibility(
                         visible = expanded.value,
@@ -51,7 +51,10 @@ class PlayerCoverMotionScreenTest {
                         exit = playerOverlayExit(sharedCover = true),
                     ) {
                         Box(Modifier.fillMaxSize()) {
-                            Box(Modifier.size(220.dp).then(playerCoverModifier(key, visible = expanded.value)))
+                            Box(
+                                Modifier.size(220.dp)
+                                    .sharedPlayerCover(this@SharedTransitionLayout, key, visible = expanded.value),
+                            )
                         }
                     }
                 }

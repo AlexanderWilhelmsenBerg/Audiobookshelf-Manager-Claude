@@ -11,7 +11,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ProfileId
@@ -26,6 +31,22 @@ internal data class PlayerCoverKey(val profileId: ProfileId, val bookId: Library
     override fun toString(): String = "Player cover"
 }
 
+@Composable
+internal fun rememberPlayerCoverHandoff(isOverlayComposed: Boolean): PlayerCoverHandoff {
+    val handoff = remember { PlayerCoverHandoff() }
+    LaunchedEffect(isOverlayComposed) {
+        if (!isOverlayComposed) handoff.origin = null
+    }
+    return handoff
+}
+
+internal class PlayerCoverHandoff {
+    var origin by mutableStateOf<PlayerCoverKey?>(null)
+
+    fun matchingKey(current: PlayerCoverKey?): PlayerCoverKey? =
+        current?.takeIf { it == origin && ValueAnimator.areAnimatorsEnabled() }
+}
+
 internal fun PlaybackUiState.playerCoverKey(): PlayerCoverKey? {
     val profileId = ownerProfileId ?: return null
     val itemId = bookId ?: return null
@@ -35,13 +56,15 @@ internal fun PlaybackUiState.playerCoverKey(): PlayerCoverKey? {
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-internal fun SharedTransitionScope.playerCoverModifier(key: PlayerCoverKey?, visible: Boolean): Modifier {
-    if (key == null || !ValueAnimator.areAnimatorsEnabled()) return Modifier
-    return Modifier.sharedElementWithCallerManagedVisibility(
-        sharedContentState = rememberSharedContentState(key),
-        visible = visible,
-        boundsTransform = coverBoundsTransform(),
-    )
+internal fun Modifier.sharedPlayerCover(scope: SharedTransitionScope, key: PlayerCoverKey?, visible: Boolean): Modifier {
+    if (key == null || !ValueAnimator.areAnimatorsEnabled()) return this
+    return with(scope) {
+        this@sharedPlayerCover.sharedElementWithCallerManagedVisibility(
+            sharedContentState = rememberSharedContentState(key),
+            visible = visible,
+            boundsTransform = coverBoundsTransform(),
+        )
+    }
 }
 
 internal fun playerOverlayEnter(sharedCover: Boolean): EnterTransition = when {

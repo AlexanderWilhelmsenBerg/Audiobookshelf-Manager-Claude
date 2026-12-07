@@ -1,7 +1,6 @@
 package com.example.shelfplayer
 
 import android.Manifest
-import android.animation.ValueAnimator
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -63,7 +62,6 @@ import com.example.shelfplayer.feature.player.MiniPlayer
 import com.example.shelfplayer.feature.player.OutputControls
 import com.example.shelfplayer.feature.player.PauseReviewControl
 import com.example.shelfplayer.feature.player.PlayerActions
-import com.example.shelfplayer.feature.player.PlayerCoverKey
 import com.example.shelfplayer.feature.player.PlayerMotion
 import com.example.shelfplayer.feature.player.PlayerViewModel
 import com.example.shelfplayer.feature.player.RewindNotice
@@ -71,9 +69,10 @@ import com.example.shelfplayer.feature.player.SkipControls
 import com.example.shelfplayer.feature.player.SleepTimerSheet
 import com.example.shelfplayer.feature.player.SpeedSheet
 import com.example.shelfplayer.feature.player.playerCoverKey
-import com.example.shelfplayer.feature.player.playerCoverModifier
 import com.example.shelfplayer.feature.player.playerOverlayEnter
 import com.example.shelfplayer.feature.player.playerOverlayExit
+import com.example.shelfplayer.feature.player.rememberPlayerCoverHandoff
+import com.example.shelfplayer.feature.player.sharedPlayerCover
 import com.example.shelfplayer.feature.settings.resolvedColor
 import com.example.shelfplayer.navigation.ShelfDestinations
 import com.example.shelfplayer.navigation.ShelfPlayerNavHost
@@ -319,14 +318,9 @@ private fun ShelfPlayerContent(
         currentState = playerOverlayVisibility.currentState,
         targetState = playerOverlayVisibility.targetState,
     )
-    var expandedFromCover by remember { mutableStateOf<PlayerCoverKey?>(null) }
+    val coverHandoff = rememberPlayerCoverHandoff(isPlayerOverlayComposed)
     val currentCoverKey = playback.playerCoverKey()
-    val playerCoverKey = expandedFromCover?.takeIf {
-        it == currentCoverKey && ValueAnimator.areAnimatorsEnabled()
-    }
-    LaunchedEffect(isPlayerOverlayComposed) {
-        if (!isPlayerOverlayComposed) expandedFromCover = null
-    }
+    val playerCoverKey = coverHandoff.matchingKey(currentCoverKey)
     val hazeState = remember { HazeState() }
     /*
      * What the mini player is actually covering, as the bar itself measured it.
@@ -395,7 +389,8 @@ private fun ShelfPlayerContent(
                         .hazeSource(state = hazeState),
                 )
                 CompositionLocalProvider(
-                    LocalPlayerCoverArtwork provides playerCoverModifier(
+                    LocalPlayerCoverArtwork provides Modifier.sharedPlayerCover(
+                        this@SharedTransitionLayout,
                         currentCoverKey,
                         visible = playerCoverKey == null || !isPlayerOverlayVisible,
                     ),
@@ -406,7 +401,7 @@ private fun ShelfPlayerContent(
                         onTogglePlayPause = playerViewModel::onTogglePlayPause,
                         onOpenSleepTimer = { isTimerSheetOpen = true },
                         onExpand = {
-                            expandedFromCover = currentCoverKey
+                            coverHandoff.origin = currentCoverKey
                             playerViewModel.onExpand()
                         },
                         onHeightMeasured = { measured -> playerHeight = measured },
@@ -428,7 +423,11 @@ private fun ShelfPlayerContent(
             exit = playerOverlayExit(sharedCover = playerCoverKey != null),
         ) {
             CompositionLocalProvider(
-                LocalPlayerCoverArtwork provides playerCoverModifier(playerCoverKey, isPlayerOverlayVisible),
+                LocalPlayerCoverArtwork provides Modifier.sharedPlayerCover(
+                    this@SharedTransitionLayout,
+                    playerCoverKey,
+                    isPlayerOverlayVisible,
+                ),
             ) {
                 FullPlayer(
                     state = playback,
@@ -472,8 +471,8 @@ private fun ShelfPlayerContent(
                     ),
                     backEnabled = isPlayerOverlayVisible && !isPlayerModalOpen,
                     onPredictiveCollapse = {
-                        // The gesture already moved the player. A second cover animation would jump back onto the screen.
-                        expandedFromCover = null
+                        // The gesture already moved the artwork offscreen.
+                        coverHandoff.origin = null
                         playerViewModel.onCollapse()
                     },
                 )

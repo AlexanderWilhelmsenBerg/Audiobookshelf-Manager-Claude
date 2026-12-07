@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -110,8 +111,10 @@ internal fun coverDurationMillis(from: Rect, to: Rect, density: Float): Int {
 @Composable
 internal fun coverBoundsTransform(): BoundsTransform {
     val density = LocalDensity.current.density
-    return BoundsTransform { from, to ->
-        tween(coverDurationMillis(from, to, density), easing = FastOutSlowInEasing)
+    return remember(density) {
+        BoundsTransform { from, to ->
+            tween(coverDurationMillis(from, to, density), easing = FastOutSlowInEasing)
+        }
     }
 }
 
@@ -132,10 +135,12 @@ internal fun bookCoverLink(
     onOpen: (LibraryItemId) -> Unit,
 ): BookCoverLink {
     val motion = LocalBookCoverMotion.current
-    val openFromCover = motion?.openFromCover
-    if (isVisible && profileId != null && motion != null && openFromCover != null) {
-        val artwork = with(motion) { Modifier.shareArtwork(book, profileId, slot) }
-        if (artwork != Modifier) return BookCoverLink(artwork) { openFromCover(book.id, profileId, slot) }
+    if (isVisible && profileId != null && motion != null) {
+        val openFromCover = motion.openFromCover
+        if (openFromCover != null) {
+            val artwork = with(motion) { Modifier.shareArtwork(book, profileId, slot) }
+            if (artwork != Modifier) return BookCoverLink(artwork) { openFromCover(book.id, profileId, slot) }
+        }
     }
     return BookCoverLink(Modifier) { onOpen(book.id) }
 }
