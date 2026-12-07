@@ -173,6 +173,53 @@ class CarPostConnectRestorerTest {
     }
 
     @Test
+    fun `Ready shows the saved book and position while opening its paused queue`() = runBlocking {
+        val entered = CompletableDeferred<LibraryItemId>()
+        val releaseQueue = CompletableDeferred<Unit>()
+        val cachedBook = AutoLibrary.HeldResume(item(BOOK.value), HELD_START_MS)
+        val restore = launch {
+            restorer(
+                heldResume = { cachedBook },
+                commands = playbackCommands(),
+                openQueue = { bookId ->
+                    entered.complete(bookId)
+                    releaseQueue.await()
+                    queue
+                },
+            ).restore(AutoStartAction.Arm, player)
+        }
+
+        assertEquals(BOOK, entered.await())
+        assertEquals(cachedBook.item, player.currentMediaItem)
+        assertEquals(HELD_START_MS, player.currentPosition)
+        assertEquals(Player.STATE_IDLE, player.playbackState)
+        assertFalse(player.playWhenReady)
+
+        releaseQueue.complete(Unit)
+        restore.join()
+        assertEquals(queue.item, player.currentMediaItem)
+        assertEquals(QUEUE_START_MS, player.currentPosition)
+        assertTrue(player.playbackState != Player.STATE_IDLE)
+        assertFalse(player.playWhenReady)
+    }
+
+    @Test
+    fun `Ready fills an already prepared empty player with the playable queue`() = runBlocking {
+        player.setMediaItem(item("previous"))
+        player.prepare()
+        player.clearMediaItems()
+        assertTrue(player.playbackState != Player.STATE_IDLE)
+
+        restorer(
+            heldResume = { error("a prepared player should go directly to the playable queue") },
+            commands = playbackCommands(),
+        ).restore(AutoStartAction.Arm, player)
+
+        assertEquals(queue.item, player.currentMediaItem)
+        assertFalse(player.playWhenReady)
+    }
+
+    @Test
     fun `ArmAndPlay installs prepares and plays`() = runBlocking {
         restorer().restore(AutoStartAction.ArmAndPlay, player)
 
@@ -185,9 +232,10 @@ class CarPostConnectRestorerTest {
     fun `failed car queue restores the same cached book at its saved position and stays idle`() = runBlocking {
         val cachedBook = AutoLibrary.HeldResume(item(BOOK.value), HELD_START_MS)
         val attempts = mutableListOf<LibraryItemId>()
+        val metadataLookups = mutableListOf<Boolean>()
         val unableToOpen = restorer(
             heldResume = { allowRefresh ->
-                assertFalse(allowRefresh, "a failed queue must use cached metadata")
+                metadataLookups += allowRefresh
                 cachedBook
             },
             openQueue = {
@@ -208,11 +256,12 @@ class CarPostConnectRestorerTest {
             player.clearMediaItems()
         }
         assertEquals(listOf(BOOK, BOOK), attempts, "the display fallback must not open another queue")
+        assertEquals(listOf(true, false), metadataLookups, "Ready reuses the holder and Play falls back to cache")
     }
 
     @Test
     fun `failed car queue does not display a different resume candidate`() = runBlocking {
-        restorer(openQueue = { null }).restore(AutoStartAction.Arm, player)
+        restorer(openQueue = { null }).restore(AutoStartAction.ArmAndPlay, player)
 
         assertEquals(0, player.mediaItemCount)
     }
@@ -240,7 +289,7 @@ class CarPostConnectRestorerTest {
                 AutoLibrary.HeldResume(item(BOOK.value), HELD_START_MS)
             },
             openQueue = { null },
-        ).restore(AutoStartAction.Arm, player)
+        ).restore(AutoStartAction.ArmAndPlay, player)
 
         assertEquals(0, player.mediaItemCount)
     }
@@ -269,6 +318,7 @@ class CarPostConnectRestorerTest {
         assertEquals(1, publishedFreshness)
         assertEquals("queued", player.currentMediaItem?.mediaId)
 
+        player.stop()
         player.clearMediaItems()
         restorer(
             isRequestCurrent = { command == 0 },
@@ -276,7 +326,8 @@ class CarPostConnectRestorerTest {
             commands = playbackCommands(),
         ).restore(AutoStartAction.Arm, player)
 
-        assertEquals(0, player.mediaItemCount, "a newer request must invalidate before installation")
+        assertEquals(held.item, player.currentMediaItem, "a newer request must prevent replacing the holder")
+        assertEquals(Player.STATE_IDLE, player.playbackState)
     }
 
     @Test
@@ -324,9 +375,9 @@ class CarPostConnectRestorerTest {
     fun `a candidate that appears only after the refresh is used`() = runBlocking {
         var refreshed = false
         val late = restorer(
-            lastPlayed = {
-                refreshed = true
-                BOOK
+            heldResume = { allowRefresh ->
+                refreshed = allowRefresh
+                held
             },
         )
 
@@ -361,11 +412,13 @@ class CarPostConnectRestorerTest {
             },
         )
 
-        racing.restore(AutoStartAction.ArmAndPlay, player)
-
-        assertEquals("raced", player.currentMediaItem?.mediaId)
-        assertEquals(1, player.mediaItemCount)
-        assertFalse(player.playWhenReady)
+        for (action in listOf(AutoStartAction.Arm, AutoStartAction.ArmAndPlay)) {
+            racing.restore(action, player)
+            assertEquals("raced", player.currentMediaItem?.mediaId)
+            assertEquals(1, player.mediaItemCount)
+            assertFalse(player.playWhenReady)
+            player.clearMediaItems()
+        }
     }
 
     @Test
@@ -437,10 +490,10 @@ class CarPostConnectRestorerTest {
         val entered = CompletableDeferred<Unit>()
         val resume = CompletableDeferred<Unit>()
         val restore = launch {
-            restorer(lastPlayed = {
+            restorer(heldResume = {
                 entered.complete(Unit)
                 resume.await()
-                BOOK
+                held
             }).restore(AutoStartAction.Arm, player)
         }
         entered.await()
@@ -496,10 +549,10 @@ class CarPostConnectRestorerTest {
         val entered = CompletableDeferred<Unit>()
         val resume = CompletableDeferred<Unit>()
         val restore = launch {
-            restorer(lastPlayed = {
+            restorer(heldResume = {
                 entered.complete(Unit)
                 resume.await()
-                BOOK
+                held
             }).restore(AutoStartAction.Arm, player)
         }
         entered.await()
