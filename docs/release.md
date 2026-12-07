@@ -27,9 +27,10 @@ The [roadmap](roadmap.md) and [verification register](testing/roadmap-verificati
 release work/acceptance. Signed debug delivery does not establish PRODUCT_SPEC 25 public-release acceptance.
 Accepted release/signing/privacy decisions remain binding.
 
-On a final merge-check handoff, also dispatch **Build APK** for the exact source, with the ordinary
-Loopbound bundle. Use `run_checks=true` when initiating verification and packaging together; an
-assemble-only run may reuse already passing exact-SHA verification if both runs are recorded.
+For a final merge check that needs an internal APK, run **Build APK** for the exact source with
+publication turned off. Enable the Loopbound bundle when the test requires it. Use `run_checks=true`
+when initiating verification and packaging together. An assemble-only run may reuse already passing
+exact-SHA verification if both runs are recorded.
 Verify artifact source/version/checksum/signer/bundle identity and record in-place phone upgrade separately.
 
 ## Historical release notes and lasting decisions
@@ -350,8 +351,9 @@ R-31.
 
 ## Current GitHub APK producer
 
-Run GitHub Actions → Build APK (`apk.yml`) against the selected exact source, with run_checks=true and
-include_loopbound=true for the normal delivery. Loopbound is now read from the private GitHub repo
+Run GitHub Actions → **Build APK** (`apk.yml`) against the selected source. Manual runs publish signed
+[in-app updates](#publishing-in-app-updates) by default. For a test artifact that includes Loopbound,
+set `publish_update=false` and `include_loopbound=true`. Loopbound is read from the private GitHub repo
 AlexanderWilhelmsenBerg/Loopbound at the pinned source. LOOPBOUND_READ_TOKEN must be a GitHub token
 with that repository's Contents:Read permission. A Forgejo credential cannot authenticate this checkout.
 The owner replaced the failing secret on 2026-10-07; retry37623427096 attempt2 passed and produced
@@ -399,14 +401,14 @@ maintained; its older picker mechanism does not define the active Forgejo workfl
 
 ## Publishing in-app updates
 
-In GitHub Actions, run **Build APK** with **Publish to GitHub Releases for in-app updates** on and
-**Embed the private Loopbound game bundle** off. The workflow runs verification before publication.
+In GitHub Actions, run **Build APK** and choose the variant. Manual runs default to
+`publish_update=true` and `include_loopbound=false`. The workflow runs verification before publication.
 Every APK build uses BookWave’s pinned Android Build Tools to verify the package, version code and
-signing certificate, then stages the APK under its update filename. You can verify staging in a
-test run with publication turned off.
-Publishing creates a publicly downloadable GitHub Release. Leave publication off for ordinary test
-artifacts and internal Loopbound builds. The protected signing identity is the same for in-place
-updates within each package.
+signing certificate, then stages the APK under its update filename. Publication creates a publicly
+downloadable GitHub Release. Turn off `publish_update` for a manual artifact-only build. Verified PR
+handoffs also produce artifacts without publishing. Debug, stable and artifact-only runs on the same
+branch can run independently. The protected signing identity is the same for in-place updates within
+each package.
 
 - For the stable channel, run the workflow from `main` with variant `release`. The workflow enables
   `bookwave.githubRelease`, then publishes `bookwave-release-<versionCode>.apk` on a regular release.

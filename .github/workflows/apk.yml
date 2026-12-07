@@ -1,10 +1,10 @@
 name: Build APK
 
-run-name: "Build APK · ${{ github.ref_name }}"
+run-name: "Build APK · ${{ github.ref_name }} · ${{ inputs.variant || 'debug' }}"
 
 # Canonical BookWave APK producer.
 #
-# Manual: use GitHub's native "Use workflow from" selector, choose debug/release and optional verification.
+# Manual builds publish an in-app update after verification by default. Turn off publication for test artifacts.
 # Verified PR handoff: PR CI sends repository_dispatch only after a requested Standard/Intensive run passes;
 # this trusted workflow revalidates the exact same-repository PR head before exposing signing secrets.
 #
@@ -26,13 +26,13 @@ on:
         type: boolean
         default: false
       publish_update:
-        description: 'Publish to GitHub Releases for in-app updates (requires Loopbound off, runs checks)'
-        type: boolean
-        default: false
-      include_loopbound:
-        description: 'Embed the private Loopbound game bundle'
+        description: 'Publish to the public in-app update feed after checks (requires Loopbound off)'
         type: boolean
         default: true
+      include_loopbound:
+        description: 'Embed the private Loopbound game bundle (artifact builds only)'
+        type: boolean
+        default: false
       loopbound_ref:
         description: 'Loopbound branch, tag, or commit to embed'
         type: string
@@ -42,7 +42,7 @@ on:
     types: [build_verified_apk]
 
 concurrency:
-  group: build-apk-${{ github.event_name }}-${{ github.ref }}
+  group: build-apk-${{ github.event_name }}-${{ github.ref }}-${{ inputs.variant || 'debug' }}-${{ inputs.publish_update && 'update' || 'artifact' }}
   cancel-in-progress: true
 
 permissions:
@@ -127,9 +127,9 @@ jobs:
               --state open --limit 1 --json number --jq '.[0].number // empty')"
             VARIANT="${MANUAL_VARIANT:-debug}"
             RUN_CHECKS="${MANUAL_RUN_CHECKS:-false}"
-            INCLUDE_LOOPBOUND="${MANUAL_INCLUDE_LOOPBOUND:-true}"
+            INCLUDE_LOOPBOUND="${MANUAL_INCLUDE_LOOPBOUND:-false}"
             LOOPBOUND_REF="${MANUAL_LOOPBOUND_REF:-main}"
-            PUBLISH_UPDATE="${MANUAL_PUBLISH_UPDATE:-false}"
+            PUBLISH_UPDATE="${MANUAL_PUBLISH_UPDATE:-true}"
             echo "Manual build: $BRANCH @ ${SHA:0:8}; PR ${NUMBER:-none}."
           fi
 
