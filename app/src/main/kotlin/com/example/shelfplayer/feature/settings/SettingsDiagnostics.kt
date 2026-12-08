@@ -160,7 +160,7 @@ internal fun TextRow(labelRes: Int, value: String, modifier: Modifier = Modifier
         Text(text = stringResource(labelRes), style = MaterialTheme.typography.bodyMedium)
         Text(
             text = value,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -187,8 +187,8 @@ private fun ValueRow(labelRes: Int, value: Int, modifier: Modifier = Modifier, h
         }
         Text(
             text = value.toString(),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

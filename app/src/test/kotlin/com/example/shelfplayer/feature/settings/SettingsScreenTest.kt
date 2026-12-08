@@ -6,6 +6,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -25,6 +27,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * PRODUCT_SPEC SET-002 / 16.2 — moving between the settings tabs by swiping.
@@ -122,34 +125,31 @@ class SettingsScreenTest {
         assertEquals(0, navigatedUp)
     }
 
-    /**
-     * **The three icon tabs carry an icon and no text; About carries text and no icon.**
-     *
-     * The assertion the last change lacked. *Appearance* is a long word and four long words left no tab
-     * wide enough to read one, so three of them became icons — but nothing verified that, and when the
-     * edit silently failed to apply the suite stayed green. Asserting the *absence* of the text is the
-     * half that catches it: an icon added while the text stayed would look almost right and be exactly
-     * the problem the icons were for.
-     */
     @Test
-    fun `the three icon tabs are labelled by icon and not by text`() {
+    @Config(qualifiers = "w320dp-h720dp", fontScale = 2.0f)
+    fun `all four category labels are reachable at 320 dp and double text`() {
+        var navigatedUp = 0
+        render(onNavigateUp = { navigatedUp += 1 })
+
+        composeRule.onNodeWithText("Settings").assertIsDisplayed()
+        listOf("About", "Server", "Playback", "Appearance").forEach { label ->
+            tab(label).performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
+        }
+        composeRule.onNodeWithContentDescription("Back").assertIsDisplayed().performClick()
+        assertEquals(1, navigatedUp)
+    }
+
+    @Test
+    @Config(qualifiers = "w1000dp-h800dp")
+    fun `wide window shows a left category rail and opens the selected pane`() {
         render()
 
-        listOf("Appearance", "Playback", "Server").forEach { label ->
-            composeRule.onNode(
-                hasContentDescription(label) and
-                    SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab),
-            ).assertExists()
-            composeRule.onNode(
-                hasText(label) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab),
-            ).assertDoesNotExist()
-        }
-
-        // About keeps its word, on the owner's instruction — it is the one tab whose name is not also the
-        // name of a thing on the screen, and no icon means "what this app is" without being guessed at.
-        composeRule.onNode(
-            hasText("About") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab),
-        ).assertExists()
+        val appearance = tab("Appearance").assertIsDisplayed()
+        val about = tab("About").assertIsDisplayed()
+        assertTrue(appearance.getUnclippedBoundsInRoot().bottom <= about.getUnclippedBoundsInRoot().top)
+        about.performClick().assertIsSelected()
+        val content = composeRule.onNodeWithText("Version").assertIsDisplayed()
+        assertTrue(about.getUnclippedBoundsInRoot().right <= content.getUnclippedBoundsInRoot().left)
     }
 
     /**
@@ -189,7 +189,7 @@ class SettingsScreenTest {
 
     private fun verifyAdvancedDiagnostics() {
         render()
-        tab("About").performClick()
+        tab("About").performScrollTo().performClick()
         val advanced = "Advanced & diagnostics"
         val list = composeRule.onNode(
             hasScrollAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange),
@@ -215,30 +215,9 @@ class SettingsScreenTest {
         composeRule.onNodeWithText("Playback diagnostics").assertDoesNotExist()
     }
 
-    /*
-     * The tab in the row, not the section heading that happens to share its wording.
-     *
-     * "Server" and "Appearance" are each both a tab and a heading on the tab they select, so a text-only
-     * matcher finds two nodes and fails before it can assert anything. The role is what separates them.
-     */
-
-    /**
-     * A tab, found by its **name** whether that name is its text or its icon's description.
-     *
-     * ### Why this matcher had to change, and what its old form hid
-     *
-     * It used to match on `hasText` alone. Three of the four tabs are icons now, and an icon's name is a
-     * `contentDescription` — which `hasText` does not see. So a `hasText`-only matcher passes **only while
-     * the tabs still have text**, and that is exactly what it did: a scripted edit missed the `Tab` block
-     * after a merge re-indented it, the icons were never applied, and this suite went green because it was
-     * asserting the behaviour that had failed to change. The device found it instead.
-     *
-     * Matching either form means the suite now says which of the two a tab is using — see
-     * `the three icon tabs are labelled by icon and not by text`.
-     */
+    /** Match the visible category control when the content also has a heading with its name. */
     private fun tab(label: String) = composeRule.onNode(
-        (hasText(label) or hasContentDescription(label)) and
-            SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab),
+        hasText(label) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab),
     )
 
     /**
