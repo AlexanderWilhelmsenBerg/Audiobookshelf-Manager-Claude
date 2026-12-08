@@ -218,8 +218,10 @@ specification 17.2/21. Follow the [child-slice triage](testing/ui-roadmap-triage
 4. #187 audits every book-card family, including Home/focused results; the series/shared-card slice is delivered.
    Preserve authoritative finished state, the subtle inward green cue without a checkmark, and readable/spoken
    completion information. #186's decorative appearance controls must not hide semantic completion.
-5. #182/#183 and parts of #177/#178 landed in PR #200. Verify remaining motion, predictive Back, large text and
-   reduced motion before further implementation. #175 shared-cover transitions remain a later cosmetic experiment.
+5. #182/#183 and parts of #177/#178 landed in PR #200. The navigation slice adds shallow detail push/pop and
+   utility fades. The #175 prototype shares artwork only between the flat Books list and Book details when
+   the same visible cover can participate. Check ordinary Back and predictive Back, including cancellation,
+   large text, reduced motion, right-to-left layout, and an active mini-player on device.
 6. Reproduce #190 on an affected device with provider/version, standalone rendering, opaque background,
    reduced motion and Haze isolation before choosing a permanent WebView mitigation. Keep #101 display formatting
    separate from primary series membership/ordering.

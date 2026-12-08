@@ -1,8 +1,16 @@
 package com.example.shelfplayer.navigation
 
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -10,6 +18,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.shelfplayer.core.model.LibraryItemId
+import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.feature.author.AuthorRoute
 import com.example.shelfplayer.feature.book.BookRoute
 import com.example.shelfplayer.feature.downloads.DownloadsRoute
@@ -30,6 +39,7 @@ import com.example.shelfplayer.feature.users.ServerUsersScreen
  * difference matters in one direction: removing the last profile has to return the user to onboarding, and
  * a start destination captured at first composition never would.
  */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun ShelfPlayerNavHost(
     startDestination: String,
@@ -46,7 +56,27 @@ fun ShelfPlayerNavHost(
         }
     }
 
-    NavHost(navController = navController, startDestination = startDestination, modifier = modifier) {
+    SharedTransitionLayout(modifier = modifier) {
+        ShelfNavigationGraph(
+            navController,
+            startDestination,
+            onBookPlaySelected,
+            playbackMessage,
+            onPlaybackMessageShown,
+        )
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun SharedTransitionScope.ShelfNavigationGraph(
+    navController: NavHostController,
+    startDestination: String,
+    onBookPlaySelected: (LibraryItemId) -> Unit,
+    playbackMessage: String?,
+    onPlaybackMessageShown: () -> Unit,
+) {
+    ShelfAnimatedNavHost(navController, startDestination) {
         composable(
             route = ShelfDestinations.SIGN_IN,
             arguments = listOf(
@@ -74,24 +104,34 @@ fun ShelfPlayerNavHost(
                 },
             )
         }
-        composable(ShelfDestinations.HOME) {
-            HomeRoute(
-                onBookSelected = { bookId ->
-                    navController.navigate(ShelfDestinations.book(bookId))
+        composable(ShelfDestinations.HOME) { entry ->
+            val coverMotion = BookCoverMotion(
+                shared = this@ShelfNavigationGraph,
+                visibility = this,
+                originEntry = entry.id,
+                openFromList = { bookId, profileId ->
+                    navController.navigate(ShelfDestinations.bookFromFlatList(bookId, entry.id, profileId))
                 },
-                onBookPlaySelected = onBookPlaySelected,
-                onSeriesSelected = { seriesId ->
-                    navController.navigate(ShelfDestinations.series(seriesId))
-                },
-                onAuthorSelected = { authorId -> navController.navigate(ShelfDestinations.author(authorId)) },
-                onProfilesSelected = { navController.navigate(ShelfDestinations.PROFILES) },
-                onDownloadsSelected = { navController.navigate(ShelfDestinations.DOWNLOADS) },
-                onLoopboundSelected = { navController.navigate(ShelfDestinations.LOOPBOUND) },
-                onSettingsSelected = { navController.navigate(ShelfDestinations.SETTINGS) },
-                onSignInSelected = { navController.navigate(ShelfDestinations.signIn()) },
-                playbackMessage = playbackMessage,
-                onPlaybackMessageShown = onPlaybackMessageShown,
             )
+            CompositionLocalProvider(LocalBookCoverMotion provides coverMotion) {
+                HomeRoute(
+                    onBookSelected = { bookId ->
+                        navController.navigate(ShelfDestinations.book(bookId))
+                    },
+                    onBookPlaySelected = onBookPlaySelected,
+                    onSeriesSelected = { seriesId ->
+                        navController.navigate(ShelfDestinations.series(seriesId))
+                    },
+                    onAuthorSelected = { authorId -> navController.navigate(ShelfDestinations.author(authorId)) },
+                    onProfilesSelected = { navController.navigate(ShelfDestinations.PROFILES) },
+                    onDownloadsSelected = { navController.navigate(ShelfDestinations.DOWNLOADS) },
+                    onLoopboundSelected = { navController.navigate(ShelfDestinations.LOOPBOUND) },
+                    onSettingsSelected = { navController.navigate(ShelfDestinations.SETTINGS) },
+                    onSignInSelected = { navController.navigate(ShelfDestinations.signIn()) },
+                    playbackMessage = playbackMessage,
+                    onPlaybackMessageShown = onPlaybackMessageShown,
+                )
+            }
         }
         composable(ShelfDestinations.PROFILES) {
             ProfileSwitcherRoute(
@@ -126,19 +166,26 @@ fun ShelfPlayerNavHost(
         }
         composable(
             route = ShelfDestinations.BOOK,
-            arguments = listOf(
-                navArgument(ShelfDestinations.ARG_BOOK_ID) { type = NavType.StringType },
-            ),
-        ) {
-            BookRoute(
-                onNavigateUp = navController::navigateUp,
-                onManageDownloads = { navController.navigate(ShelfDestinations.DOWNLOADS) },
-                onEditMetadata = { bookId -> navController.navigate(ShelfDestinations.editMetadata(bookId)) },
-                // PRODUCT_SPEC LIB-003 / §62 — the two lines under the title are the way into the two
-                // collections a book belongs to. Both push a screen, so they behave alike.
-                onSeriesSelected = { seriesId -> navController.navigate(ShelfDestinations.series(seriesId)) },
-                onAuthorSelected = { authorId -> navController.navigate(ShelfDestinations.author(authorId)) },
-            )
+            arguments = ShelfDestinations.bookArguments,
+        ) { entry ->
+            val origin = entry.arguments?.getString(ShelfDestinations.ARG_COVER_ENTRY)
+            val profile = entry.arguments?.getString(ShelfDestinations.ARG_COVER_PROFILE)
+            val coverMotion = if (origin != null && profile != null) {
+                BookCoverMotion(this@ShelfNavigationGraph, this, origin, ProfileId(profile))
+            } else {
+                null
+            }
+            CompositionLocalProvider(LocalBookCoverMotion provides coverMotion) {
+                BookRoute(
+                    onNavigateUp = navController::navigateUp,
+                    onManageDownloads = { navController.navigate(ShelfDestinations.DOWNLOADS) },
+                    onEditMetadata = { bookId -> navController.navigate(ShelfDestinations.editMetadata(bookId)) },
+                    // PRODUCT_SPEC LIB-003 / §62 — the two lines under the title are the way into the two
+                    // collections a book belongs to. Both push a screen, so they behave alike.
+                    onSeriesSelected = { seriesId -> navController.navigate(ShelfDestinations.series(seriesId)) },
+                    onAuthorSelected = { authorId -> navController.navigate(ShelfDestinations.author(authorId)) },
+                )
+            }
         }
         composable(ShelfDestinations.SERVER_USERS) {
             ServerUsersScreen(onBack = navController::navigateUp)
@@ -180,4 +227,32 @@ fun ShelfPlayerNavHost(
             )
         }
     }
+}
+
+/** Use Navigation Compose's back stack and gesture progress for both toolbar and predictive Back. */
+@Composable
+internal fun ShelfAnimatedNavHost(
+    navController: NavHostController,
+    startDestination: String,
+    builder: NavGraphBuilder.() -> Unit,
+) {
+    val trailing = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
+    NavHost(
+        navController = navController,
+        startDestination = startDestination,
+        modifier = Modifier.fillMaxSize(),
+        enterTransition = {
+            shelfRouteMotion(initialState, targetState).enter(trailing, DETAIL_TRAVEL)
+        },
+        exitTransition = {
+            shelfRouteMotion(initialState, targetState).exit(-trailing, BACKGROUND_TRAVEL)
+        },
+        popEnterTransition = {
+            shelfRouteMotion(targetState, initialState).enter(-trailing, BACKGROUND_TRAVEL)
+        },
+        popExitTransition = {
+            shelfRouteMotion(targetState, initialState).exit(trailing, DETAIL_TRAVEL)
+        },
+        builder = builder,
+    )
 }

@@ -8,6 +8,7 @@ import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ManagementAction
 import com.example.shelfplayer.core.model.ManagementBlock
 import com.example.shelfplayer.core.model.ManagementPermissions
+import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.download.OfflineBook
 import com.example.shelfplayer.core.model.library.Book
 import com.example.shelfplayer.core.model.library.Chapter
@@ -169,6 +170,7 @@ class BookViewModel @Inject constructor(
         BookMenuState(
             history = entries,
             chapters = chapters,
+            profileId = profile?.id,
             // PRODUCT_SPEC DL-001 — the server's grant, not a guess. `false` while no profile is loaded,
             // which is the same safe direction the column defaults to.
             canDownload = profile?.canDownload == true,
@@ -538,6 +540,7 @@ data class BookMenuState(
      * holding update, delete and upload still does not get this row.
      */
     val canEmbedMetadata: Boolean = false,
+    internal val profileId: ProfileId? = null,
 )
 
 /**
