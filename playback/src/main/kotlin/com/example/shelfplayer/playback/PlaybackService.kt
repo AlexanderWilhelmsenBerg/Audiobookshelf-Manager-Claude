@@ -4175,7 +4175,9 @@ class PlaybackService : MediaLibraryService() {
             commands = playbackCommandEffects,
             isProfileLocked = lock::isActiveProfileLocked,
             lastPlayedBookId = { auto.lastPlayedAfter(::refreshResumeAccount)?.id },
-            heldResume = { auto.heldResumeAfter(::refreshResumeAccount) },
+            heldResume = { allowRefresh ->
+                if (allowRefresh) auto.heldResumeAfter(::refreshResumeAccount) else auto.heldResume()
+            },
             openQueue = { owner, bookId -> prepareQueue(owner, bookId, startAt = null) },
             acceptQueue = { prepared, authorized, install ->
                 bookChanges.acceptBook(prepared.session, authorized, install = install)

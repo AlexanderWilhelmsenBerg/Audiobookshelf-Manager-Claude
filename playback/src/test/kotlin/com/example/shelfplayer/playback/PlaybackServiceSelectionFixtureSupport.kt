@@ -8,6 +8,8 @@ import com.example.shelfplayer.core.model.AppError
 import com.example.shelfplayer.core.model.AppResult
 import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ProfileId
+import com.example.shelfplayer.core.model.Server
+import com.example.shelfplayer.core.model.download.OfflineBook
 import com.example.shelfplayer.core.model.library.Book
 import com.example.shelfplayer.core.model.library.PlaybackSession
 import com.example.shelfplayer.core.model.playback.DevicePolicy
@@ -207,6 +209,7 @@ internal class PlaybackServiceSelectionFixtureSupport(
         val book = postConnectFixtureBook()
         val profiles = object : ProfileRepository by selectionFixtureUnused() {
             override suspend fun activeProfileId(): ProfileId? = profileId
+            override fun observeServers() = flowOf(emptyList<Server>())
             override fun activeProfileGeneration(): Long = 0L
             override fun stableActiveProfileGeneration(): Long = activeProfileGeneration()
         }
@@ -224,7 +227,9 @@ internal class PlaybackServiceSelectionFixtureSupport(
         context = context,
         profiles = ports.profiles,
         library = ports.library,
-        downloads = selectionFixtureUnused<DownloadRepository>(),
+        downloads = object : DownloadRepository by selectionFixtureUnused() {
+            override fun observeAll() = flowOf(emptyList<OfflineBook>())
+        },
         rememberedBooks = ports.remembered,
         homeShelves = ObserveHomeShelvesUseCase(ports.profiles, ports.library, dispatcher),
         activation = ProfileActivationGuard { true },

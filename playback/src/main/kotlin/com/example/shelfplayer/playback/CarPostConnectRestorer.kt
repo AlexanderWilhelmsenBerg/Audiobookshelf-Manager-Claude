@@ -14,9 +14,10 @@ import com.example.shelfplayer.domain.repository.PlaybackOpenOwner
  * It owns only the decision and the install; every collaborator is a narrow function so the behaviour is
  * testable against a real player without constructing the service. Behaviour is the service's original
  * post-connect behaviour, with AUTH-002 profile checks across suspensions:
- * - Arm / ArmAndPlay open a playable queue, set it, prepare it, and play only for ArmAndPlay.
+ * - On a cold player, Arm shows the last book first, then replaces the display item with a prepared, paused queue.
+ * - ArmAndPlay opens and plays the queue, falling back to the cached book for display if opening fails.
  * - None (the Never policy) installs the display-only holder: no prepare, no play, no /play session.
- * - Every install re-checks profile identity, the profile lock and player emptiness after suspension, because the
+ * - Every install re-checks profile identity, the profile lock and player contents after suspension, because the
  *   driver or phone may have changed state while a network read was in flight.
  */
 internal class CarPostConnectRestorer(
@@ -27,8 +28,8 @@ internal class CarPostConnectRestorer(
     private val isProfileLocked: suspend () -> Boolean,
     /** The last played book id, after one allowed account refresh when the cache was empty. */
     private val lastPlayedBookId: suspend () -> LibraryItemId?,
-    /** The metadata-only holder for the resume candidate, after one allowed account refresh. */
-    private val heldResume: suspend () -> AutoLibrary.HeldResume?,
+    /** The metadata-only holder for the resume candidate, optionally allowing one account refresh. */
+    private val heldResume: suspend (allowRefresh: Boolean) -> AutoLibrary.HeldResume?,
     private val openQueue: suspend (PlaybackOpenOwner, LibraryItemId) -> Prepared?,
     private val acceptQueue: suspend (Prepared, suspend () -> Boolean, () -> Unit) -> Boolean,
     private val observer: Observer,
@@ -52,7 +53,15 @@ internal class CarPostConnectRestorer(
         when (action) {
             AutoStartAction.ArmAndPlay -> startLastBook(current, claim, play = true)
 
-            AutoStartAction.Arm -> startLastBook(current, claim, play = false)
+            AutoStartAction.Arm -> {
+                // Setting an item on a previously prepared player can prepare it immediately.
+                val holder = if (current.playbackState == Player.STATE_IDLE) {
+                    holdLastBook(current, claim) ?: return
+                } else {
+                    null
+                }
+                startLastBook(current, claim, play = false, holder = holder)
+            }
 
             AutoStartAction.Suppressed ->
                 observer.note("A car connected while the account was locked; nothing started", null)
@@ -64,35 +73,49 @@ internal class CarPostConnectRestorer(
     }
 
     /** Loads the last played book, playing it or leaving it paused. Silent when there is nothing to load. */
-    private suspend fun startLastBook(current: Player, claim: PlaybackOpenOwner, play: Boolean) {
-        val bookId = lastPlayedBookId()
+    private suspend fun startLastBook(
+        current: Player,
+        claim: PlaybackOpenOwner,
+        play: Boolean,
+        holder: MediaItem? = null,
+    ) {
+        val bookId = holder?.let(MediaItems::bookIdOf) ?: lastPlayedBookId()
         if (bookId == null) {
             observer.note("Android Auto post-connect found no resumable book", null)
             return
         }
-        if (superseded(current, claim)) {
+        if (superseded(current, claim, holder)) {
             observer.note("Android Auto post-connect playable install was superseded", current)
             return
         }
         val prepared = openQueue(claim, bookId)
         if (prepared == null) {
             observer.note("Android Auto post-connect could not open the resume queue", null)
+            if (holder == null && !superseded(current, claim)) {
+                holdLastBook(current, claim, expectedBookId = bookId)
+            }
             return
         }
-        if (prepared.session.profileId != claim.profileId || superseded(current, claim)) {
+        if (prepared.session.profileId != claim.profileId || superseded(current, claim, holder)) {
             observer.note("Android Auto post-connect playable queue was superseded", current)
             return
         }
         var effectsApplied = false
-        val accepted = acceptQueue(prepared, { !superseded(current, claim) }) {
-            effectsApplied = install(current, claim, prepared.queue, play)
+        val accepted = acceptQueue(prepared, { !superseded(current, claim, holder) }) {
+            effectsApplied = install(current, claim, prepared.queue, play, holder)
         }
         if (!accepted || !effectsApplied) {
             observer.note("Android Auto post-connect output was no longer authorized", current)
         }
     }
 
-    private fun install(current: Player, claim: PlaybackOpenOwner, queue: MediaItems.Queue, play: Boolean): Boolean {
+    private fun install(
+        current: Player,
+        claim: PlaybackOpenOwner,
+        queue: MediaItems.Queue,
+        play: Boolean,
+        holder: MediaItem?,
+    ): Boolean {
         observer.installing(
             direction = "installing",
             item = queue.item,
@@ -105,31 +128,34 @@ internal class CarPostConnectRestorer(
             current = current,
             item = queue.item,
             startPositionMs = queue.startPositionMs,
-            authorizedBeforeInstall = {
-                profileGeneration() == claim.generation && isRequestCurrent() && current.mediaItemCount == 0
-            },
-            stillAuthorizedAfterInstall = {
-                profileGeneration() == claim.generation && isRequestCurrent() &&
-                    current.currentMediaItem == queue.item
-            },
+            authorizedBeforeInstall = { ownsPlacement(current, claim, holder) },
+            stillAuthorizedAfterInstall = { ownsPlacement(current, claim, queue.item) },
             startPlaying = play,
         )
     }
 
     /**
-     * Issue #88 — gives a Never-policy car a current book without opening /play or preparing audio.
+     * Publishes a paused display item and returns it only if this request installed it.
      *
      * The second profile/lock/emptiness check is after the possible account reconcile.
      */
-    private suspend fun holdLastBook(current: Player, claim: PlaybackOpenOwner) {
-        val held = heldResume()
+    private suspend fun holdLastBook(
+        current: Player,
+        claim: PlaybackOpenOwner,
+        expectedBookId: LibraryItemId? = null,
+    ): MediaItem? {
+        val held = heldResume(expectedBookId == null)
         if (held == null) {
             observer.note("Android Auto held resume candidate was empty", null)
-            return
+            return null
         }
         if (superseded(current, claim)) {
             observer.note("Android Auto held resume install was superseded", current)
-            return
+            return null
+        }
+        if (expectedBookId != null && MediaItems.bookIdOf(held.item) != expectedBookId) {
+            observer.note("Android Auto cached resume candidate changed after queue open failed", null)
+            return null
         }
         observer.installing(
             direction = "installing-holder",
@@ -140,20 +166,25 @@ internal class CarPostConnectRestorer(
             current,
             held.item,
             held.startPositionMs,
-            authorizedBeforeInstall = {
-                profileGeneration() == claim.generation && isRequestCurrent() && current.mediaItemCount == 0
-            },
-            stillAuthorizedAfterInstall = {
-                profileGeneration() == claim.generation && isRequestCurrent()
-            },
+            authorizedBeforeInstall = { ownsPlacement(current, claim) },
+            stillAuthorizedAfterInstall = { ownsPlacement(current, claim, held.item) },
         )
         if (installed) observer.note("A car connected and the last book was held for display", current)
+        return held.item.takeIf { installed }
     }
 
-    private suspend fun superseded(current: Player, claim: PlaybackOpenOwner): Boolean {
+    private suspend fun superseded(current: Player, claim: PlaybackOpenOwner, expected: MediaItem? = null): Boolean {
         // Check the lock after the identity lookup, which can suspend while the profile becomes locked.
         val validProfile = activeProfileId() == claim.profileId && !isProfileLocked()
-        val validRequest = profileGeneration() == claim.generation && isRequestCurrent()
-        return !validProfile || !validRequest || current.mediaItemCount > 0
+        return !validProfile || !ownsPlacement(current, claim, expected)
+    }
+
+    private fun ownsPlacement(current: Player, claim: PlaybackOpenOwner, expected: MediaItem? = null): Boolean {
+        if (profileGeneration() != claim.generation || !isRequestCurrent()) return false
+        return if (expected == null) {
+            current.mediaItemCount == 0
+        } else {
+            current.mediaItemCount == 1 && current.currentMediaItem == expected
+        }
     }
 }
