@@ -219,9 +219,10 @@ specification 17.2/21. Follow the [child-slice triage](testing/ui-roadmap-triage
    Preserve authoritative finished state, the subtle inward green cue without a checkmark, and readable/spoken
    completion information. #186's decorative appearance controls must not hide semantic completion.
 5. #182/#183 and parts of #177/#178 landed in PR #200. The navigation slice adds shallow detail push/pop and
-   utility fades. The #175 prototype shares artwork only between the flat Books list and Book details when
-   the same visible cover can participate. Check ordinary Back and predictive Back, including cancellation,
-   large text, reduced motion, right-to-left layout, and an active mini-player on device.
+   utility fades. The #175 prototype shares visible artwork from the flat list and Books shelves into Book
+   details. The mini-player shares artwork when opened to the full player and when collapsed with its
+   header button. Check ordinary Back and predictive Back, including cancellation, large text, reduced
+   motion, right-to-left layout, and repeated titles across shelves on device.
 6. Reproduce #190 on an affected device with provider/version, standalone rendering, opaque background,
    reduced motion and Haze isolation before choosing a permanent WebView mitigation. Keep #101 display formatting
    separate from primary series membership/ordering.

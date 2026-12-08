@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
@@ -26,6 +28,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -40,6 +45,7 @@ import com.example.shelfplayer.core.designsystem.layout.BookWaveLayout
 import com.example.shelfplayer.core.designsystem.theme.BookWaveDesign
 import com.example.shelfplayer.core.designsystem.theme.LocalBookWaveDesign
 import com.example.shelfplayer.core.model.LibraryItemId
+import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.SeriesId
 import com.example.shelfplayer.core.model.library.Book
 import com.example.shelfplayer.core.model.library.MediaProgress
@@ -48,6 +54,8 @@ import com.example.shelfplayer.domain.library.SeriesProgress
 import com.example.shelfplayer.feature.browse.BookCover
 import com.example.shelfplayer.feature.browse.completedInnerEdge
 import com.example.shelfplayer.feature.browse.readable
+import com.example.shelfplayer.navigation.BookCoverSlot
+import com.example.shelfplayer.navigation.bookCoverLink
 import com.example.shelfplayer.ui.LocalShelfCardAppearance
 import com.example.shelfplayer.ui.glass.GlassCard
 import kotlin.math.roundToInt
@@ -68,10 +76,11 @@ internal fun LazyListScope.homeShelves(
     onBookSelected: (LibraryItemId) -> Unit,
     onBookPlaySelected: (LibraryItemId) -> Unit,
     onSeriesSelected: (SeriesId) -> Unit,
+    profileId: ProfileId? = null,
 ) {
     if (shelves.continueListening.isNotEmpty()) {
         item(key = "shelf-continue") {
-            ContinueListeningShelf(shelves.continueListening, onBookSelected, onBookPlaySelected)
+            ContinueListeningShelf(shelves.continueListening, profileId, onBookSelected, onBookPlaySelected)
         }
     }
     if (shelves.continueSeries.isNotEmpty()) {
@@ -83,6 +92,8 @@ internal fun LazyListScope.homeShelves(
         item(key = "shelf-recent") {
             BookShelfRow(
                 titleRes = R.string.shelf_recently_added,
+                slot = BookCoverSlot.Recent,
+                profileId = profileId,
                 books = shelves.recentlyAdded,
                 onBookSelected = onBookSelected,
                 onBookPlaySelected = onBookPlaySelected,
@@ -96,6 +107,8 @@ internal fun LazyListScope.homeShelves(
         item(key = "shelf-again") {
             BookShelfRow(
                 titleRes = R.string.shelf_listen_again,
+                slot = BookCoverSlot.ListenAgain,
+                profileId = profileId,
                 books = shelves.listenAgain,
                 onBookSelected = onBookSelected,
                 onBookPlaySelected = onBookPlaySelected,
@@ -106,6 +119,8 @@ internal fun LazyListScope.homeShelves(
         item(key = "shelf-discover") {
             BookShelfRow(
                 titleRes = R.string.shelf_discover,
+                slot = BookCoverSlot.Discover,
+                profileId = profileId,
                 books = shelves.discover,
                 onBookSelected = onBookSelected,
                 onBookPlaySelected = onBookPlaySelected,
@@ -117,21 +132,30 @@ internal fun LazyListScope.homeShelves(
 @Composable
 private fun ContinueListeningShelf(
     books: List<Book>,
+    profileId: ProfileId?,
     onBookSelected: (LibraryItemId) -> Unit,
     onBookPlaySelected: (LibraryItemId) -> Unit,
 ) {
     val design = LocalBookWaveDesign.current
     if (!design.featuredResume) {
-        BookShelfRow(R.string.shelf_continue_listening, books, onBookSelected, onBookPlaySelected)
+        BookShelfRow(
+            R.string.shelf_continue_listening,
+            BookCoverSlot.ContinueShelf,
+            profileId,
+            books,
+            onBookSelected,
+            onBookPlaySelected,
+        )
         return
     }
 
     val book = books.first()
+    val cover = bookCoverLink(book, profileId, BookCoverSlot.ContinueFeatured, isVisible = true, onBookSelected)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ShelfHeading(text = stringResource(R.string.shelf_continue_listening))
         Column(modifier = Modifier.padding(horizontal = BookWaveLayout.ShelfGutter)) {
             Row(
-                modifier = Modifier.fillMaxWidth().clickable { onBookSelected(book.id) },
+                modifier = Modifier.fillMaxWidth().clickable(onClick = cover.open),
                 horizontalArrangement = Arrangement.spacedBy(BookWaveLayout.ShelfCardGap),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -140,7 +164,7 @@ private fun ContinueListeningShelf(
                 } else {
                     BookWaveLayout.ResumeCoverWidth
                 }
-                BookCover(book, modifier = Modifier.width(coverWidth), shape = RectangleShape)
+                BookCover(book, modifier = Modifier.width(coverWidth).then(cover.artwork), shape = RectangleShape)
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = book.title,
@@ -173,7 +197,7 @@ private fun ContinueListeningShelf(
         }
         val moreBooks = books.drop(1)
         if (moreBooks.isNotEmpty()) {
-            MoreListeningBooks(moreBooks, onBookSelected, onBookPlaySelected)
+            MoreListeningBooks(moreBooks, profileId, onBookSelected, onBookPlaySelected)
         }
     }
 }
@@ -181,20 +205,30 @@ private fun ContinueListeningShelf(
 @Composable
 private fun MoreListeningBooks(
     books: List<Book>,
+    profileId: ProfileId?,
     onBookSelected: (LibraryItemId) -> Unit,
     onBookPlaySelected: (LibraryItemId) -> Unit,
 ) {
+    val rowState = rememberLazyListState()
     LazyRow(
+        state = rowState,
         contentPadding = PaddingValues(horizontal = BookWaveLayout.ShelfGutter),
         horizontalArrangement = Arrangement.spacedBy(BookWaveLayout.ShelfCardGap),
     ) {
         items(items = books, key = { it.id.value }) { book ->
+            val cover = bookCoverLink(
+                book,
+                profileId,
+                BookCoverSlot.ContinueCompact,
+                isCoverCardFullyVisible(rowState, book.id),
+                onBookSelected,
+            )
             Row(
-                modifier = Modifier.width(216.dp).clickable { onBookSelected(book.id) },
+                modifier = Modifier.width(216.dp).clickable(onClick = cover.open),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                BookCover(book, modifier = Modifier.width(44.dp))
+                BookCover(book, modifier = Modifier.width(44.dp).then(cover.artwork))
                 Text(
                     text = book.title,
                     modifier = Modifier.weight(1f),
@@ -217,23 +251,33 @@ private fun MoreListeningBooks(
 @Composable
 private fun BookShelfRow(
     titleRes: Int,
+    slot: BookCoverSlot,
+    profileId: ProfileId?,
     books: List<Book>,
     onBookSelected: (LibraryItemId) -> Unit,
     onBookPlaySelected: (LibraryItemId) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val rowState = rememberLazyListState()
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ShelfHeading(text = stringResource(titleRes))
         LazyRow(
+            state = rowState,
             contentPadding = PaddingValues(horizontal = BookWaveLayout.ShelfGutter),
             horizontalArrangement = Arrangement.spacedBy(BookWaveLayout.ShelfCardGap),
         ) {
             // Reserve the readings strip across the shelf so titles start at the same baseline.
             val reserveStatus = books.any { it.progress?.isFinished == true || it.listeningProgress() != null }
             items(items = books, key = { it.id.value }) { book ->
+                val artwork = bookCoverLink(
+                    book,
+                    profileId,
+                    slot,
+                    isCoverCardFullyVisible(rowState, book.id),
+                    onBookSelected,
+                )
                 ShelfCard(
                     progress = book.listeningProgress()?.fractionComplete,
-                    onClick = { onBookSelected(book.id) },
+                    onClick = artwork.open,
                     modifier = Modifier.completedInnerEdge(
                         book.progress?.isFinished == true,
                         cornerRadius = BookWaveLayout.ShelfCardCorner,
@@ -250,7 +294,7 @@ private fun BookShelfRow(
                     cover = {
                         BookCover(
                             book = book,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().then(artwork.artwork),
                             shape = RectangleShape,
                         )
                     },
@@ -259,6 +303,20 @@ private fun BookShelfRow(
             }
         }
     }
+}
+
+@Composable
+internal fun isCoverCardFullyVisible(state: LazyListState, id: LibraryItemId): Boolean {
+    val visible by remember(state, id) {
+        derivedStateOf {
+            val layout = state.layoutInfo
+            layout.visibleItemsInfo.any {
+                it.key == id.value && it.offset >= layout.viewportStartOffset &&
+                    it.offset + it.size <= layout.viewportEndOffset
+            }
+        }
+    }
+    return visible
 }
 
 @Composable

@@ -345,7 +345,7 @@ private fun MiniPlayerArtwork(state: PlaybackUiState, isLoading: Boolean, modifi
                 model = uri,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().then(LocalPlayerCoverArtwork.current),
             )
         }
         if (isLoading) {

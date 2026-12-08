@@ -133,6 +133,7 @@ fun FullPlayer(
     isNotificationBlocked: Boolean = false,
     /** False while a player-owned modal surface should consume Back before the player itself. */
     backEnabled: Boolean = true,
+    onPredictiveCollapse: () -> Unit = actions.onCollapse,
     pauseReview: @Composable () -> Unit = {},
 ) {
     var isMoreMenuOpen by remember { mutableStateOf(false) }
@@ -149,7 +150,7 @@ fun FullPlayer(
                 predictiveBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
             }
             predictiveBackProgress.snapTo(1f)
-            actions.onCollapse()
+            onPredictiveCollapse()
         } catch (_: CancellationException) {
             predictiveBackProgress.animateTo(
                 targetValue = 0f,
@@ -528,6 +529,7 @@ private fun TopBar(
 @Composable
 private fun PlayerArtwork(state: PlaybackUiState, modifier: Modifier = Modifier) {
     val design = LocalBookWaveDesign.current
+    val shape = design.surfaceShape(MaterialTheme.shapes.extraLarge)
     Box(
         modifier = modifier
             .widthIn(
@@ -538,8 +540,7 @@ private fun PlayerArtwork(state: PlaybackUiState, modifier: Modifier = Modifier)
                 },
             )
             .aspectRatio(1f)
-            .clip(design.surfaceShape(MaterialTheme.shapes.extraLarge))
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest, shape),
         contentAlignment = Alignment.Center,
     ) {
         val uri = state.artworkUri
@@ -556,7 +557,7 @@ private fun PlayerArtwork(state: PlaybackUiState, modifier: Modifier = Modifier)
                 model = uri,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().then(LocalPlayerCoverArtwork.current).clip(shape),
             )
         }
     }

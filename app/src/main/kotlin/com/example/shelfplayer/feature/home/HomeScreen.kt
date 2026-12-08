@@ -70,7 +70,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -121,8 +120,8 @@ import com.example.shelfplayer.feature.browse.BookSortRow
 import com.example.shelfplayer.feature.browse.GroupCard
 import com.example.shelfplayer.feature.browse.GroupCardEditAction
 import com.example.shelfplayer.feature.browse.SeriesCard
-import com.example.shelfplayer.navigation.LocalBookCoverMotion
-import com.example.shelfplayer.navigation.sharedBookCover
+import com.example.shelfplayer.navigation.BookCoverSlot
+import com.example.shelfplayer.navigation.bookCoverLink
 import com.example.shelfplayer.ui.gesture.PAGE_EDGE_INSET
 import com.example.shelfplayer.ui.gesture.offscreenPage
 import com.example.shelfplayer.ui.gesture.rememberEdgeOverspill
@@ -1211,6 +1210,7 @@ private fun AxisContent(
                 HomeAxis.Books -> if (uiState.booksView == BooksView.Shelves) {
                     homeShelves(
                         shelves = uiState.shelves,
+                        profileId = uiState.profile?.id,
                         onBookSelected = actions.onBookSelected,
                         onBookPlaySelected = actions.onBookPlaySelected,
                         onSeriesSelected = actions.onSeriesSelected,
@@ -1280,23 +1280,18 @@ private fun AxisContent(
 
 @Composable
 private fun FlatBookRow(book: Book, profileId: ProfileId?, listState: LazyListState, onOpen: (LibraryItemId) -> Unit) {
-    val motion = LocalBookCoverMotion.current
-    val isVisible by remember(listState, book.id) {
-        derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == book.id.value } }
-    }
-    val openWithCover = motion?.openFromList
-    val cover = if (openWithCover != null && isVisible) Modifier.sharedBookCover(book, profileId) else Modifier
+    val cover = bookCoverLink(
+        book,
+        profileId,
+        BookCoverSlot.FlatList,
+        isCoverCardFullyVisible(listState, book.id),
+        onOpen,
+    )
     BookCard(
         book = book,
-        onClick = {
-            if (cover != Modifier && openWithCover != null && profileId != null) {
-                openWithCover(book.id, profileId)
-            } else {
-                onOpen(book.id)
-            }
-        },
+        onClick = cover.open,
         modifier = Modifier.padding(horizontal = 16.dp),
-        coverModifier = cover,
+        coverModifier = cover.artwork,
     )
 }
 

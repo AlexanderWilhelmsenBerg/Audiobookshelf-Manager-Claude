@@ -37,7 +37,7 @@ class ShelfNavigationScreenTest {
 
         compose.runOnIdle {
             val origin = checkNotNull(controller.currentBackStackEntry).id
-            controller.navigate(ShelfDestinations.bookFromFlatList(BOOK, origin, PROFILE))
+            controller.navigate(ShelfDestinations.bookFromCover(BOOK, origin, PROFILE, BookCoverSlot.Recent))
         }
         compose.mainClock.advanceTimeBy(64)
         val enteringLeft = compose.onNodeWithText("Back to books").getUnclippedBoundsInRoot().left
@@ -52,18 +52,19 @@ class ShelfNavigationScreenTest {
     }
 
     @Test
-    fun `flat Books retains the original entry and profile and Back returns to that entry`() {
+    fun `Book details retains the exact Home shelf and falls back for ordinary links`() {
         val controller = render()
         var origin = ""
         compose.runOnIdle {
             origin = checkNotNull(controller.currentBackStackEntry).id
-            controller.navigate(ShelfDestinations.bookFromFlatList(BOOK, origin, PROFILE))
+            controller.navigate(ShelfDestinations.bookFromCover(BOOK, origin, PROFILE, BookCoverSlot.ListenAgain))
         }
         compose.runOnIdle {
             val arguments = checkNotNull(controller.currentBackStackEntry?.arguments)
             assertEquals(BOOK.value, arguments.getString(ShelfDestinations.ARG_BOOK_ID))
             assertEquals(origin, arguments.getString(ShelfDestinations.ARG_COVER_ENTRY))
             assertEquals(PROFILE.value, arguments.getString(ShelfDestinations.ARG_COVER_PROFILE))
+            assertEquals(BookCoverSlot.ListenAgain, controller.currentBackStackEntry?.bookCoverSlot())
         }
         compose.onNodeWithText("Back to books").performClick()
         compose.runOnIdle {
@@ -76,6 +77,7 @@ class ShelfNavigationScreenTest {
             assertEquals(BOOK.value, arguments.getString(ShelfDestinations.ARG_BOOK_ID))
             assertNull(arguments.getString(ShelfDestinations.ARG_COVER_ENTRY))
             assertNull(arguments.getString(ShelfDestinations.ARG_COVER_PROFILE))
+            assertNull(controller.currentBackStackEntry?.bookCoverSlot())
         }
     }
 
