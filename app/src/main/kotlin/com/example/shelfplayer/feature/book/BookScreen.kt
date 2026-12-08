@@ -2,6 +2,7 @@ package com.example.shelfplayer.feature.book
 
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,10 +21,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -48,7 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -164,6 +165,7 @@ fun BookScreen(
     var openSurface by rememberSaveable { mutableStateOf(BookSurface.None) }
     val snackbars = remember { SnackbarHostState() }
     val text = message.asText()
+    val book = (uiState as? BookUiState.Loaded)?.book
     // Keyed by the message, so two different results in a row show two snackbars rather than one.
     LaunchedEffect(text) {
         snackbars.showSnackbar(text ?: return@LaunchedEffect)
@@ -174,22 +176,20 @@ fun BookScreen(
         snackbarHost = { SnackbarHost(snackbars) },
         topBar = {
             TopAppBar(
-                title = {
-                    Text(
-                        text = when (uiState) {
-                            is BookUiState.Loaded -> uiState.book.title
-
-                            BookUiState.Loading,
-                            BookUiState.Missing,
-                            -> stringResource(R.string.home_title)
-                        },
-                    )
-                },
+                title = { Text(stringResource(R.string.book_details_title)) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateUp) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.navigate_back),
+                        )
+                    }
+                },
+                actions = {
+                    book?.let {
+                        BookOverflowMenu(
+                            book = it,
+                            actions = actions.menuActions(it.id, menu, onOpen = { surface -> openSurface = surface }),
                         )
                     }
                 },
@@ -218,30 +218,6 @@ fun BookScreen(
                     book = uiState.book,
                     playback = playback,
                     actions = actions,
-                    // Which surface opens is this screen's own business, so those three callbacks are assembled
-                    // here rather than being three more parameters the caller has to know about.
-                    menuActions = BookMenuActions(
-                        onOpenHistory = {
-                            openSurface = BookSurface.History
-                            // PRODUCT_SPEC PLAY-003 — the same import the player's pane does. This screen
-                            // can be showing a book that is not playing, which is exactly the case the
-                            // derived remote history could never cover.
-                            actions.onOpenHistory()
-                        },
-                        onFinishedChanged = actions.onFinishedChanged,
-                        onDiscardRequested = { openSurface = BookSurface.DiscardConfirmation },
-                        onOpenWebClient = actions.onOpenWebClient,
-                        onOpenInfo = { openSurface = BookSurface.Info },
-                        webUrl = menu.webUrl,
-                        isDownloaded = menu.download is DownloadButtonState.Downloaded,
-                        onRemoveDownload = { openSurface = BookSurface.RemoveDownloadConfirmation },
-                        onManageDownloads = actions.onManageDownloads,
-                        onEditMetadata = { actions.onEditMetadata(uiState.book.id) },
-                        onRemoveFromServer = { openSurface = BookSurface.RemoveFromServerConfirmation },
-                        canRemoveFromServer = menu.canRemoveFromServer,
-                        onEmbedMetadata = { openSurface = BookSurface.EmbedConfirmation },
-                        canEmbedMetadata = menu.canEmbedMetadata,
-                    ),
                     download = DownloadControl(
                         isPermitted = menu.canDownload,
                         state = menu.download,
@@ -265,7 +241,6 @@ fun BookScreen(
         }
     }
 
-    val book = (uiState as? BookUiState.Loaded)?.book
     if (book != null) {
         BookSurfaces(
             book = book,
@@ -276,6 +251,30 @@ fun BookScreen(
         )
     }
 }
+
+private fun BookActions.menuActions(
+    bookId: LibraryItemId,
+    menu: BookMenuState,
+    onOpen: (BookSurface) -> Unit,
+): BookMenuActions = BookMenuActions(
+    onOpenHistory = {
+        onOpen(BookSurface.History)
+        onOpenHistory()
+    },
+    onFinishedChanged = onFinishedChanged,
+    onDiscardRequested = { onOpen(BookSurface.DiscardConfirmation) },
+    onOpenWebClient = onOpenWebClient,
+    onOpenInfo = { onOpen(BookSurface.Info) },
+    webUrl = menu.webUrl,
+    isDownloaded = menu.download is DownloadButtonState.Downloaded,
+    onRemoveDownload = { onOpen(BookSurface.RemoveDownloadConfirmation) },
+    onManageDownloads = onManageDownloads,
+    onEditMetadata = { onEditMetadata(bookId) },
+    onRemoveFromServer = { onOpen(BookSurface.RemoveFromServerConfirmation) },
+    canRemoveFromServer = menu.canRemoveFromServer,
+    onEmbedMetadata = { onOpen(BookSurface.EmbedConfirmation) },
+    canEmbedMetadata = menu.canEmbedMetadata,
+)
 
 /**
  * Whichever sheet or dialog the menu opened, and nothing when it opened none.
@@ -540,7 +539,6 @@ private fun BookDetails(
     book: Book,
     playback: PlaybackUiState,
     actions: BookActions,
-    menuActions: BookMenuActions,
     download: DownloadControl,
     modifier: Modifier = Modifier,
 ) {
@@ -554,8 +552,8 @@ private fun BookDetails(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                ActionPane(book, playback, actions, menuActions, download)
-                Spacer(modifier = Modifier.height(24.dp))
+                ActionPane(book, playback, actions, download)
+                Spacer(modifier = Modifier.height(24.dp + playerChromeClearance()))
             }
             VerticalDivider()
             Column(
@@ -566,7 +564,7 @@ private fun BookDetails(
             ) {
                 Spacer(modifier = Modifier.height(4.dp))
                 AboutPane(book)
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(24.dp + playerChromeClearance()))
             }
         }
         return
@@ -581,7 +579,7 @@ private fun BookDetails(
             .padding(bottom = playerChromeClearance()),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        ActionPane(book, playback, actions, menuActions, download)
+        ActionPane(book, playback, actions, download)
         AboutPane(book)
         Spacer(modifier = Modifier.height(24.dp))
     }
@@ -589,30 +587,18 @@ private fun BookDetails(
 
 /** What a reader does with this book: the hero, the facts strip, and where they are in it. */
 @Composable
-private fun ActionPane(
-    book: Book,
-    playback: PlaybackUiState,
-    actions: BookActions,
-    menuActions: BookMenuActions,
-    download: DownloadControl,
-) {
-    // PRODUCT_SPEC LIB-004 — the hero: cover, title, author, and the two actions.
-    //
-    // Everything a reader came for is above the fold and in one block, rather than a cover followed
-    // by a stack of one-line facts. The block that used to be here read as a form because every
-    // field had the same weight; hierarchy is what makes it a book instead of a record.
-    BookHeader(
-        book = book,
-        playback = playback,
-        onPlay = actions.onPlay,
-        onTogglePlayPause = actions.onTogglePlayPause,
-        actions = menuActions,
-        download = download,
-        links = actions.links,
-    )
-
-    // Length, tracks and availability as one quiet strip, not three sentences. Facts of the same
-    // kind belong on the same line, and a reader scans a strip faster than they read a list.
+private fun ActionPane(book: Book, playback: PlaybackUiState, actions: BookActions, download: DownloadControl) {
+    BookHeader(book = book, links = actions.links)
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        BookPlaybackButton(book, playback, actions.onPlay, actions.onTogglePlayPause)
+        if (download.isPermitted) {
+            DownloadButton(state = download.state, onClick = download.onClick)
+        }
+    }
     FactStrip(book = book, downloadState = download.state)
 
     ProgressSummary(book = book, modifier = Modifier.padding(horizontal = 16.dp))
@@ -627,7 +613,8 @@ private fun AboutPane(book: Book) {
         }
     }
 
-    BookLabels(book = book)
+    BookLabels(book.genres, R.string.book_genres_heading)
+    BookLabels(book.tags, R.string.book_tags_heading)
 
     PublicationFacts(book = book)
 
@@ -717,13 +704,7 @@ private fun Section(titleRes: Int, modifier: Modifier = Modifier, content: @Comp
     }
 }
 
-/**
- * PRODUCT_SPEC LIB-004 — length, tracks and whether it is downloaded, as one line.
- *
- * These were three separate sentences at body size, which gave a track count the same visual weight as
- * the book's title. They are metadata: one row, one type size down, separated by dots. The download
- * state joins them because "is it on this device" is the same kind of fact as "how long is it".
- */
+/** PRODUCT_SPEC LIB-004: running time and local availability. */
 @Composable
 private fun FactStrip(book: Book, downloadState: DownloadButtonState, modifier: Modifier = Modifier) {
     val availability = when (downloadState) {
@@ -741,13 +722,9 @@ private fun FactStrip(book: Book, downloadState: DownloadButtonState, modifier: 
 
         DownloadButtonState.Downloaded -> R.string.book_downloaded
     }
-    val facts = buildList {
-        add(stringResource(R.string.book_duration, book.duration.formatted()))
-        add(pluralStringResource(R.plurals.book_tracks, book.trackCount, book.trackCount))
-        add(stringResource(availability))
-    }
     Text(
-        text = facts.joinToString(FACT_SEPARATOR),
+        text = stringResource(R.string.book_duration, book.duration.formatted()) +
+            FACT_SEPARATOR + stringResource(availability),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -756,125 +733,88 @@ private fun FactStrip(book: Book, downloadState: DownloadButtonState, modifier: 
 
 private const val FACT_SEPARATOR = "  ·  "
 
-/**
- * PRODUCT_SPEC LIB-004 / PLAY-001 — the cover, and the two things you can do with the book.
- *
- * The actions sit at the **top right of the cover**, in the order a hand reaches them: download on the
- * left, play on the right, play being the one pressed every time and download the one pressed once.
- *
- * Download appears only for an account the server lets download (PRODUCT_SPEC DL-001), and where it does
- * appear it is a placeholder that says so: disabled, with a content description naming the phase it arrives
- * in rather than implying a button that silently does nothing. A control that looks live and is not is worse
- * than one that admits it (PRODUCT_SPEC 21).
- */
 @Composable
-private fun BookHeader(
-    book: Book,
-    playback: PlaybackUiState,
-    onPlay: (LibraryItemId) -> Unit,
-    onTogglePlayPause: () -> Unit,
-    actions: BookMenuActions,
-    download: DownloadControl,
-    // PRODUCT_SPEC LIB-003 / §62 — passed in rather than read off `actions`, which is the *menu*'s set.
-    links: CollectionLinks,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        // Shadowed rather than flat. A cover that sits *on* the page instead of *in* it is most of the
-        // difference between this reading as a book and as a database row.
-        BookCover(
-            book = book,
-            modifier = Modifier
-                .width(COVER_WIDTH)
-                .shadow(elevation = 8.dp, shape = MaterialTheme.shapes.medium),
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            // The actions first, top-right of the cover as asked. `End` alignment on this one child
-            // rather than on the column, so the text below it stays left-aligned and readable.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-            ) {
-                // PRODUCT_SPEC DL-001 criterion 1 — "visible only when the server grants download
-                // permission". Absent rather than disabled for an account without the grant: a greyed
-                // control is a promise that pressing it might one day work, and for this account it will
-                // not, whatever this app ships.
-                if (download.isPermitted) {
-                    DownloadButton(state = download.state, onClick = download.onClick)
+private fun BookHeader(book: Book, links: CollectionLinks) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        val largeText = LocalDensity.current.fontScale >= HERO_STACK_FONT_SCALE
+        when {
+            largeText || maxWidth < MIN_SIDE_BY_SIDE_HERO -> {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    BookHeroCover(book, width = COMPACT_COVER_WIDTH)
+                    BookIdentity(book, links)
                 }
-                PlayIconButton(
-                    book = book,
-                    playback = playback,
-                    onPlay = onPlay,
-                    onTogglePlayPause = onTogglePlayPause,
-                )
-                BookOverflowMenu(book = book, actions = actions)
             }
 
-            // Title, author, narrator, series — in the order a reader wants them, at descending weight.
-            // Previously each was a separate paragraph at nearly the same size, which is why the screen
-            // read as a form: nothing told the eye where to start.
-            Text(
-                text = book.title,
-                style = LocalBookWaveDesign.current.bookTitle(MaterialTheme.typography.titleLarge),
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-            book.subtitle?.let { subtitle ->
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            // PRODUCT_SPEC §62 — one clickable name per author rather than one joined string, because
-            // each opens a different screen. A co-written book used to render "A. Holt, M. Vance" as a
-            // single run of text; tapping it could only ever have opened one of them.
-            if (book.authors.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    book.authors.forEach { author ->
-                        CollectionLink(
-                            text = author.name,
-                            spoken = stringResource(R.string.book_open_author, author.name),
-                            style = MaterialTheme.typography.bodyLarge,
-                            onClick = { links.onAuthorSelected(author.id) },
-                        )
-                    }
+            else -> {
+                val coverWidth = if (maxWidth < FULL_COVER_HERO_WIDTH) COMPACT_COVER_WIDTH else COVER_WIDTH
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    BookHeroCover(book, width = coverWidth)
+                    BookIdentity(book, links, modifier = Modifier.weight(1f))
                 }
             }
-            if (book.narrators.isNotEmpty()) {
-                Text(
-                    text = stringResource(R.string.book_narrated_by, book.narrators.joinToString()),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+        }
+    }
+}
+
+@Composable
+private fun BookHeroCover(book: Book, width: androidx.compose.ui.unit.Dp) {
+    BookCover(
+        book = book,
+        modifier = Modifier.width(width).shadow(elevation = 8.dp, shape = MaterialTheme.shapes.medium),
+    )
+}
+
+@Composable
+private fun BookIdentity(book: Book, links: CollectionLinks, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = book.title,
+            style = LocalBookWaveDesign.current.bookTitle(MaterialTheme.typography.titleLarge),
+        )
+        book.subtitle?.let { subtitle ->
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        // PRODUCT_SPEC §62 — one clickable name per author rather than one joined string, because
+        // each opens a different screen. A co-written book used to render "A. Holt, M. Vance" as a
+        // single run of text; tapping it could only ever have opened one of them.
+        if (book.authors.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                book.authors.forEach { author ->
+                    CollectionLink(
+                        text = author.name,
+                        spoken = stringResource(R.string.book_open_author, author.name),
+                        style = MaterialTheme.typography.bodyLarge,
+                        onClick = { links.onAuthorSelected(author.id) },
+                    )
+                }
             }
-            // PRODUCT_SPEC LIB-003 — every membership is its own link: a book listed in a trilogy and in
-            // a collected edition is reachable from both, which is the whole point of showing both.
-            book.seriesMemberships.forEach { membership ->
-                CollectionLink(
-                    text = stringResource(
-                        R.string.book_series_position,
-                        membership.series.name,
-                        membership.sequence.raw.ifEmpty { "—" },
-                    ),
-                    spoken = stringResource(R.string.book_open_series, membership.series.name),
-                    style = MaterialTheme.typography.labelLarge,
-                    onClick = { links.onSeriesSelected(membership.series.id) },
-                )
-            }
+        }
+        if (book.narrators.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.book_narrated_by, book.narrators.joinToString()),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        // PRODUCT_SPEC LIB-003 — every membership is its own link: a book listed in a trilogy and in
+        // a collected edition is reachable from both, which is the whole point of showing both.
+        book.seriesMemberships.forEach { membership ->
+            CollectionLink(
+                text = stringResource(
+                    R.string.book_series_position,
+                    membership.series.name,
+                    membership.sequence.raw.ifEmpty { "—" },
+                ),
+                spoken = stringResource(R.string.book_open_series, membership.series.name),
+                style = MaterialTheme.typography.labelLarge,
+                onClick = { links.onSeriesSelected(membership.series.id) },
+            )
         }
     }
 }
@@ -923,95 +863,65 @@ private fun CollectionLink(
     }
 }
 
-/**
- * PRODUCT_SPEC PLAY-001 — one icon button, whose meaning depends on what the session is already doing.
- *
- * Three states rather than a separate play and pause control:
- *
- *  - **this** book is playing — pause it;
- *  - **this** book is loaded but paused — resume it, without opening a second session;
- *  - anything else — open a session for this book.
- *
- * The middle case is the one worth spelling out. Pressing play again on a book already in the player
- * would otherwise ask the server for a new session, which records a second listening entry for one
- * uninterrupted listen and throws away the buffer.
- *
- * The label says where it will resume from when the book has a stored position, because "Play" on a
- * book you are eight hours into does not say what is about to happen.
- */
+/** PRODUCT_SPEC PLAY-001: an already loaded book uses the current session. */
 @Composable
-private fun PlayIconButton(
+private fun BookPlaybackButton(
     book: Book,
     playback: PlaybackUiState,
     onPlay: (LibraryItemId) -> Unit,
     onTogglePlayPause: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val isCurrent = playback.bookId == book.id
     val isPlayingThis = isCurrent && playback.isPlaying
     val resumeAt = book.progress?.position?.takeIf { it > Duration.ZERO && book.progress?.isFinished != true }
-    val startingLabel = stringResource(R.string.player_starting)
-    FilledIconButton(
+    val label = when {
+        playback.isLoading -> stringResource(R.string.player_starting)
+        isPlayingThis -> stringResource(R.string.player_pause)
+        isCurrent -> stringResource(R.string.player_resume)
+        resumeAt != null -> stringResource(R.string.player_resume_at, resumeAt.formatted())
+        else -> stringResource(R.string.player_play)
+    }
+    val shape = LocalBookWaveDesign.current.surfaceShape(MaterialTheme.shapes.extraLarge)
+    Button(
         onClick = { if (isCurrent) onTogglePlayPause() else onPlay(book.id) },
         enabled = !playback.isLoading,
-        modifier = modifier,
+        shape = shape,
     ) {
         if (playback.isLoading) {
-            // The spinner replaces the icon, so it has to carry the icon's label — a progress indicator
-            // with no description announces nothing at all to a screen reader.
-            CircularProgressIndicator(
-                modifier = Modifier
-                    .size(20.dp)
-                    .semantics { contentDescription = startingLabel },
-            )
+            CircularProgressIndicator(modifier = Modifier.size(20.dp))
         } else {
             Icon(
                 imageVector = if (isPlayingThis) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                // An icon-only control carries its whole label here, so the description says what will
-                // happen — including *where it will resume from* on a part-finished book, which the icon
-                // cannot show and which is the one thing a listener wants confirmed before pressing.
-                contentDescription = when {
-                    isPlayingThis -> stringResource(R.string.player_pause)
-                    isCurrent -> stringResource(R.string.player_resume)
-                    resumeAt != null -> stringResource(R.string.player_resume_at, resumeAt.formatted())
-                    else -> stringResource(R.string.player_play)
-                },
+                contentDescription = null,
             )
         }
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(text = label)
     }
 }
 
-/**
- * PRODUCT_SPEC PLAY-004 — how far in, and the one control that says otherwise.
- *
- * ### The tick box is a defect fix
- *
- * A device run found a book marked finished by the 95% threshold with **no way to undo it**: every write
- * path or-ed the flag, so once set it was permanent and the book's progress could never be shown again.
- * PRODUCT_SPEC PLAY-004 says marking finished is explicit; nothing said un-marking it was impossible.
- *
- * It is a checkbox rather than a menu item because it is a two-state fact about the book, and because a
- * user who has just seen the wrong state wants to correct it in one tap from where they saw it.
- *
- * ### It renders with no progress row too
- *
- * A book nobody has opened has no progress, and marking it finished without listening to it is a real
- * thing people do with a book they read on paper. So the bar and the percentage are conditional, and the
- * control is not.
- */
 @Composable
 private fun ProgressSummary(book: Book, modifier: Modifier = Modifier) {
     val progress = book.progress ?: return
     val isFinished = progress.isFinished
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        val percent = (progress.fractionComplete * PERCENT).roundToInt()
+        val label = when {
+            isFinished -> stringResource(R.string.book_finished)
+
+            book.duration > Duration.ZERO -> {
+                val listened = progress.position.coerceIn(Duration.ZERO, book.duration)
+                stringResource(
+                    R.string.book_listening_progress,
+                    listened.formatted(),
+                    (book.duration - listened).formatted(),
+                )
+            }
+
+            else -> stringResource(R.string.book_progress, (progress.fractionComplete * PERCENT).roundToInt())
+        }
         Text(
-            text = if (isFinished) {
-                stringResource(R.string.book_finished)
-            } else {
-                stringResource(R.string.book_progress, percent)
-            },
-            style = MaterialTheme.typography.labelLarge,
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
         )
         LinearProgressIndicator(progress = { progress.fractionComplete }, modifier = Modifier.fillMaxWidth())
     }
@@ -1019,16 +929,13 @@ private fun ProgressSummary(book: Book, modifier: Modifier = Modifier) {
 
 private const val PERCENT = 100
 
-/** PRODUCT_SPEC LIB-004 — genres and tags, which the sync has always stored and no screen has shown. */
 @Composable
-private fun BookLabels(book: Book, modifier: Modifier = Modifier) {
-    val labels = book.genres + book.tags
+private fun BookLabels(labels: List<String>, heading: Int) {
     if (labels.isEmpty()) return
-    FlowRow(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        labels.forEach { label -> LabelChip(text = label) }
+    Section(titleRes = heading) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            labels.forEach { label -> LabelChip(text = label) }
+        }
     }
 }
 
@@ -1063,7 +970,7 @@ private fun LabelChip(text: String) {
 }
 
 /**
- * PRODUCT_SPEC LIB-004 / LIB-002 — publisher, year, language, size and the two identifiers.
+ * PRODUCT_SPEC LIB-004 / LIB-002 — publisher, year and language.
  *
  * Every row is omitted when its field is absent rather than rendered with a dash. Most self-hosted
  * items carry almost none of these, and a detail screen of eight "—" rows tells the user less than a
@@ -1075,9 +982,6 @@ private fun PublicationFacts(book: Book, modifier: Modifier = Modifier) {
         book.publishedYear?.let { add(R.string.book_published to it.toString()) }
         book.publisher?.let { add(R.string.book_publisher to it) }
         book.language?.let { add(R.string.book_language to it) }
-        book.isbn?.let { add(R.string.book_isbn to it) }
-        book.asin?.let { add(R.string.book_asin to it) }
-        book.sizeBytes.takeIf { it > 0 }?.let { add(R.string.book_size to it.asFileSize()) }
     }
     if (facts.isEmpty()) return
     Column(
@@ -1113,7 +1017,7 @@ private fun Instant.asDate(): String = DATE_FORMAT.format(this)
  * units would render the same file as a different number to the one the server shows, and a user
  * comparing the two would reasonably conclude the app had the wrong file.
  */
-private fun Long.asFileSize(): String {
+internal fun Long.asFileSize(): String {
     val units = listOf("GB" to GIGABYTE, "MB" to MEGABYTE, "kB" to KILOBYTE)
     val match = units.firstOrNull { this >= it.second }
         ?: return String.format(Locale.getDefault(), "%d B", this)
@@ -1150,3 +1054,7 @@ private const val MINUTES_PER_HOUR = 60
 
 /** Wide enough to read a cover's title at arm's length, narrow enough to leave room for the actions. */
 private val COVER_WIDTH = 140.dp
+private val COMPACT_COVER_WIDTH = 112.dp
+private val MIN_SIDE_BY_SIDE_HERO = 280.dp
+private val FULL_COVER_HERO_WIDTH = 360.dp
+private const val HERO_STACK_FONT_SCALE = 1.4f

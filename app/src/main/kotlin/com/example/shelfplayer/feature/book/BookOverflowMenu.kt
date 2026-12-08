@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -39,50 +40,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.example.shelfplayer.R
+import com.example.shelfplayer.core.designsystem.layout.hasRoomForTwoPanes
+import com.example.shelfplayer.core.designsystem.layout.windowWidth
+import com.example.shelfplayer.core.designsystem.theme.LocalBookWaveDesign
 import com.example.shelfplayer.core.model.library.Book
 import kotlin.time.Duration
 
 /** The overflow button, so a test can find it without depending on the icon's content description. */
 internal const val BOOK_OVERFLOW_BUTTON = "book-overflow-button"
 
-/**
- * PRODUCT_SPEC LIB-004 / PLAY-003 / PLAY-004 — everything you can do with a book that is not *play* it.
- *
- * ### Why a menu, and why here
- *
- * The owner asked for it in these terms: *"For the book view… I want a three dot next to the download and
- * play button. On the right. So download, play and then three dots."* The order is the order a hand reaches
- * them, and the menu is last because none of it is pressed often.
- *
- * It replaces the **Finished checkbox** that used to sit under the progress bar. One control, in the place
- * everything else about the book lives, rather than a checkbox in the middle of a reading surface — which is
- * also what the official Audiobookshelf app does, and the reason the owner asked for the menu shape.
- *
- * ### The two placeholders say which phase they arrive in
- *
- * *Delete local item* is live as of Phase 3 slice 4, and it is the same action as the download button's
- * third state — the owner asked for it in both places, and one action reachable two ways is better than two
- * that could disagree. It is enabled only when there is a copy to delete.
- *
- * *Manage local files* opens the storage screen, which lists every download on the device with its size
- * (ADR-0018 decision 6). Both rows are live as of Phase 3 slice 7; neither is a placeholder any more.
- *
- * *Add to playlist* is absent rather than disabled: this app has no playlists at all, in any phase that is
- * planned, so a disabled row would promise something nothing is building.
- *
- * ### *Go to web client* is a UI route, not an API call
- *
- * `{baseUrl}/item/{id}` is the Audiobookshelf **web client's** own address for an item, not an endpoint, so
- * PRODUCT_SPEC 22.4's "capture before you rely on it" does not have a fixture to offer. The failure mode is
- * also the mildest in the app: a wrong route shows the web client's own not-found page, and nothing is lost.
- * It is still an assumption, and it is recorded as one in the pull request rather than left in the code.
- */
+/** PRODUCT_SPEC LIB-004 / PLAY-003 / PLAY-004: secondary Book details actions. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BookOverflowMenu(book: Book, actions: BookMenuActions, modifier: Modifier = Modifier) {
     var isOpen by remember { mutableStateOf(false) }
-    val isFinished = book.progress?.isFinished == true
+    val dismiss = { isOpen = false }
+    val isWide = windowWidth().hasRoomForTwoPanes
     FilledTonalIconButton(
         onClick = { isOpen = true },
         modifier = modifier.testTag(BOOK_OVERFLOW_BUTTON),
@@ -92,102 +69,137 @@ internal fun BookOverflowMenu(book: Book, actions: BookMenuActions, modifier: Mo
             contentDescription = stringResource(R.string.book_more_actions),
         )
     }
-    DropdownMenu(expanded = isOpen, onDismissRequest = { isOpen = false }) {
-        MenuRow(
-            labelRes = R.string.book_menu_history,
-            icon = Icons.Filled.History,
-            onClick = {
-                isOpen = false
-                actions.onOpenHistory()
-            },
-        )
-        MenuRow(
-            // The label names the state it would put the book *into*, not the state it is in. "Finished" on a
-            // finished book reads as a heading rather than as a button.
-            labelRes = if (isFinished) R.string.book_menu_unfinished else R.string.book_menu_finished,
-            icon = if (isFinished) Icons.Outlined.CheckCircle else Icons.Filled.CheckCircle,
-            onClick = {
-                isOpen = false
-                actions.onFinishedChanged(!isFinished)
-            },
-        )
-        MenuRow(
-            labelRes = R.string.book_menu_discard,
-            icon = Icons.Filled.RestartAlt,
-            // Enabled only when there is something to discard. On a book never started it would be a
-            // destructive-sounding control whose effect is nothing at all.
-            isEnabled = book.progress?.let { it.position > Duration.ZERO || it.isFinished } == true,
-            onClick = {
-                isOpen = false
-                actions.onDiscardRequested()
-            },
-        )
-        MenuRow(
-            labelRes = R.string.book_menu_local_files,
-            icon = Icons.Filled.Folder,
-            onClick = {
-                isOpen = false
-                actions.onManageDownloads()
-            },
-        )
-        MenuRow(
-            // The same action as the download button's third state, reached the other way the owner asked
-            // for it. Enabled only when there is a copy: on a book that was never downloaded this is a
-            // destructive-sounding control whose effect is nothing at all.
-            labelRes = R.string.book_menu_delete_local,
-            icon = Icons.Filled.Delete,
-            isEnabled = actions.isDownloaded,
-            onClick = {
-                isOpen = false
-                actions.onRemoveDownload()
-            },
-        )
-        MenuRow(
-            labelRes = R.string.book_menu_edit_metadata,
-            icon = Icons.Filled.Edit,
-            onClick = {
-                isOpen = false
-                actions.onEditMetadata()
-            },
-        )
-        MenuRow(
-            labelRes = R.string.book_menu_web_client,
-            icon = Icons.AutoMirrored.Filled.OpenInNew,
-            isEnabled = actions.webUrl != null,
-            onClick = {
-                isOpen = false
-                actions.webUrl?.let(actions.onOpenWebClient)
-            },
-        )
-        if (actions.canEmbedMetadata) {
-            MenuRow(
-                labelRes = R.string.book_menu_embed_metadata,
-                icon = Icons.Filled.Save,
-                onClick = {
-                    isOpen = false
-                    actions.onEmbedMetadata()
-                },
-            )
+    if (isWide) {
+        DropdownMenu(expanded = isOpen, onDismissRequest = dismiss, modifier = Modifier.widthIn(min = 240.dp)) {
+            BookMenuItems(book, actions, onDismiss = dismiss)
         }
-        if (actions.canRemoveFromServer) {
-            MenuRow(
-                labelRes = R.string.book_menu_remove_from_server,
-                icon = Icons.Filled.DeleteForever,
-                onClick = {
-                    isOpen = false
-                    actions.onRemoveFromServer()
-                },
-            )
+    } else if (isOpen) {
+        ModalBottomSheet(
+            onDismissRequest = dismiss,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            shape = LocalBookWaveDesign.current.surfaceShape(MaterialTheme.shapes.extraLarge),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
+            ) {
+                BookMenuItems(book, actions, onDismiss = dismiss)
+            }
         }
+    }
+}
+
+@Composable
+private fun BookMenuItems(book: Book, actions: BookMenuActions, onDismiss: () -> Unit) {
+    val isFinished = book.progress?.isFinished == true
+    MenuHeading(R.string.book_menu_listening_heading)
+    MenuRow(
+        labelRes = R.string.book_menu_history,
+        icon = Icons.Filled.History,
+        onClick = {
+            onDismiss()
+            actions.onOpenHistory()
+        },
+    )
+    MenuRow(
+        // The label names the state it would put the book *into*, not the state it is in. "Finished" on a
+        // finished book reads as a heading rather than as a button.
+        labelRes = if (isFinished) R.string.book_menu_unfinished else R.string.book_menu_finished,
+        icon = if (isFinished) Icons.Outlined.CheckCircle else Icons.Filled.CheckCircle,
+        onClick = {
+            onDismiss()
+            actions.onFinishedChanged(!isFinished)
+        },
+    )
+    MenuRow(
+        labelRes = R.string.book_menu_discard,
+        icon = Icons.Filled.RestartAlt,
+        // Enabled only when there is something to discard. On a book never started it would be a
+        // destructive-sounding control whose effect is nothing at all.
+        isEnabled = book.progress?.let { it.position > Duration.ZERO || it.isFinished } == true,
+        onClick = {
+            onDismiss()
+            actions.onDiscardRequested()
+        },
+    )
+    MenuHeading(R.string.book_menu_offline_heading)
+    MenuRow(
+        labelRes = R.string.book_menu_local_files,
+        icon = Icons.Filled.Folder,
+        onClick = {
+            onDismiss()
+            actions.onManageDownloads()
+        },
+    )
+    MenuRow(
+        // The same action as the download button's third state, reached the other way the owner asked
+        // for it. Enabled only when there is a copy: on a book that was never downloaded this is a
+        // destructive-sounding control whose effect is nothing at all.
+        labelRes = R.string.book_menu_delete_local,
+        icon = Icons.Filled.Delete,
+        isEnabled = actions.isDownloaded,
+        onClick = {
+            onDismiss()
+            actions.onRemoveDownload()
+        },
+    )
+    MenuHeading(R.string.book_menu_library_heading)
+    MenuRow(
+        labelRes = R.string.book_menu_edit_metadata,
+        icon = Icons.Filled.Edit,
+        onClick = {
+            onDismiss()
+            actions.onEditMetadata()
+        },
+    )
+    MenuRow(
+        labelRes = R.string.book_menu_web_client,
+        icon = Icons.AutoMirrored.Filled.OpenInNew,
+        isEnabled = actions.webUrl != null,
+        onClick = {
+            onDismiss()
+            actions.webUrl?.let(actions.onOpenWebClient)
+        },
+    )
+    if (actions.canEmbedMetadata) {
         MenuRow(
-            labelRes = R.string.book_menu_more_info,
-            icon = Icons.Filled.Info,
+            labelRes = R.string.book_menu_embed_metadata,
+            icon = Icons.Filled.Save,
             onClick = {
-                isOpen = false
-                actions.onOpenInfo()
+                onDismiss()
+                actions.onEmbedMetadata()
             },
         )
     }
+    if (actions.canRemoveFromServer) {
+        MenuRow(
+            labelRes = R.string.book_menu_remove_from_server,
+            icon = Icons.Filled.DeleteForever,
+            onClick = {
+                onDismiss()
+                actions.onRemoveFromServer()
+            },
+        )
+    }
+    MenuHeading(R.string.book_menu_information_heading)
+    MenuRow(
+        labelRes = R.string.book_menu_more_info,
+        icon = Icons.Filled.Info,
+        onClick = {
+            onDismiss()
+            actions.onOpenInfo()
+        },
+    )
+}
+
+@Composable
+private fun MenuHeading(labelRes: Int) {
+    Text(
+        text = stringResource(labelRes),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
+            .semantics { heading() },
+    )
 }
 
 @Composable
@@ -266,6 +278,7 @@ internal fun BookInfoSheet(book: Book, onDismiss: () -> Unit, modifier: Modifier
                 ).joinToString(", ").takeIf(String::isNotBlank),
             )
             InfoRow(R.string.book_info_tracks, book.trackCount.toString())
+            InfoRow(R.string.book_info_size, book.sizeBytes.takeIf { it > 0 }?.asFileSize())
             // The server's own id, which is the thing a support question is actually about. Shown because a
             // self-hosted user *is* the administrator: this is their own data, not somebody else's identifier.
             InfoRow(R.string.book_info_item_id, book.id.value)

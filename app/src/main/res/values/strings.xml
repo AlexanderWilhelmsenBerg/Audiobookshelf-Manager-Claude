@@ -290,9 +290,6 @@
     <string name="book_published">Published %1$s</string>
     <string name="book_publisher">Publisher: %1$s</string>
     <string name="book_language">Language: %1$s</string>
-    <string name="book_isbn">ISBN: %1$s</string>
-    <string name="book_asin">ASIN: %1$s</string>
-    <string name="book_size">Size: %1$s</string>
     <!-- PRODUCT_SPEC PLAY-001 — the playback controls. -->
     <string name="player_play">Play</string>
     <string name="player_resume">Resume</string>
@@ -574,6 +571,15 @@
     <!-- PRODUCT_SPEC PLAY-004 — the explicit finished flag, which the user can set and clear. -->
     <string name="book_synopsis_more">Show more</string>
     <string name="book_synopsis_less">Show less</string>
+    <string name="book_details_title">Book details</string>
+    <string name="book_listening_progress">%1$s listened · %2$s left</string>
+    <string name="book_genres_heading">Genres</string>
+    <string name="book_tags_heading">Tags</string>
+    <string name="book_menu_listening_heading">Listening</string>
+    <string name="book_menu_offline_heading">Offline</string>
+    <string name="book_menu_library_heading">Library management</string>
+    <string name="book_menu_information_heading">Information</string>
+    <string name="book_info_size">Size</string>
     <string name="book_section_about">About this book</string>
     <!--
       PRODUCT_SPEC DL-001 / PD-003 — one control, five states. The label is the content description, and it names
@@ -946,10 +952,6 @@
         <item quantity="other">%1$d books. The last refresh could not reach all of them.</item>
     </plurals>
 
-    <plurals name="book_tracks">
-        <item quantity="one">%1$d audio file</item>
-        <item quantity="other">%1$d audio files</item>
-    </plurals>
 
     <!-- PRODUCT_SPEC MGR-001 - the metadata editor. -->
     <string name="edit_metadata_title">Edit metadata</string>
