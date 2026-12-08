@@ -286,9 +286,10 @@ class PlaybackController @Inject constructor(
         val installed = bookChanges.acceptBook(
             session = session,
             stillAuthorized = {
+                val authorized = stillAuthorized() && owner.isCurrent(profileRepository)
                 val controllerMatches = controller === media && media.isConnected
-                controllerMatches && (startPlaying || !media.currentMediaItem.isRealBook()) &&
-                    authorized(owner, stillAuthorized)
+                val canReplace = startPlaying || !media.currentMediaItem.isRealBook()
+                authorized && controllerMatches && canReplace
             },
             initialPlayWillFollow = startPlaying,
         ) {
@@ -327,9 +328,6 @@ class PlaybackController @Inject constructor(
         }
         return AppResult.Success(Unit)
     }
-
-    private suspend fun authorized(owner: PlaybackOpenOwner, stillAuthorized: suspend () -> Boolean): Boolean =
-        stillAuthorized() && owner.isCurrent(profileRepository)
 
     private fun MediaItem?.isRealBook(): Boolean = this != null && !MediaItems.isResumePlaceholder(this)
 
