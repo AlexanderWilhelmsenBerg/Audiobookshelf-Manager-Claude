@@ -939,6 +939,16 @@
     <string name="settings_section_design">Design</string>
     <string name="settings_section_animations">Animasjoner</string>
     <string name="settings_shared_cover_animation">Delt omslagsanimasjon</string>
+    <string name="settings_child_mode">Barnemodus</string>
+    <string name="settings_child_mode_in_profiles">Slå på barnemodus for denne kontoen i Profiler.</string>
+    <string name="settings_child_cover_size">Omslagsstørrelse</string>
+    <string name="settings_child_cover_medium">Middels</string>
+    <string name="settings_child_cover_large">Stor</string>
+    <string name="settings_child_cover_extra_large">Ekstra stor</string>
+    <string name="settings_child_show_title">Vis titler</string>
+    <string name="settings_child_show_author">Vis forfattere</string>
+    <string name="settings_child_show_series">Vis serier</string>
+    <string name="settings_child_show_reading_info">Vis lytteinformasjon</string>
     <string name="settings_home_card_text">Tekst på hjemmekort</string>
     <string name="settings_home_card_text_below">Under omslaget</string>
     <string name="settings_home_card_text_beside">Ved siden av omslaget</string>

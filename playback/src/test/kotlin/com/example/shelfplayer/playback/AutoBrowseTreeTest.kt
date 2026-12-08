@@ -33,6 +33,7 @@ import com.example.shelfplayer.core.model.library.LocalAvailability
 import com.example.shelfplayer.core.model.library.MediaProgress
 import com.example.shelfplayer.core.model.library.Series
 import com.example.shelfplayer.core.model.library.SeriesMembership
+import com.example.shelfplayer.core.model.settings.ChildModeSettings
 import com.example.shelfplayer.core.testing.TestAppClock
 import com.example.shelfplayer.domain.lock.ProfileActivationGuard
 import com.example.shelfplayer.domain.repository.LibraryRepository
@@ -147,6 +148,23 @@ class AutoBrowseTreeTest {
             MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM,
             author.style(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE),
         )
+    }
+
+    @Test
+    fun `child series request an artwork first grid without changing ordered book titles`() = runTest {
+        books.value = listOf(
+            book("two", "Second", series = membership("series-1", "Tidewatch", "2")),
+            book("one", "First", series = membership("series-1", "Tidewatch", "1")),
+        )
+        val prefs = AutoTestPreferences(mapOf(PROFILE to ChildModeSettings(enabled = true)))
+        val auto = auto(preferences = prefs)
+        val series = auto.children(AutoLibrary.TAB_SERIES, now = null).single()
+
+        assertEquals(
+            MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM,
+            series.style(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE),
+        )
+        assertEquals(listOf("First", "Second"), auto.children(series.mediaId, now = null).titles())
     }
 
     @Test
@@ -441,6 +459,7 @@ class AutoBrowseTreeTest {
         profiles: ProfileRepository = StubProfiles(),
         rememberedId: LibraryItemId? = books.value.firstOrNull { book -> book.progress?.isFinished == false }?.id,
         artwork: AutoArtwork = AutoArtwork.None,
+        preferences: AutoTestPreferences = AutoTestPreferences(),
     ): AutoLibrary {
         val library = StubLibrary(books)
         return AutoLibrary(
@@ -452,6 +471,7 @@ class AutoBrowseTreeTest {
             homeShelves = ObserveHomeShelvesUseCase(profiles, library, UnconfinedTestDispatcher()),
             activation = ProfileActivationGuard { true },
             artwork = artwork,
+            preferences = preferences,
         )
     }
 

@@ -23,11 +23,13 @@ import com.example.shelfplayer.domain.library.SeriesDisplayLabel
 import com.example.shelfplayer.domain.lock.ProfileActivationGuard
 import com.example.shelfplayer.domain.repository.DownloadRepository
 import com.example.shelfplayer.domain.repository.LibraryRepository
+import com.example.shelfplayer.domain.repository.PreferencesRepository
 import com.example.shelfplayer.domain.repository.ProfileRepository
 import com.example.shelfplayer.domain.repository.RememberedBookRepository
 import com.example.shelfplayer.domain.usecase.ObserveHomeShelvesUseCase
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.util.concurrent.ConcurrentHashMap
@@ -55,6 +57,7 @@ class AutoLibrary @Inject constructor(
     private val homeShelves: ObserveHomeShelvesUseCase,
     private val activation: ProfileActivationGuard,
     private val artwork: AutoArtwork,
+    private val preferences: PreferencesRepository,
 ) {
     fun root(): MediaItem = browsableNode(
         id = ROOT,
@@ -83,6 +86,7 @@ class AutoLibrary @Inject constructor(
         accessibleBooks = library::observeAccessibleBooks,
         rememberedBook = rememberedBooks::observeRememberedBook,
         build = AutoBrowseSnapshotBuilder::build,
+        childMode = { id -> preferences.observeChildModes().map { it[id]?.enabled == true }.distinctUntilChanged() },
     ).snapshots()
 
     internal fun emittedDynamicParents(): Set<String> = emittedNodes.toSet()
@@ -118,9 +122,20 @@ class AutoLibrary @Inject constructor(
     }
 
     private suspend fun seriesRows(): List<MediaItem> {
-        val all = books()
+        val profileId = profiles.activeProfileId() ?: return emptyList()
+        val generation = profiles.stableActiveProfileGeneration() ?: return emptyList()
+        val all = library.observeAccessibleBooks(profileId).first()
+        val childMode = preferences.observeChildModes().first()[profileId]?.enabled == true
         val sources = artworkSources()
-        return autoSeriesNodes(all).map { node ->
+        if (profiles.activeProfileId() != profileId || profiles.stableActiveProfileGeneration() != generation) {
+            return emptyList()
+        }
+        val style = if (childMode) {
+            MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM
+        } else {
+            MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
+        }
+        val rows = autoSeriesNodes(all).map { node ->
             browsableNode(
                 id = remember("$SERIES_PREFIX${node.membership.series.id.value}"),
                 title = node.membership.series.name,
@@ -128,8 +143,13 @@ class AutoLibrary @Inject constructor(
                 artworkUri = node.representativeCover?.let { book ->
                     artwork.book(book, sources.serverBaseUrls, sources.offlineCover(book))
                 },
-                extras = contentStyle(playable = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM),
+                extras = contentStyle(playable = style),
             )
+        }
+        return if (profiles.stableActiveProfileGeneration() == generation && profiles.activeProfileId() == profileId) {
+            rows
+        } else {
+            emptyList()
         }
     }
 

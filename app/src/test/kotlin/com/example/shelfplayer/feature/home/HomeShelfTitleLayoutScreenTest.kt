@@ -11,6 +11,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -24,6 +25,8 @@ import com.example.shelfplayer.core.model.SeriesId
 import com.example.shelfplayer.core.model.SeriesSequence
 import com.example.shelfplayer.core.model.library.Series
 import com.example.shelfplayer.core.model.library.SeriesMembership
+import com.example.shelfplayer.core.model.settings.ChildCardLabel
+import com.example.shelfplayer.core.model.settings.ChildModeSettings
 import com.example.shelfplayer.core.model.settings.ShelfCardAppearance
 import com.example.shelfplayer.domain.library.HomeShelves
 import com.example.shelfplayer.domain.library.SeriesProgress
@@ -135,6 +138,30 @@ class HomeShelfTitleLayoutScreenTest {
             assertEquals(listOf(first.id), ordinaryOpens)
             assertTrue(openedFrom.isEmpty())
         }
+    }
+
+    @Test
+    fun `child cover only mode keeps details and Play independently reachable`() {
+        val mode = ChildModeSettings(enabled = true, hiddenLabels = ChildCardLabel.entries.toSet())
+        val actions = mutableListOf<String>()
+        compose.setContent {
+            CompositionLocalProvider(LocalCoverUrls provides CoverUrls { "file:///child-book.jpg" }) {
+                LazyColumn {
+                    homeShelves(
+                        shelves = shelves.copy(recentlyAdded = listOf(first)),
+                        onBookSelected = { actions.add("details") },
+                        onBookPlaySelected = { actions.add("play") },
+                        onSeriesSelected = {},
+                        childMode = mode,
+                    )
+                }
+            }
+        }
+
+        compose.onNodeWithText(first.title).assertDoesNotExist()
+        compose.onNodeWithContentDescription(first.title).performClick()
+        compose.onNodeWithContentDescription("Play ${first.title}").performClick()
+        compose.runOnIdle { assertEquals(listOf("details", "play"), actions) }
     }
 
     private fun cardBounds(title: String) =

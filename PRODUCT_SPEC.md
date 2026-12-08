@@ -1220,6 +1220,9 @@ See [the device integration contract](docs/garmin-device-management.md) and
 - reduced motion;
 - Appearance → Animations includes a device-wide Shared cover animation switch, enabled by default.
   It controls the moving artwork between Books and Book Details and between the mini-player and full player.
+- Child mode is configured per saved profile. Its cover size and card labels are adjustable in Appearance.
+  Home and Series emphasize covers, with a horizontal book row for each series. Android Auto uses the
+  artwork-first Series presentation supported by the host.
 - high-contrast option;
 - cover-grid density.
 

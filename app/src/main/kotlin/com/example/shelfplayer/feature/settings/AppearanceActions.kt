@@ -1,9 +1,12 @@
 package com.example.shelfplayer.feature.settings
 
 import androidx.compose.runtime.Immutable
+import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.settings.AccentScheme
 import com.example.shelfplayer.core.model.settings.AppDesign
 import com.example.shelfplayer.core.model.settings.AppLanguage
+import com.example.shelfplayer.core.model.settings.ChildCardLabel
+import com.example.shelfplayer.core.model.settings.ChildCoverSize
 import com.example.shelfplayer.core.model.settings.GlassTint
 import com.example.shelfplayer.core.model.settings.TextContrast
 import com.example.shelfplayer.core.model.settings.ThemeChoice
@@ -33,4 +36,6 @@ data class AppearanceActions(
     val onShelfCardTextBesideCoverChanged: (Boolean) -> Unit = {},
     val onShelfCardBordersVisibleChanged: (Boolean) -> Unit = {},
     val onSharedCoverAnimationChanged: (Boolean) -> Unit = {},
+    val onChildCoverSizeChanged: (ProfileId, ChildCoverSize) -> Unit = { _, _ -> },
+    val onChildLabelChanged: (ProfileId, ChildCardLabel, Boolean) -> Unit = { _, _, _ -> },
 )

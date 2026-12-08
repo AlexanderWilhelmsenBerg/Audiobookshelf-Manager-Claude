@@ -28,6 +28,9 @@ import com.example.shelfplayer.core.model.settings.AccentScheme
 import com.example.shelfplayer.core.model.settings.AppDesign
 import com.example.shelfplayer.core.model.settings.AppLanguage
 import com.example.shelfplayer.core.model.settings.AppTheme
+import com.example.shelfplayer.core.model.settings.ChildCardLabel
+import com.example.shelfplayer.core.model.settings.ChildCoverSize
+import com.example.shelfplayer.core.model.settings.ChildModeSettings
 import com.example.shelfplayer.core.model.settings.GlassBlur
 import com.example.shelfplayer.core.model.settings.GlassTint
 import com.example.shelfplayer.core.model.settings.ProfilePreferences
@@ -151,6 +154,41 @@ class AppSettingsDataSource @Inject constructor(
     fun profilePreferences(profileId: ProfileId): Flow<ProfilePreferences> = settings.map { stored ->
         stored.profileSettingsMap[profileId.value]?.toPreferences() ?: ProfilePreferences.Empty
     }
+
+    fun observeChildModes(): Flow<Map<ProfileId, ChildModeSettings>> = settings
+        .map { stored ->
+            stored.profileSettingsMap.entries
+                .filter { it.value.hasChildMode() }
+                .associate { (id, prefs) -> ProfileId(id) to prefs.childMode.toModel() }
+        }
+        .distinctUntilChanged()
+
+    suspend fun updateChildMode(profileId: ProfileId, update: (ChildModeSettings) -> ChildModeSettings) {
+        updateProfile(profileId) { profile ->
+            val existing = profile.childMode
+            val updated = update(existing.toModel())
+            val futureLabels = existing.hiddenLabelsList.filter { label ->
+                ChildCardLabel.entries.none {
+                    it.name ==
+                        label
+                }
+            }
+            profile.setChildMode(
+                existing.toBuilder()
+                    .setEnabled(updated.enabled)
+                    .setCoverSize(updated.coverSize.name)
+                    .clearHiddenLabels()
+                    .addAllHiddenLabels(futureLabels + updated.hiddenLabels.map(ChildCardLabel::name))
+                    .build(),
+            )
+        }
+    }
+
+    private fun ChildModePreferences.toModel() = ChildModeSettings(
+        enabled = enabled,
+        coverSize = ChildCoverSize.entries.firstOrNull { it.name == coverSize } ?: ChildCoverSize.Large,
+        hiddenLabels = ChildCardLabel.entries.filter { it.name in hiddenLabelsList }.toSet(),
+    )
 
     /**
      * BW-PLAY-01 — the book this device last actually played for [profileId], or `null`.

@@ -42,6 +42,7 @@ internal data class AutoBrowseSnapshot(
     val accessibleBookIds: Set<LibraryItemId>,
     /** Books eligible for a resume identity, including a local remembered book with no cached progress. */
     val resumableBookIds: Set<LibraryItemId>,
+    val coverFirstSeries: Boolean = false,
 )
 
 /** Derives one [AutoBrowseSnapshot] from one emission of every input the browse tree depends on. */
@@ -97,7 +98,8 @@ internal class AutoBrowseInvalidationTracker {
                     parentId in emittedDynamicParents
             }
             .filter { parentId ->
-                before.childrenByParent[parentId].orEmpty() != current.childrenByParent[parentId].orEmpty()
+                before.childrenByParent[parentId].orEmpty() != current.childrenByParent[parentId].orEmpty() ||
+                    seriesStyleChanged(before, current, parentId)
             }
             .sorted()
             .map { parentId ->
@@ -110,6 +112,10 @@ internal class AutoBrowseInvalidationTracker {
 
         return BrowseInvalidationPlan(profileBoundary = false, notifications = changed)
     }
+
+    private fun seriesStyleChanged(before: AutoBrowseSnapshot, current: AutoBrowseSnapshot, parentId: String): Boolean =
+        before.coverFirstSeries != current.coverFirstSeries &&
+            (parentId == AutoLibrary.TAB_SERIES || parentId.startsWith(AutoLibrary.SERIES_PREFIX))
 }
 
 /**
@@ -130,6 +136,7 @@ internal class AutoBrowseSnapshotSource(
     private val accessibleBooks: (ProfileId) -> Flow<List<Book>>,
     private val rememberedBook: (ProfileId) -> Flow<LibraryItemId?>,
     private val build: BrowseSnapshotBuild,
+    private val childMode: (ProfileId) -> Flow<Boolean> = { flowOf(false) },
 ) {
     @OptIn(ExperimentalCoroutinesApi::class)
     fun snapshots(): Flow<AutoBrowseSnapshot> = activeProfiles
@@ -145,8 +152,15 @@ internal class AutoBrowseSnapshotSource(
             val remembered = scope.profileId
                 ?.let(rememberedBook)
                 ?: flowOf(null)
-            combine(books, savedProfiles, savedServers, remembered) { all, profiles, servers, rememberedId ->
-                build(scope, all, profiles, servers, rememberedId)
+            val coverFirst = scope.profileId?.let(childMode) ?: flowOf(false)
+            combine(books, savedProfiles, savedServers, remembered, coverFirst) {
+                    all,
+                    profiles,
+                    servers,
+                    rememberedId,
+                    child,
+                ->
+                build(scope, all, profiles, servers, rememberedId).copy(coverFirstSeries = child)
             }
         }
         .distinctUntilChanged()

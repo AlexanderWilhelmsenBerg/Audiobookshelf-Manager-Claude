@@ -10,6 +10,7 @@ import com.example.shelfplayer.core.model.Server
 import com.example.shelfplayer.core.model.auth.SessionStatus
 import com.example.shelfplayer.core.model.lock.UnlockFailure
 import com.example.shelfplayer.domain.repository.AuthRepository
+import com.example.shelfplayer.domain.repository.PreferencesRepository
 import com.example.shelfplayer.domain.repository.ProfileLockRepository
 import com.example.shelfplayer.domain.repository.ProfileRepository
 import com.example.shelfplayer.domain.usecase.RemoveProfileUseCase
@@ -58,6 +59,7 @@ class ProfileSwitcherViewModel @Inject constructor(
      * nowhere.
      */
     private val locks: ProfileLockRepository,
+    private val preferences: PreferencesRepository,
 ) : ViewModel() {
 
     private val action = MutableStateFlow(ActionState())
@@ -76,16 +78,23 @@ class ProfileSwitcherViewModel @Inject constructor(
         profileRepository.observeProfiles(),
         profileRepository.observeServers(),
         profileRepository.observeActiveProfile(),
-        locks.observeProtectedProfiles(),
+        combine(locks.observeProtectedProfiles(), preferences.observeChildModes()) { locks, childModes ->
+            locks to childModes
+        },
         action,
-    ) { profiles, servers, active, protectedProfiles, current ->
+    ) { profiles, servers, active, (protectedProfiles, childModes), current ->
         val byId = servers.associateBy(Server::id)
         ProfileSwitcherUiState(
             // Joined here rather than in the screen: a composable reaching into a second list to find its
             // row's server is how a list ends up rendering the wrong one during a recomposition. The
             // passcode flag joins for the same reason.
             profiles = profiles.map { profile ->
-                ProfileRow(profile, byId[profile.serverId], hasPasscode = profile.id in protectedProfiles)
+                ProfileRow(
+                    profile,
+                    byId[profile.serverId],
+                    hasPasscode = profile.id in protectedProfiles,
+                    childMode = childModes[profile.id]?.enabled == true,
+                )
             },
             activeProfileId = active?.id,
             workingProfileId = current.workingProfileId,
@@ -99,6 +108,13 @@ class ProfileSwitcherViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
         initialValue = ProfileSwitcherUiState(),
     )
+
+    fun onChildModeChanged(profileId: ProfileId, enabled: Boolean) {
+        viewModelScope.launch {
+            val result = preferences.updateChildMode(profileId) { it.copy(enabled = enabled) }
+            if (result is AppResult.Failure) action.update { it.copy(error = result.error) }
+        }
+    }
 
     /**
      * AUTH-005 — a locked profile opens a passcode prompt instead of failing.
@@ -221,7 +237,12 @@ class ProfileSwitcherViewModel @Inject constructor(
  * between a cascade delete and the next emission. A card with no server line is right for that instant; a
  * card showing *some other* server would not be.
  */
-data class ProfileRow(val profile: Profile, val server: Server?, val hasPasscode: Boolean = false) {
+data class ProfileRow(
+    val profile: Profile,
+    val server: Server?,
+    val hasPasscode: Boolean = false,
+    val childMode: Boolean = false,
+) {
     /**
      * The address a profile that has to sign in again should be sent back to.
      *

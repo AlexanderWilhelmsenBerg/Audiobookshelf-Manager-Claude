@@ -165,6 +165,8 @@ fun SettingsRoute(
             onShelfCardTextBesideCoverChanged = appearanceViewModel::onShelfCardTextBesideCoverChanged,
             onShelfCardBordersVisibleChanged = appearanceViewModel::onShelfCardBordersVisibleChanged,
             onSharedCoverAnimationChanged = appearanceViewModel::onSharedCoverAnimationChanged,
+            onChildCoverSizeChanged = appearanceViewModel::onChildCoverSizeChanged,
+            onChildLabelChanged = appearanceViewModel::onChildLabelChanged,
             onThemeChoiceChanged = appearanceViewModel::onThemeChoiceChanged,
             onAccentChanged = appearanceViewModel::onAccentChanged,
             onGlassTintChanged = appearanceViewModel::onGlassTintChanged,

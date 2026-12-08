@@ -361,6 +361,15 @@ message ProfileSettings {
 
   // LIB-005. Missing book numbers belong to this profile and series on this device.
   map<string, MissingSeriesBooks> missing_series_books = 5;
+
+  // SET-002. Absent or disabled keeps the standard layout for older profiles.
+  ChildModePreferences child_mode = 6;
+}
+
+message ChildModePreferences {
+  bool enabled = 1;
+  string cover_size = 2;
+  repeated string hidden_labels = 3;
 }
 
 message MissingSeriesBooks {
