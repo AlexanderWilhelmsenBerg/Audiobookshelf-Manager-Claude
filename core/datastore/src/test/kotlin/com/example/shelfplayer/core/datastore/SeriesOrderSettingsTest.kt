@@ -5,6 +5,9 @@ import com.example.shelfplayer.core.common.log.LogEvent
 import com.example.shelfplayer.core.common.log.Logger
 import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.SeriesId
+import com.example.shelfplayer.core.model.settings.ChildCardLabel
+import com.example.shelfplayer.core.model.settings.ChildCoverSize
+import com.example.shelfplayer.core.model.settings.ChildModeSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -37,6 +40,24 @@ class SeriesOrderSettingsTest {
         assertEquals(emptySet(), restarted.observeMissingSeriesBooks(primary, series).first())
         restarted.clearProfilePreferences(primary)
         assertEquals(emptySet(), restarted.observeMissingSeriesBooks(primary, another).first())
+    }
+
+    @Test
+    fun `child mode persists separately per profile and defaults off on old settings`() = runTest {
+        val parent = ProfileId("parent")
+        val child = ProfileId("child")
+        val stored = source(AppSettings.newBuilder().setActiveProfileId(parent.value).build())
+        assertTrue(stored.observeChildModes().first().isEmpty())
+        val expected = ChildModeSettings(true, ChildCoverSize.ExtraLarge, setOf(ChildCardLabel.Author))
+
+        stored.updateChildMode(child) { it.copy(enabled = true) }
+        stored.updateChildMode(child) { it.copy(coverSize = expected.coverSize, hiddenLabels = expected.hiddenLabels) }
+        val restarted = source(AppSettings.parseFrom(stored.current().toByteArray()))
+        assertEquals(mapOf(child to expected), restarted.observeChildModes().first())
+        assertEquals(parent.value, restarted.current().activeProfileId)
+
+        restarted.clearProfilePreferences(child)
+        assertTrue(restarted.observeChildModes().first().isEmpty())
     }
 
     private fun source(initial: AppSettings): AppSettingsDataSource = AppSettingsDataSource(

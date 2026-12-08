@@ -9,11 +9,13 @@ import com.example.shelfplayer.core.model.AppResult
 import com.example.shelfplayer.core.model.LibraryId
 import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.resultOf
+import com.example.shelfplayer.core.model.settings.ChildModeSettings
 import com.example.shelfplayer.core.model.settings.ProfilePreferences
 import com.example.shelfplayer.domain.repository.PreferencesRepository
 import com.example.shelfplayer.domain.repository.ProfileRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import javax.inject.Inject
@@ -33,6 +35,18 @@ class DefaultPreferencesRepository @Inject constructor(
     private val profiles: ProfileRepository,
     private val logger: Logger,
 ) : PreferencesRepository {
+
+    override fun observeChildModes(): Flow<Map<ProfileId, ChildModeSettings>> = settings.observeChildModes()
+
+    override suspend fun updateChildMode(
+        profileId: ProfileId,
+        update: (ChildModeSettings) -> ChildModeSettings,
+    ): AppResult<Unit> = resultOf(onError = ::storeFailure) {
+        if (profiles.observeProfiles().first().none { it.id == profileId }) {
+            return AppResult.Failure(AppError.Validation(summary = "The profile is no longer saved on this device."))
+        }
+        settings.updateChildMode(profileId, update)
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun observePreferences(): Flow<ProfilePreferences> =

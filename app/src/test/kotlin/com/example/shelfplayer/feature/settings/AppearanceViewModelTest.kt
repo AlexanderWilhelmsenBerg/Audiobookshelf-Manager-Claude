@@ -5,6 +5,10 @@ import com.example.shelfplayer.core.common.log.LogEvent
 import com.example.shelfplayer.core.common.log.Logger
 import com.example.shelfplayer.core.datastore.AppSettingsDataSource
 import com.example.shelfplayer.core.datastore.AppSettingsSerializer
+import com.example.shelfplayer.core.model.AppResult
+import com.example.shelfplayer.core.model.Profile
+import com.example.shelfplayer.core.model.ProfileId
+import com.example.shelfplayer.core.model.Server
 import com.example.shelfplayer.core.model.settings.AccentColor
 import com.example.shelfplayer.core.model.settings.AccentScheme
 import com.example.shelfplayer.core.model.settings.AppTheme
@@ -17,11 +21,14 @@ import com.example.shelfplayer.core.model.settings.ThemeSurfaces
 import com.example.shelfplayer.core.model.settings.ThemeText
 import com.example.shelfplayer.core.testing.MainDispatcherRule
 import com.example.shelfplayer.data.settings.DefaultAppearanceRepository
+import com.example.shelfplayer.domain.repository.ProfileRepository
 import com.example.shelfplayer.domain.settings.BackgroundThemeCatalog
+import com.example.shelfplayer.testing.FakePreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -179,10 +186,23 @@ class AppearanceViewModelTest {
             override suspend fun themes(): List<BackgroundTheme> = listOf(TEAL, NEBULA)
             override suspend fun theme(id: String): BackgroundTheme? = themes().firstOrNull { it.id == id }
         }
-        return AppearanceViewModel(DefaultAppearanceRepository(settings, catalog, FailOnErrorLogger))
+        return AppearanceViewModel(
+            DefaultAppearanceRepository(settings, catalog, FailOnErrorLogger),
+            NoProfiles,
+            FakePreferences(),
+        )
     }
 
     private var counter = 0
+
+    private object NoProfiles : ProfileRepository {
+        override fun observeProfiles() = flowOf(emptyList<Profile>())
+        override fun observeServers() = flowOf(emptyList<Server>())
+        override fun observeActiveProfile() = flowOf<Profile?>(null)
+        override suspend fun activeProfileId(): ProfileId? = null
+        override suspend fun setActiveProfile(profileId: ProfileId): AppResult<Unit> =
+            error("Unexpected profile switch")
+    }
 
     private object FailOnErrorLogger : Logger {
         override fun log(event: LogEvent) {

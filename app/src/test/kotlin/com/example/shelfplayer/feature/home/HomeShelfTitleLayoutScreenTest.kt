@@ -7,13 +7,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import com.example.shelfplayer.core.designsystem.theme.BookWaveDesign
@@ -24,6 +28,8 @@ import com.example.shelfplayer.core.model.SeriesId
 import com.example.shelfplayer.core.model.SeriesSequence
 import com.example.shelfplayer.core.model.library.Series
 import com.example.shelfplayer.core.model.library.SeriesMembership
+import com.example.shelfplayer.core.model.settings.ChildCardLabel
+import com.example.shelfplayer.core.model.settings.ChildModeSettings
 import com.example.shelfplayer.core.model.settings.ShelfCardAppearance
 import com.example.shelfplayer.domain.library.HomeShelves
 import com.example.shelfplayer.domain.library.SeriesProgress
@@ -134,6 +140,64 @@ class HomeShelfTitleLayoutScreenTest {
         compose.runOnIdle {
             assertEquals(listOf(first.id), ordinaryOpens)
             assertTrue(openedFrom.isEmpty())
+        }
+    }
+
+    @Test
+    fun `child cover plays on tap and opens book details on long press`() {
+        val mode = ChildModeSettings(enabled = true, hiddenLabels = ChildCardLabel.entries.toSet())
+        val actions = mutableListOf<String>()
+        compose.setContent {
+            CompositionLocalProvider(LocalCoverUrls provides CoverUrls { "file:///child-book.jpg" }) {
+                LazyColumn {
+                    homeShelves(
+                        shelves = shelves.copy(recentlyAdded = listOf(first)),
+                        onBookSelected = { actions.add("details") },
+                        onBookPlaySelected = { actions.add("play") },
+                        onSeriesSelected = {},
+                        childMode = mode,
+                    )
+                }
+            }
+        }
+
+        compose.onNodeWithText(first.title).assertDoesNotExist()
+        val cover = compose.onNodeWithContentDescription(first.title)
+        cover.performTouchInput { click() }
+        compose.runOnIdle { assertEquals(listOf("play"), actions) }
+        cover.performTouchInput { longClick() }
+        compose.runOnIdle { assertEquals(listOf("play", "details"), actions) }
+
+        val semantics = cover.fetchSemanticsNode().config
+        assertEquals("Play ${first.title}", semantics[SemanticsActions.OnClick].label)
+        assertEquals("Book details", semantics[SemanticsActions.OnLongClick].label)
+        compose.onNodeWithContentDescription("Play ${first.title}").assertDoesNotExist()
+    }
+
+    @Test
+    fun `child continue series cover actions target the next book`() {
+        val progress = SeriesProgress(series, first, finishedCount = 1, bookCount = 4, lastPlayedAt = Instant.EPOCH)
+        val mode = ChildModeSettings(enabled = true, hiddenLabels = ChildCardLabel.entries.toSet())
+        val played = mutableListOf<LibraryItemId>()
+        val opened = mutableListOf<LibraryItemId>()
+        compose.setContent {
+            LazyColumn {
+                homeShelves(
+                    shelves = shelves.copy(continueSeries = listOf(progress)),
+                    onBookSelected = { opened.add(it) },
+                    onBookPlaySelected = { played.add(it) },
+                    onSeriesSelected = { error("The cover should open the next book's details") },
+                    childMode = mode,
+                )
+            }
+        }
+
+        val cover = compose.onNodeWithText(first.title, useUnmergedTree = true)
+        cover.performTouchInput { click() }
+        cover.performTouchInput { longClick() }
+        compose.runOnIdle {
+            assertEquals(listOf(first.id), played)
+            assertEquals(listOf(first.id), opened)
         }
     }
 

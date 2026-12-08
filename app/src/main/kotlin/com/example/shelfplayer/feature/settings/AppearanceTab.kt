@@ -57,6 +57,8 @@ import com.example.shelfplayer.core.model.settings.AppDesign
 import com.example.shelfplayer.core.model.settings.AppLanguage
 import com.example.shelfplayer.core.model.settings.AppTheme
 import com.example.shelfplayer.core.model.settings.BackgroundTheme
+import com.example.shelfplayer.core.model.settings.ChildCardLabel
+import com.example.shelfplayer.core.model.settings.ChildCoverSize
 import com.example.shelfplayer.core.model.settings.GlassBlur
 import com.example.shelfplayer.core.model.settings.GlassTint
 import com.example.shelfplayer.core.model.settings.TextContrast
@@ -102,6 +104,7 @@ internal fun LazyListScope.appearanceTab(state: AppearanceUiState, actions: Appe
     colourGroup(state, actions)
     if (state.design.visualStyle().usesGlass) glassGroup(state, actions)
     languageGroup(state, actions)
+    childModeGroup(state.childAppearance, actions)
     item { SectionHeader(text = stringResource(R.string.settings_section_animations)) }
     item {
         SettingsGroup {
@@ -112,6 +115,47 @@ internal fun LazyListScope.appearanceTab(state: AppearanceUiState, actions: Appe
             )
         }
     }
+}
+
+/** Child preferences belong to the account shown when the settings control is used. */
+private fun LazyListScope.childModeGroup(child: ChildAppearance?, actions: AppearanceActions) {
+    item { SectionHeader(text = stringResource(R.string.settings_child_mode)) }
+    if (child == null || !child.settings.enabled) {
+        item { Hint(text = stringResource(R.string.settings_child_mode_in_profiles)) }
+        return
+    }
+    item {
+        SettingsGroup {
+            DropdownRow(
+                label = stringResource(R.string.settings_child_cover_size),
+                options = ChildCoverSize.entries,
+                selected = child.settings.coverSize,
+                labelOf = { size -> stringResource(size.labelRes()) },
+                onSelected = { size -> actions.onChildCoverSizeChanged(child.profileId, size) },
+            )
+            ChildCardLabel.entries.forEach { label ->
+                HorizontalDivider()
+                SwitchRow(
+                    label = stringResource(label.labelRes()),
+                    checked = child.settings.shows(label),
+                    onCheckedChange = { visible -> actions.onChildLabelChanged(child.profileId, label, visible) },
+                )
+            }
+        }
+    }
+}
+
+private fun ChildCoverSize.labelRes() = when (this) {
+    ChildCoverSize.Medium -> R.string.settings_child_cover_medium
+    ChildCoverSize.Large -> R.string.settings_child_cover_large
+    ChildCoverSize.ExtraLarge -> R.string.settings_child_cover_extra_large
+}
+
+private fun ChildCardLabel.labelRes() = when (this) {
+    ChildCardLabel.Title -> R.string.settings_child_show_title
+    ChildCardLabel.Author -> R.string.settings_child_show_author
+    ChildCardLabel.Series -> R.string.settings_child_show_series
+    ChildCardLabel.ReadingInfo -> R.string.settings_child_show_reading_info
 }
 
 /** Every look the app has, plain themes and bundled packs, in one inline list. */

@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -81,6 +82,7 @@ fun ProfileSwitcherRoute(
             onErrorDismissed = viewModel::onErrorDismissed,
             onNavigateUp = onNavigateUp,
             onAddProfile = onAddProfile,
+            onChildModeChanged = viewModel::onChildModeChanged,
         ),
         modifier = modifier,
     )
@@ -187,10 +189,8 @@ private fun ProfileList(uiState: ProfileSwitcherUiState, actions: ProfileSwitche
                 row = row,
                 isActive = row.profile.id == uiState.activeProfileId,
                 workingProfileId = uiState.workingProfileId,
-                onSelected = { actions.onProfileSelected(row.profile.id) },
-                onSignOut = { actions.onSignOut(row.profile.id) },
-                onSignInAgain = { actions.onSignInAgain(row.serverUrl, row.profile.username) },
-                onRemove = { onRemove(row.profile) },
+                actions = actions,
+                onRemove = onRemove,
             )
         }
 
@@ -212,10 +212,8 @@ private fun ProfileCard(
     row: ProfileRow,
     isActive: Boolean,
     workingProfileId: ProfileId?,
-    onSelected: () -> Unit,
-    onSignOut: () -> Unit,
-    onSignInAgain: () -> Unit,
-    onRemove: () -> Unit,
+    actions: ProfileSwitcherActions,
+    onRemove: (Profile) -> Unit,
 ) {
     val profile = row.profile
     val isBusy = workingProfileId != null
@@ -228,7 +226,7 @@ private fun ProfileCard(
                     enabled = !isBusy,
                     onClickLabel = stringResource(R.string.profiles_use_named, profile.displayName),
                     role = Role.Button,
-                    onClick = onSelected,
+                    onClick = { actions.onProfileSelected(profile.id) },
                 )
             } else {
                 Modifier
@@ -253,10 +251,16 @@ private fun ProfileCard(
                 isActive = isActive,
                 isBusy = isBusy,
                 isWorking = workingProfileId == profile.id,
-                onSignInAgain = onSignInAgain,
+                onSignInAgain = { actions.onSignInAgain(row.serverUrl, profile.username) },
                 modifier = Modifier.weight(1f),
             )
-            ProfileManagementMenu(profile, isBusy, onSignOut, onRemove)
+            ProfileManagementMenu(
+                row = row,
+                isBusy = isBusy,
+                onSignOut = { actions.onSignOut(profile.id) },
+                onRemove = { onRemove(profile) },
+                onChildModeChanged = { enabled -> actions.onChildModeChanged(profile.id, enabled) },
+            )
         }
     }
 }
@@ -335,7 +339,14 @@ private fun ProfileIdentity(
 }
 
 @Composable
-private fun ProfileManagementMenu(profile: Profile, isBusy: Boolean, onSignOut: () -> Unit, onRemove: () -> Unit) {
+private fun ProfileManagementMenu(
+    row: ProfileRow,
+    isBusy: Boolean,
+    onSignOut: () -> Unit,
+    onRemove: () -> Unit,
+    onChildModeChanged: (Boolean) -> Unit,
+) {
+    val profile = row.profile
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }, enabled = !isBusy) {
@@ -345,6 +356,11 @@ private fun ProfileManagementMenu(profile: Profile, isBusy: Boolean, onSignOut: 
             )
         }
         DropdownMenu(expanded = expanded && !isBusy, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.settings_child_mode)) },
+                trailingIcon = { Switch(checked = row.childMode, onCheckedChange = null) },
+                onClick = { onChildModeChanged(!row.childMode) },
+            )
             if (!profile.requiresReauthentication) {
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.profiles_sign_out)) },

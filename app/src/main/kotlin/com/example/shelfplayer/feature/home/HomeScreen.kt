@@ -104,6 +104,7 @@ import com.example.shelfplayer.core.model.ProfileRole
 import com.example.shelfplayer.core.model.SeriesId
 import com.example.shelfplayer.core.model.SyncStatus
 import com.example.shelfplayer.core.model.library.Book
+import com.example.shelfplayer.core.model.settings.ChildModeSettings
 import com.example.shelfplayer.domain.library.BookFilter
 import com.example.shelfplayer.feature.browse.BookCard
 import com.example.shelfplayer.feature.browse.BookSortRow
@@ -1167,6 +1168,7 @@ private fun AxisContent(
                     homeShelves(
                         shelves = uiState.shelves,
                         profileId = uiState.profile?.id,
+                        childMode = uiState.childMode,
                         onBookSelected = actions.onBookSelected,
                         onBookPlaySelected = actions.onBookPlaySelected,
                         onSeriesSelected = actions.onSeriesSelected,
@@ -1178,16 +1180,22 @@ private fun AxisContent(
                             profileId = uiState.profile?.id,
                             listState = listState,
                             onOpen = actions.onBookSelected,
+                            childMode = uiState.childMode,
+                            onPlay = { actions.onBookPlaySelected(book.id) },
                         )
                     }
                 }
 
                 HomeAxis.Series -> items(items = uiState.series, key = { it.series.id.value }) { shelf ->
-                    SeriesCard(
-                        shelf = shelf,
-                        onClick = { actions.onSeriesSelected(shelf.series.id) },
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
+                    if (uiState.childMode.enabled) {
+                        ChildModeSeriesShelf(shelf, uiState.childMode, actions)
+                    } else {
+                        SeriesCard(
+                            shelf = shelf,
+                            onClick = { actions.onSeriesSelected(shelf.series.id) },
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                    }
                 }
 
                 HomeAxis.Authors ->
@@ -1235,7 +1243,14 @@ private fun AxisContent(
 }
 
 @Composable
-private fun FlatBookRow(book: Book, profileId: ProfileId?, listState: LazyListState, onOpen: (LibraryItemId) -> Unit) {
+private fun FlatBookRow(
+    book: Book,
+    profileId: ProfileId?,
+    listState: LazyListState,
+    onOpen: (LibraryItemId) -> Unit,
+    childMode: ChildModeSettings,
+    onPlay: () -> Unit,
+) {
     val cover = bookCoverLink(
         book,
         profileId,
@@ -1243,6 +1258,18 @@ private fun FlatBookRow(book: Book, profileId: ProfileId?, listState: LazyListSt
         isCoverCardFullyVisible(listState, book.id),
         onOpen,
     )
+    if (childMode.enabled) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+            ChildModeBookCard(
+                book = book,
+                mode = childMode,
+                onOpenDetails = cover.open,
+                onPlay = onPlay,
+                coverModifier = cover.artwork,
+            )
+        }
+        return
+    }
     BookCard(
         book = book,
         onClick = cover.open,

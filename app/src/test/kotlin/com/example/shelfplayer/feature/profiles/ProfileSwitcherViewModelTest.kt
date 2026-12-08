@@ -45,6 +45,7 @@ import com.example.shelfplayer.domain.usecase.RestoreProfilePlaybackUseCase
 import com.example.shelfplayer.domain.usecase.SwitchProfileUseCase
 import com.example.shelfplayer.domain.usecase.SyncAccountUseCase
 import com.example.shelfplayer.testing.FakePreferences
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,6 +53,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
 import org.junit.Test
@@ -112,7 +114,23 @@ class ProfileSwitcherViewModelTest {
         auth,
         RemoveProfileUseCase(auth, backgroundSync, preferences, rememberedBooks),
         locks,
+        preferences,
     )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `child mode changes only the account selected in its menu`() = runTest {
+        profiles.setProfiles(listOf(ada, grace))
+        profiles.setActive(ada.id)
+        val viewModel = viewModel()
+        val state = observed(viewModel)
+
+        viewModel.onChildModeChanged(grace.id, true)
+        runCurrent()
+
+        assertEquals(ada.id, state.value.activeProfileId)
+        assertEquals(listOf(false, true), state.value.profiles.map { it.childMode })
+    }
 
     @Test
     fun `the switcher lists every saved profile and marks the active one`() = runTest {

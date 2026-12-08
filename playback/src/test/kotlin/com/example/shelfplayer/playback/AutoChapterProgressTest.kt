@@ -137,6 +137,7 @@ class AutoChapterProgressTest {
             homeShelves = ObserveHomeShelvesUseCase(profiles, library, UnconfinedTestDispatcher()),
             activation = ProfileActivationGuard { true },
             artwork = AutoArtwork.None,
+            preferences = AutoTestPreferences(),
         )
     }
 

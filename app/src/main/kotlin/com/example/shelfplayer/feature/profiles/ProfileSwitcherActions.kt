@@ -25,4 +25,5 @@ data class ProfileSwitcherActions(
     val onErrorDismissed: () -> Unit,
     val onNavigateUp: () -> Unit,
     val onAddProfile: () -> Unit,
+    val onChildModeChanged: (ProfileId, Boolean) -> Unit = { _, _ -> },
 )

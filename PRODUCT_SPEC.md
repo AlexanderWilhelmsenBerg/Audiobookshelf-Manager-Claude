@@ -343,7 +343,9 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
   - The Home header names the selected library or All libraries and identifies the signed-in role and account.
     Its status dot distinguishes a reachable server, an active connection attempt, and an unreachable server.
     Pull-to-refresh and automatic sync remain available from Home.
-- Home shelf cards expose a direct, labelled play/resume action without replacing the card's details action.
+- Standard Home shelf cards expose separate details and labelled play/resume actions.
+- Tapping a Child mode book cover starts or resumes the book. Long pressing opens its details.
+  The cover itself is the playback control.
 - Home shelf cards reserve a consistent number of lines for book and series labels so long titles do
   not change card height within a shelf. Library book rows reserve two title lines and can grow for
   series and progress metadata at larger text sizes.
@@ -1220,6 +1222,9 @@ See [the device integration contract](docs/garmin-device-management.md) and
 - reduced motion;
 - Appearance → Animations includes a device-wide Shared cover animation switch, enabled by default.
   It controls the moving artwork between Books and Book Details and between the mini-player and full player.
+- Child mode is configured per saved profile. Its cover size and card labels are adjustable in Appearance.
+  Home and Series emphasize covers, with a horizontal book row for each series. Android Auto uses the
+  artwork-first Series presentation supported by the host.
 - high-contrast option;
 - cover-grid density.
 

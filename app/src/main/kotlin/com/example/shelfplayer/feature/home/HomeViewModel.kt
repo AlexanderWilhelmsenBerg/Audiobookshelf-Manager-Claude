@@ -13,6 +13,7 @@ import com.example.shelfplayer.core.model.SyncState
 import com.example.shelfplayer.core.model.SyncStatus
 import com.example.shelfplayer.core.model.library.Book
 import com.example.shelfplayer.core.model.library.Library
+import com.example.shelfplayer.core.model.settings.ChildModeSettings
 import com.example.shelfplayer.domain.library.BookFilter
 import com.example.shelfplayer.domain.library.BookFocus
 import com.example.shelfplayer.domain.library.BookGroup
@@ -250,16 +251,19 @@ class HomeViewModel @Inject constructor(
         }
 
     val uiState: StateFlow<HomeUiState> = combine(
-        profileRepository.observeActiveProfile(),
+        combine(profileRepository.observeActiveProfile(), preferences.observeChildModes()) { profile, childModes ->
+            profile to (profile?.id?.let(childModes::get) ?: ChildModeSettings())
+        },
         axisRows,
         observeSyncState(),
         attempt,
         view,
-    ) { profile, rows, syncState, (refresh, isOnline, genreEdit), current ->
+    ) { (profile, childMode), rows, syncState, (refresh, isOnline, genreEdit), current ->
         val loaded = rows[current.controls.axis]
         HomeUiState(
             isOffline = !isOnline,
             profile = profile,
+            childMode = childMode,
             // The visible axis's rows come out of the same map the pages read, so the state cannot be
             // describing one axis and carrying another's — see `axisRows`.
             books = loaded?.books.orEmpty(),
@@ -803,6 +807,7 @@ data class HomeUiState(
      * their phone instead of their VPN.
      */
     val serverStatus: ServerStatus = ServerStatus.Unknown,
+    val childMode: ChildModeSettings = ChildModeSettings(),
     /**
      * PRODUCT_SPEC LIB-002 — "empty, loading, error, and offline states are distinct".
      *

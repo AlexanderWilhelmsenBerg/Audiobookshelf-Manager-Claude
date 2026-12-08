@@ -68,6 +68,19 @@ class AutoBrowseInvalidationTest {
     }
 
     @Test
+    fun `child cover style invalidates only Series although the books are unchanged`() {
+        val seriesId = "${AutoLibrary.SERIES_PREFIX}a"
+        val before = snapshot(
+            mapOf(AutoLibrary.TAB_SERIES to listOf(seriesId), seriesId to listOf("book-a")),
+        )
+        val tracker = AutoBrowseInvalidationTracker()
+        tracker.next(before, setOf(seriesId))
+        val change = tracker.next(before.copy(coverFirstSeries = true), setOf(seriesId))
+        assertFalse(change.profileBoundary)
+        assertEquals(setOf(AutoLibrary.TAB_SERIES, seriesId), change.notifications.map { it.parentId }.toSet())
+    }
+
+    @Test
     fun `same-count different Series and Author membership invalidates`() {
         assertEquals(
             setOf(AutoLibrary.TAB_SERIES),

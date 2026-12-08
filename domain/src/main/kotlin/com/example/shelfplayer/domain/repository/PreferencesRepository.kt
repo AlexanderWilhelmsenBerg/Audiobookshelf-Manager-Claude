@@ -3,6 +3,7 @@ package com.example.shelfplayer.domain.repository
 import com.example.shelfplayer.core.model.AppResult
 import com.example.shelfplayer.core.model.LibraryId
 import com.example.shelfplayer.core.model.ProfileId
+import com.example.shelfplayer.core.model.settings.ChildModeSettings
 import com.example.shelfplayer.core.model.settings.ProfilePreferences
 import kotlinx.coroutines.flow.Flow
 
@@ -18,6 +19,15 @@ import kotlinx.coroutines.flow.Flow
  * did nothing is worse than one that reports it could not.
  */
 interface PreferencesRepository {
+    /** The Profiles screen can edit a saved account even when it is inactive. */
+    fun observeChildModes(): Flow<Map<ProfileId, ChildModeSettings>>
+
+    /** Apply one preference change to the account identified when the control was used. */
+    suspend fun updateChildMode(
+        profileId: ProfileId,
+        update: (ChildModeSettings) -> ChildModeSettings,
+    ): AppResult<Unit>
+
     /** Emits [ProfilePreferences.Empty] while no profile is active, and re-emits on a switch. */
     fun observePreferences(): Flow<ProfilePreferences>
 

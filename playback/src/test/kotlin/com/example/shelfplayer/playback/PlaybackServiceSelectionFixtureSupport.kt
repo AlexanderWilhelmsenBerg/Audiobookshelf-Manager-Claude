@@ -234,6 +234,7 @@ internal class PlaybackServiceSelectionFixtureSupport(
         homeShelves = ObserveHomeShelvesUseCase(ports.profiles, ports.library, dispatcher),
         activation = ProfileActivationGuard { true },
         artwork = AutoArtwork.None,
+        preferences = AutoTestPreferences(),
     )
 
     private fun postConnectDeviceRepository(): DeviceRepository =

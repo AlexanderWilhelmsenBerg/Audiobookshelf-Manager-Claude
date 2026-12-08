@@ -1192,6 +1192,16 @@
     <string name="settings_section_design">Design</string>
     <string name="settings_section_animations">Animations</string>
     <string name="settings_shared_cover_animation">Shared cover animation</string>
+    <string name="settings_child_mode">Child mode</string>
+    <string name="settings_child_mode_in_profiles">Turn on Child mode for this account in Profiles.</string>
+    <string name="settings_child_cover_size">Cover size</string>
+    <string name="settings_child_cover_medium">Medium</string>
+    <string name="settings_child_cover_large">Large</string>
+    <string name="settings_child_cover_extra_large">Extra large</string>
+    <string name="settings_child_show_title">Show titles</string>
+    <string name="settings_child_show_author">Show authors</string>
+    <string name="settings_child_show_series">Show series</string>
+    <string name="settings_child_show_reading_info">Show listening information</string>
     <string name="settings_design_classic">Classic</string>
     <string name="settings_design_minimal">Minimal</string>
     <string name="settings_design_editorial">Editorial</string>
