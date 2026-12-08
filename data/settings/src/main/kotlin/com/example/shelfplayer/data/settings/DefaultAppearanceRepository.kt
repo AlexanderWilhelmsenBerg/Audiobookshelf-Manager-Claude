@@ -59,6 +59,7 @@ class DefaultAppearanceRepository @Inject constructor(
             language = AppLanguage.ofTag(stored.appLanguageTag),
             design = AppDesign.ofKey(stored.appDesignKey),
             shelfCards = ShelfCardAppearance(stored.shelfCardTextBesideCover, !stored.hideShelfCardBorders),
+            sharedCoverAnimationEnabled = !stored.sharedCoverAnimationDisabled,
         )
     }
 
@@ -80,6 +81,9 @@ class DefaultAppearanceRepository @Inject constructor(
 
     override suspend fun setShelfCardBordersVisible(visible: Boolean): AppResult<Unit> =
         write { settings.setShelfCardBordersVisible(visible) }
+
+    override suspend fun setSharedCoverAnimationEnabled(enabled: Boolean): AppResult<Unit> =
+        write { settings.setSharedCoverAnimationEnabled(enabled) }
 
     override suspend fun setAccent(accent: AccentScheme): AppResult<Unit> = write {
         settings.setAccent(accent)

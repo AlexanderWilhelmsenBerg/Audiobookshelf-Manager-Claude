@@ -323,6 +323,8 @@ message AppSettings {
   bool hide_shelf_card_borders = 61;
   // Inverted so upgrades keep verified headset protection enabled.
   bool lock_playing_headset_disabled = 62;
+  // SET-002. Upgrades and fresh installs keep shared cover motion enabled.
+  bool shared_cover_animation_disabled = 63;
 }
 
 message AudioEqualizer {

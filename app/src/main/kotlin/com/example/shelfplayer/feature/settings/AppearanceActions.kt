@@ -32,4 +32,5 @@ data class AppearanceActions(
     val onDesignChanged: (AppDesign) -> Unit = {},
     val onShelfCardTextBesideCoverChanged: (Boolean) -> Unit = {},
     val onShelfCardBordersVisibleChanged: (Boolean) -> Unit = {},
+    val onSharedCoverAnimationChanged: (Boolean) -> Unit = {},
 )

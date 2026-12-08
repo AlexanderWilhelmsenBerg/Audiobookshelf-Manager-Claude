@@ -46,6 +46,7 @@ class AppearanceViewModel @Inject constructor(private val appearance: Appearance
                 language = look.language,
                 design = look.design,
                 shelfCards = look.shelfCards,
+                sharedCoverAnimationEnabled = look.sharedCoverAnimationEnabled,
             )
         }
         .stateIn(
@@ -64,6 +65,10 @@ class AppearanceViewModel @Inject constructor(private val appearance: Appearance
 
     fun onShelfCardBordersVisibleChanged(visible: Boolean) {
         viewModelScope.launch { appearance.setShelfCardBordersVisible(visible) }
+    }
+
+    fun onSharedCoverAnimationChanged(enabled: Boolean) {
+        viewModelScope.launch { appearance.setSharedCoverAnimationEnabled(enabled) }
     }
 
     fun onAccentChanged(accent: AccentScheme) {
@@ -133,4 +138,5 @@ data class AppearanceUiState(
     val isDark: Boolean = false,
     val design: AppDesign = AppDesign.Classic,
     val shelfCards: ShelfCardAppearance = ShelfCardAppearance(),
+    val sharedCoverAnimationEnabled: Boolean = true,
 )

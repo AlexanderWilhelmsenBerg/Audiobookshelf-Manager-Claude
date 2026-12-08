@@ -5,6 +5,7 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
@@ -31,6 +32,7 @@ import com.example.shelfplayer.feature.browse.LocalCoverUrls
 import com.example.shelfplayer.navigation.BookCoverMotion
 import com.example.shelfplayer.navigation.BookCoverSlot
 import com.example.shelfplayer.navigation.LocalBookCoverMotion
+import com.example.shelfplayer.ui.LocalSharedCoverAnimationEnabled
 import com.example.shelfplayer.ui.LocalShelfCardAppearance
 import org.junit.Rule
 import org.junit.Test
@@ -94,7 +96,9 @@ class HomeShelfTitleLayoutScreenTest {
     @OptIn(ExperimentalSharedTransitionApi::class)
     @Test
     fun `the same book opens from the exact shelf that was tapped`() {
+        val sharedCoverEnabled = mutableStateOf(true)
         val openedFrom = mutableListOf<BookCoverSlot>()
+        val ordinaryOpens = mutableListOf<LibraryItemId>()
         val listener = ProfileId("listener")
         val content = shelves.copy(recentlyAdded = listOf(first), listenAgain = listOf(first))
         compose.setContent {
@@ -107,9 +111,10 @@ class HomeShelfTitleLayoutScreenTest {
                     CompositionLocalProvider(
                         LocalBookCoverMotion provides motion,
                         LocalCoverUrls provides CoverUrls { "file:///test-cover.jpg" },
+                        LocalSharedCoverAnimationEnabled provides sharedCoverEnabled.value,
                     ) {
                         LazyColumn {
-                            homeShelves(content, { error("The visible cover should open the book") }, {}, {}, listener)
+                            homeShelves(content, { ordinaryOpens.add(it) }, {}, {}, listener)
                         }
                     }
                 }
@@ -119,7 +124,17 @@ class HomeShelfTitleLayoutScreenTest {
         cards[0].performClick()
         cards[1].performClick()
 
-        compose.runOnIdle { assertEquals(listOf(BookCoverSlot.Recent, BookCoverSlot.ListenAgain), openedFrom) }
+        compose.runOnIdle {
+            assertEquals(listOf(BookCoverSlot.Recent, BookCoverSlot.ListenAgain), openedFrom)
+            assertTrue(ordinaryOpens.isEmpty())
+            openedFrom.clear()
+            sharedCoverEnabled.value = false
+        }
+        cards[0].performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(first.id), ordinaryOpens)
+            assertTrue(openedFrom.isEmpty())
+        }
     }
 
     private fun cardBounds(title: String) =

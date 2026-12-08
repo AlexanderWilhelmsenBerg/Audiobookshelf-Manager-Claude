@@ -1183,6 +1183,8 @@
     <string name="settings_system_tint">Tint the bars and the player</string>
     <string name="settings_section_theme">Theme</string>
     <string name="settings_section_design">Design</string>
+    <string name="settings_section_animations">Animations</string>
+    <string name="settings_shared_cover_animation">Shared cover animation</string>
     <string name="settings_design_classic">Classic</string>
     <string name="settings_design_minimal">Minimal</string>
     <string name="settings_design_editorial">Editorial</string>

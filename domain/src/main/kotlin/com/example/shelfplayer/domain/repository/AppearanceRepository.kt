@@ -24,6 +24,7 @@ interface AppearanceRepository {
     suspend fun setDesign(design: AppDesign): AppResult<Unit>
     suspend fun setShelfCardTextBesideCover(beside: Boolean): AppResult<Unit>
     suspend fun setShelfCardBordersVisible(visible: Boolean): AppResult<Unit>
+    suspend fun setSharedCoverAnimationEnabled(enabled: Boolean): AppResult<Unit>
     suspend fun setAccent(accent: AccentScheme): AppResult<Unit>
     suspend fun setGlassTint(tint: GlassTint): AppResult<Unit>
     suspend fun setCardGlassTintEnabled(enabled: Boolean): AppResult<Unit>

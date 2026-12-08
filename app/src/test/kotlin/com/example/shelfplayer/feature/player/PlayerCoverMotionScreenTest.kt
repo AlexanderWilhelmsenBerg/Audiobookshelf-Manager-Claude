@@ -7,13 +7,18 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ProfileId
+import com.example.shelfplayer.playback.PlaybackUiState
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,34 +38,7 @@ class PlayerCoverMotionScreenTest {
     @Test
     fun `artwork stays in the shared overlay beyond the player fade and returns on collapse`() {
         val expanded = mutableStateOf(false)
-        val key = PlayerCoverKey(ProfileId("listener"), LibraryItemId("book"), "artwork")
-        lateinit var coverScope: SharedTransitionScope
-        compose.setContent {
-            SharedTransitionLayout(Modifier.fillMaxSize()) {
-                coverScope = this
-                Box(Modifier.fillMaxSize()) {
-                    Box(
-                        Modifier.align(Alignment.BottomStart)
-                            .size(46.dp)
-                            .sharedPlayerCover(this@SharedTransitionLayout, key, visible = !expanded.value),
-                    )
-                    AnimatedVisibility(
-                        visible = expanded.value,
-                        modifier = Modifier.fillMaxSize(),
-                        enter = playerOverlayEnter(sharedCover = true),
-                        exit = playerOverlayExit(sharedCover = true),
-                    ) {
-                        Box(Modifier.fillMaxSize()) {
-                            Box(
-                                Modifier.size(220.dp)
-                                    .sharedPlayerCover(this@SharedTransitionLayout, key, visible = expanded.value),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        compose.waitForIdle()
+        val coverScope = render(expanded, sharedCoverAnimationEnabled = true)
         compose.mainClock.autoAdvance = false
 
         compose.runOnIdle { expanded.value = true }
@@ -74,6 +52,57 @@ class PlayerCoverMotionScreenTest {
         compose.runOnIdle { assertTrue(coverScope.isTransitionActive, "the cover returns to the mini player") }
         advanceFrames(13)
         compose.runOnIdle { assertFalse(coverScope.isTransitionActive) }
+    }
+
+    @Test
+    fun `with shared covers off the full player opens without moving the artwork between players`() {
+        val expanded = mutableStateOf(false)
+        val coverScope = render(expanded, sharedCoverAnimationEnabled = false)
+        compose.mainClock.autoAdvance = false
+
+        compose.runOnIdle { expanded.value = true }
+        advanceFrames(5)
+        compose.runOnIdle { assertFalse(coverScope.isTransitionActive) }
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithTag("player-artwork").assertIsDisplayed()
+    }
+
+    private fun render(expanded: State<Boolean>, sharedCoverAnimationEnabled: Boolean): SharedTransitionScope {
+        val playback = PlaybackUiState.Idle.copy(
+            bookId = LibraryItemId("book"),
+            ownerProfileId = ProfileId("listener"),
+            artworkUri = "artwork",
+        )
+        val key = playback.playerCoverKey(sharedCoverAnimationEnabled)
+        lateinit var coverScope: SharedTransitionScope
+        compose.setContent {
+            SharedTransitionLayout(Modifier.fillMaxSize()) {
+                coverScope = this
+                Box(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier.align(Alignment.BottomStart)
+                            .size(46.dp)
+                            .sharedPlayerCover(this@SharedTransitionLayout, key, visible = !expanded.value),
+                    )
+                    AnimatedVisibility(
+                        visible = expanded.value,
+                        modifier = Modifier.fillMaxSize(),
+                        enter = playerOverlayEnter(sharedCover = key != null),
+                        exit = playerOverlayExit(sharedCover = key != null),
+                    ) {
+                        Box(Modifier.fillMaxSize()) {
+                            Box(
+                                Modifier.size(220.dp)
+                                    .testTag("player-artwork")
+                                    .sharedPlayerCover(this@SharedTransitionLayout, key, visible = expanded.value),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        return coverScope
     }
 
     private fun advanceFrames(count: Int) = repeat(count) {

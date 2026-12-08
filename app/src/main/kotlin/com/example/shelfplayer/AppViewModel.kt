@@ -49,6 +49,7 @@ class AppViewModel @Inject constructor(appearance: AppearanceRepository, profile
             language = look.language,
             design = look.design,
             shelfCards = look.shelfCards,
+            sharedCoverAnimationEnabled = look.sharedCoverAnimationEnabled,
             serverBaseUrls = servers.associate { it.id to it.baseUrl },
             hasAnyProfile = profiles.isNotEmpty(),
             isResolved = true,
@@ -84,6 +85,7 @@ data class AppUiState(
     val isResolved: Boolean = false,
     val design: AppDesign = AppDesign.Classic,
     val shelfCards: ShelfCardAppearance = ShelfCardAppearance(),
+    val sharedCoverAnimationEnabled: Boolean = true,
 ) {
     fun resolveDarkTheme(systemInDarkTheme: Boolean): Boolean = theme.isDark ?: systemInDarkTheme
 
