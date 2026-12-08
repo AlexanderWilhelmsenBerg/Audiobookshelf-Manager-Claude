@@ -1,5 +1,6 @@
 package com.example.shelfplayer.systemactions
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.os.Build
 import android.service.quicksettings.Tile
@@ -74,7 +75,9 @@ internal class BookWaveTileService : TileService() {
         if (isLocked) unlockAndRun(::launchAction) else launchAction()
     }
 
-    @Suppress("DEPRECATION") // The Intent overload is only supported through API 33.
+    // TileService's PendingIntent overload starts at API 34. Older Android uses the Intent overload.
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    @Suppress("DEPRECATION")
     private fun launchAction() {
         val intent = SystemActionIntents.trusted(this, Command.TogglePlayback)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
