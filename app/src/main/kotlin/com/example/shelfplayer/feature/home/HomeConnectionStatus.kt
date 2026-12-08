@@ -1,17 +1,18 @@
 package com.example.shelfplayer.feature.home
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.example.shelfplayer.R
@@ -38,7 +39,23 @@ internal fun ServerStatusIndicator(status: ServerStatus, isOffline: Boolean, mod
         background = MaterialTheme.colorScheme.surface.compositeOver(MaterialTheme.colorScheme.background),
         neutral = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    Box(modifier.size(12.dp).background(tint, CircleShape).semantics { contentDescription = description })
+    Canvas(
+        modifier.size(12.dp).semantics {
+            contentDescription = description
+            if (!isOffline && status == ServerStatus.Connecting) liveRegion = LiveRegionMode.Polite
+        },
+    ) {
+        // Keep the round marker distinguishable in monochrome.
+        val stroke = Stroke(width = 2.dp.toPx())
+        val radius = (size.minDimension - stroke.width) / 2
+        when {
+            isOffline -> drawArc(tint, 135f, 270f, useCenter = false, style = stroke)
+            status == ServerStatus.Connecting -> drawArc(tint, 0f, 230f, useCenter = false, style = stroke)
+            status == ServerStatus.Unreachable -> drawCircle(tint, radius = radius, style = stroke)
+            status == ServerStatus.Unknown -> drawCircle(tint, radius = radius / 2)
+            else -> drawCircle(tint, radius = radius)
+        }
+    }
 }
 
 /** Select a semantic shade against the resolved app surface over its ground. */

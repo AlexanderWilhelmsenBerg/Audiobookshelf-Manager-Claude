@@ -108,7 +108,7 @@ class HomeRecoveryScreenTest {
     }
 
     @Test
-    fun `reachable unreachable unknown and offline have different monochrome silhouettes`() {
+    fun `server status markers have different monochrome silhouettes`() {
         var current by mutableStateOf(state())
         lateinit var view: View
         compose.setContent {
@@ -119,6 +119,7 @@ class HomeRecoveryScreenTest {
         }
         val states = listOf(
             Triple(ServerStatus.Reachable, false, "Server reachable"),
+            Triple(ServerStatus.Connecting, false, "Connecting to server"),
             Triple(ServerStatus.Unreachable, false, "Server not reachable"),
             Triple(ServerStatus.Unknown, false, "Server status unknown"),
             Triple(ServerStatus.Reachable, true, "Device offline, server status unknown"),
@@ -141,7 +142,7 @@ class HomeRecoveryScreenTest {
                 }
             }.also { assertTrue('1' in it, "Status must draw a visible mark") }
         }
-        assertEquals(4, masks.distinct().size, "Connection states need distinct shapes without color")
+        assertEquals(states.size, masks.distinct().size, "Connection states need distinct shapes without color")
     }
 
     private fun capture(view: View, name: String): Bitmap {

@@ -156,7 +156,7 @@ class HomeScreenTest {
     fun `every icon button in the top bar is named`() {
         compose.setContent { HomeScreen(uiState = state(), actions = noActions()) }
 
-        listOf("Search", "Refresh", "More options").forEach { name ->
+        listOf("Search", "More options").forEach { name ->
             compose.onNodeWithContentDescription(name).assertExists()
         }
     }
@@ -164,20 +164,19 @@ class HomeScreenTest {
     /**
      * PRODUCT_SPEC LIB-001 — a sync in progress is announced, not only spun.
      *
-     * The refresh button doubles as the indicator, so while it is running its description changes *and*
-     * it becomes a polite live region. Both halves matter: the changed description is what is announced,
-     * and the live region is what makes it announce without the user going looking.
+     * The connection marker announces the active attempt while the toolbar has no refresh action.
      */
     @Test
-    fun `a running sync announces itself and cannot be started twice`() {
+    fun `a connection attempt is announced without a toolbar refresh button`() {
         compose.setContent {
-            HomeScreen(uiState = state(syncStatus = SyncStatus.Syncing), actions = noActions())
+            HomeScreen(
+                uiState = state(syncStatus = SyncStatus.Syncing, serverStatus = ServerStatus.Connecting),
+                actions = noActions(),
+            )
         }
 
-        compose.onNodeWithContentDescription("Refreshing…").assertIsNotEnabled()
-        // On the refresh control itself, not merely somewhere on the screen: a sync nobody is told
-        // about is a spinner, not an announcement.
-        compose.onNodeWithContentDescription("Refreshing…")
+        compose.onNodeWithContentDescription("Refresh").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Connecting to server")
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion))
     }
 
