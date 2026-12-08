@@ -1134,6 +1134,11 @@ Settings precedence:
 
 ### SET-002 Settings inventory
 
+Settings has a visible title and Back control. Appearance, Playback, Server, and About use named
+tabs on phones and a category rail on wide windows. Phone tabs can scroll to fit larger text and
+the content can still be swiped between categories. Settings content retains a readable width.
+About groups support tools under **Advanced & diagnostics**, with debug-only tools limited to debug builds.
+
 GitHub-distributed BookWave APKs let the listener check for updates in **About**. The debug APK
 checks approved prereleases and the stable APK checks published releases built from `main`. Compare
 Android version codes and verify the downloaded checksum, application ID, version code, and signing
