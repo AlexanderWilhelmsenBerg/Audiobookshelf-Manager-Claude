@@ -115,10 +115,11 @@
     <string name="profiles_empty_body">Koble til en Audiobookshelf-server for å legge til en.</string>
     <string name="profiles_add">Legg til en server</string>
     <string name="profiles_active">I bruk</string>
-    <string name="profiles_use">Bruk</string>
+    <string name="profiles_manage_named">Administrer %1$s</string>
+    <string name="profiles_working_named">Oppdaterer %1$s…</string>
     <string name="profiles_use_named">Bruk %1$s</string>
     <string name="profiles_sign_out">Logg av</string>
-    <string name="profiles_sign_in_again">Logg på</string>
+    <string name="profiles_sign_in_again">Logg på igjen</string>
     <string name="profiles_remove">Fjern</string>
     <string name="profiles_dismiss">Lukk</string>
     <string name="profiles_role">Rolle: %1$s</string>

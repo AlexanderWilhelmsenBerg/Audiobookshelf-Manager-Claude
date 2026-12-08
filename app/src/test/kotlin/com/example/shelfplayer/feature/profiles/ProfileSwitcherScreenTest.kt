@@ -1,7 +1,11 @@
 package com.example.shelfplayer.feature.profiles
 
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -68,8 +72,9 @@ class ProfileSwitcherScreenTest {
         }
 
         compose.onNodeWithText("In use").assertExists()
-        // One "Use" button, for the profile that is not in use.
-        assertEquals(1, compose.onAllNodesWithText("Use").fetchSemanticsNodes().size)
+        compose.onNode(hasText("kari") and hasClickAction()).assertExists()
+        compose.onNode(hasText("ada") and hasClickAction()).assertDoesNotExist()
+        compose.onNodeWithText("Use").assertDoesNotExist()
     }
 
     @Test
@@ -85,9 +90,45 @@ class ProfileSwitcherScreenTest {
             )
         }
 
-        compose.onNodeWithText("Use").performScrollTo().performClick()
+        compose.onNode(hasText("kari") and hasClickAction()).performScrollTo().performClick()
 
         assertEquals(listOf(ProfileId("prf_kari")), chosen)
+    }
+
+    @Test
+    fun `the affected profile shows its username and the operation in progress`() {
+        val profile = row("kari")
+        compose.setContent {
+            ProfileSwitcherScreen(
+                uiState = ProfileSwitcherUiState(
+                    profiles = listOf(row("ada"), profile.copy(profile = profile.profile.copy(displayName = "Kari B"))),
+                    activeProfileId = ProfileId("prf_ada"),
+                    workingProfileId = profile.profile.id,
+                ),
+                actions = noActions(),
+            )
+        }
+
+        compose.onNode(hasText("Kari B") and hasText("kari") and hasText("Updating Kari B…")).assertIsNotEnabled()
+        compose.onNodeWithText("Updating ada…").assertDoesNotExist()
+    }
+
+    @Test
+    fun `an expired profile offers sign in again directly`() {
+        val profile = row("ada")
+        var signIn: Pair<String?, String>? = null
+        compose.setContent {
+            ProfileSwitcherScreen(
+                uiState = ProfileSwitcherUiState(
+                    profiles = listOf(profile.copy(profile = profile.profile.copy(requiresReauthentication = true))),
+                ),
+                actions = noActions().copy(onSignInAgain = { server, user -> signIn = server to user }),
+            )
+        }
+
+        compose.onNode(hasText("ada") and hasClickAction()).assertDoesNotExist()
+        compose.onNodeWithText("Sign in again").performClick()
+        assertEquals("https://books.example" to "ada", signIn)
     }
 
     /**
@@ -107,7 +148,8 @@ class ProfileSwitcherScreenTest {
             )
         }
 
-        compose.onNodeWithText("Remove").performScrollTo().performClick()
+        openActions("ada")
+        compose.onNodeWithText("Remove").performClick()
         compose.waitForIdle()
 
         val body = compose.onNodeWithText("from this device", substring = true)
@@ -127,7 +169,8 @@ class ProfileSwitcherScreenTest {
             )
         }
 
-        compose.onNodeWithText("Remove").performScrollTo().performClick()
+        openActions("ada")
+        compose.onNodeWithText("Remove").performClick()
         compose.waitForIdle()
         assertTrue(removed.isEmpty(), "opening the dialog is not removing")
 
@@ -148,7 +191,8 @@ class ProfileSwitcherScreenTest {
             )
         }
 
-        compose.onNodeWithText("Remove").performScrollTo().performClick()
+        openActions("ada")
+        compose.onNodeWithText("Remove").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Cancel").performClick()
         compose.waitForIdle()
@@ -174,11 +218,17 @@ class ProfileSwitcherScreenTest {
             )
         }
 
-        compose.onNodeWithText("Sign out").performScrollTo().performClick()
+        compose.onNodeWithText("Sign out").assertDoesNotExist()
+        openActions("ada")
+        compose.onNodeWithText("Sign out").performClick()
         compose.waitForIdle()
 
         assertEquals(listOf(ProfileId("prf_ada")), signedOut)
         assertTrue(removed.isEmpty(), "signing out is not removing")
+    }
+
+    private fun openActions(name: String) {
+        compose.onNodeWithContentDescription("Manage $name").performScrollTo().performClick()
     }
 
     private fun row(username: String, id: ProfileId = ProfileId("prf_$username")) = ProfileRow(
