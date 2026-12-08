@@ -46,6 +46,7 @@ import com.example.shelfplayer.core.model.library.MediaProgress
 import com.example.shelfplayer.domain.library.HomeShelves
 import com.example.shelfplayer.domain.library.SeriesProgress
 import com.example.shelfplayer.feature.browse.BookCover
+import com.example.shelfplayer.feature.browse.completedInnerEdge
 import com.example.shelfplayer.feature.browse.readable
 import com.example.shelfplayer.ui.LocalShelfCardAppearance
 import com.example.shelfplayer.ui.glass.GlassCard
@@ -228,11 +229,15 @@ private fun BookShelfRow(
             horizontalArrangement = Arrangement.spacedBy(BookWaveLayout.ShelfCardGap),
         ) {
             // Reserve the readings strip across the shelf so titles start at the same baseline.
-            val anyInProgress = books.any { it.listeningProgress() != null }
+            val reserveStatus = books.any { it.progress?.isFinished == true || it.listeningProgress() != null }
             items(items = books, key = { it.id.value }) { book ->
                 ShelfCard(
                     progress = book.listeningProgress()?.fractionComplete,
                     onClick = { onBookSelected(book.id) },
+                    modifier = Modifier.completedInnerEdge(
+                        book.progress?.isFinished == true,
+                        cornerRadius = BookWaveLayout.ShelfCardCorner,
+                    ),
                     playLabel = stringResource(
                         if (book.listeningProgress() != null) {
                             R.string.shelf_resume_book
@@ -249,7 +254,7 @@ private fun BookShelfRow(
                             shape = RectangleShape,
                         )
                     },
-                    labels = { BookShelfLabels(book = book, reserveReadings = anyInProgress) },
+                    labels = { BookShelfLabels(book = book, reserveReadings = reserveStatus) },
                 )
             }
         }
@@ -404,15 +409,19 @@ private fun ShelfCover(
 private fun BookShelfLabels(book: Book, reserveReadings: Boolean) {
     if (reserveReadings) {
         val progress = book.listeningProgress()
-        if (LocalBookWaveDesign.current.featuredResume) {
-            val remaining = progress?.let { (it.duration - it.position).coerceAtLeast(Duration.ZERO) }
-            ReadingText(
-                text = remaining?.let {
-                    stringResource(R.string.shelf_remaining_time, it.readable())
-                }.orEmpty(),
-            )
-        } else {
-            BookShelfReadings(progress = progress)
+        when {
+            book.progress?.isFinished == true -> ReadingText(stringResource(R.string.book_finished))
+
+            LocalBookWaveDesign.current.featuredResume -> {
+                val remaining = progress?.let { (it.duration - it.position).coerceAtLeast(Duration.ZERO) }
+                ReadingText(
+                    text = remaining?.let {
+                        stringResource(R.string.shelf_remaining_time, it.readable())
+                    }.orEmpty(),
+                )
+            }
+
+            else -> BookShelfReadings(progress = progress)
         }
     }
     // All three drawn whether or not there is anything to say, so a book with no author or no series is

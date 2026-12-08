@@ -133,19 +133,22 @@ class HomeShelfCardScreenTest {
     }
 
     /**
-     * **A finished book is not in progress**, so it shows no readings and no bar.
+     * Completion has a readable label and shares the status line with neighboring cards.
      *
      * The distinction is one the old card made in four separate places with the same two-part condition;
      * it is one function now, and this is the case that would break if the `isFinished` half were dropped.
      */
     @Test
-    fun `a finished book shows no readings`() {
+    fun `a finished shelf book announces completion without changing title alignment`() {
         val finished = book().copy(
             progress = progress(position = 4.hours, duration = 4.hours, isFinished = true),
         )
-        render(listOf(finished))
+        render(listOf(finished, book().copy(id = LibraryItemId("item-2"), title = "Low Tide")))
 
+        compose.onNodeWithText("Finished", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNode(hasText("The Salt Harbour") and hasText("Finished")).assertIsDisplayed()
         compose.onNodeWithText("100%", useUnmergedTree = true).assertDoesNotExist()
+        assertTrue(line("The Salt Harbour").top == line("Low Tide").top)
     }
 
     /**

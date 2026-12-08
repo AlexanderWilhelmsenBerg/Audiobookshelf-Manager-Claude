@@ -70,7 +70,11 @@ internal fun BookCard(
     // sample this row's backdrop input; title, cover, progress and hit targets remain full size.
     // This candidate needs physical timing/quality acceptance; other card/chrome callers keep
     // their default. See docs/testing/2026-10-04-card-blur-sampling.md.
-    GlassCard(onClick = onClick, modifier = modifier.fillMaxWidth(), scaleBlurInput = true) {
+    GlassCard(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth().completedInnerEdge(book.progress?.isFinished == true),
+        scaleBlurInput = true,
+    ) {
         Row(
             // LIB-002/004, spec2.10: the last metadata line must have room to wrap and draw.
             modifier = Modifier.heightIn(min = ROW_MIN_HEIGHT),
