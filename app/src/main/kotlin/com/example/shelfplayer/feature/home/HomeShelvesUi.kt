@@ -2,6 +2,7 @@ package com.example.shelfplayer.feature.home
 
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,9 +36,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -96,7 +99,7 @@ internal fun LazyListScope.homeShelves(
     }
     if (shelves.continueSeries.isNotEmpty()) {
         item(key = "shelf-series") {
-            SeriesShelfRow(shelves.continueSeries, onSeriesSelected, onBookPlaySelected, childMode)
+            SeriesShelfRow(shelves.continueSeries, onSeriesSelected, onBookSelected, onBookPlaySelected, childMode)
         }
     }
     if (shelves.recentlyAdded.isNotEmpty()) {
@@ -296,7 +299,7 @@ private fun BookShelfRow(
                     ChildModeBookCard(
                         book = book,
                         mode = childMode,
-                        onOpen = artwork.open,
+                        onOpenDetails = artwork.open,
                         onPlay = { onBookPlaySelected(book.id) },
                         coverModifier = artwork.artwork,
                     )
@@ -350,6 +353,7 @@ internal fun isCoverCardFullyVisible(state: LazyListState, id: LibraryItemId): B
 private fun SeriesShelfRow(
     entries: List<SeriesProgress>,
     onSeriesSelected: (SeriesId) -> Unit,
+    onBookSelected: (LibraryItemId) -> Unit,
     onBookPlaySelected: (LibraryItemId) -> Unit,
     childMode: ChildModeSettings,
     modifier: Modifier = Modifier,
@@ -365,10 +369,9 @@ private fun SeriesShelfRow(
                     ChildModeBookCard(
                         book = entry.nextBook,
                         mode = childMode,
-                        onOpen = { onSeriesSelected(entry.series.id) },
+                        onOpenDetails = { onBookSelected(entry.nextBook.id) },
                         onPlay = { onBookPlaySelected(entry.nextBook.id) },
                         seriesName = entry.series.name,
-                        opensSeries = true,
                     )
                     return@items
                 }
@@ -419,7 +422,7 @@ internal fun ChildModeSeriesShelf(shelf: SeriesShelf, mode: ChildModeSettings, a
                 ChildModeBookCard(
                     book = book,
                     mode = mode,
-                    onOpen = { actions.onBookSelected(book.id) },
+                    onOpenDetails = { actions.onBookSelected(book.id) },
                     onPlay = { actions.onBookPlaySelected(book.id) },
                     seriesName = shelf.series.name,
                 )
@@ -432,17 +435,15 @@ internal fun ChildModeSeriesShelf(shelf: SeriesShelf, mode: ChildModeSettings, a
 internal fun ChildModeBookCard(
     book: Book,
     mode: ChildModeSettings,
-    onOpen: () -> Unit,
+    onOpenDetails: () -> Unit,
     onPlay: () -> Unit,
     modifier: Modifier = Modifier,
     coverModifier: Modifier = Modifier,
     seriesName: String? = book.shelfSeriesName(),
-    opensSeries: Boolean = false,
 ) {
     val progress = book.listeningProgress()
     val readingInfo = mode.shows(ChildCardLabel.ReadingInfo)
     val titleVisible = mode.shows(ChildCardLabel.Title)
-    val destination = if (opensSeries) seriesName ?: book.title else book.title
     val lines = listOfNotNull(
         book.title.takeIf { titleVisible },
         book.authors.firstOrNull()?.name?.takeIf { mode.shows(ChildCardLabel.Author) },
@@ -454,26 +455,30 @@ internal fun ChildModeBookCard(
     } else {
         { lines.forEach { line -> Text(line, style = MaterialTheme.typography.bodyMedium, maxLines = 2) } }
     }
-    val described = if (titleVisible && !opensSeries) {
+    val described = if (titleVisible) {
         modifier
     } else {
         modifier.semantics {
-            contentDescription = (listOf(destination) + lines).distinct().joinToString(", ")
+            contentDescription = (listOf(book.title) + lines).distinct().joinToString(", ")
         }
     }
     ShelfCard(
         progress = progress?.fractionComplete?.takeIf { readingInfo },
-        onClick = onOpen,
+        onClick = null,
         labels = labels,
-        modifier = described.completedInnerEdge(
-            book.progress?.isFinished == true,
-            cornerRadius = BookWaveLayout.ShelfCardCorner,
-        ),
-        playLabel = stringResource(
-            if (progress == null) R.string.shelf_play_book else R.string.shelf_resume_book,
-            book.title,
-        ),
-        onPlay = onPlay,
+        modifier = described
+            .completedInnerEdge(book.progress?.isFinished == true, cornerRadius = BookWaveLayout.ShelfCardCorner)
+            .clip(LocalBookWaveDesign.current.surfaceShape(SHELF_CARD_SHAPE))
+            .combinedClickable(
+                role = Role.Button,
+                onClickLabel = stringResource(
+                    if (progress == null) R.string.shelf_play_book else R.string.shelf_resume_book,
+                    book.title,
+                ),
+                onLongClickLabel = stringResource(R.string.book_details_title),
+                onLongClick = onOpenDetails,
+                onClick = onPlay,
+            ),
         childCoverWidth = when (mode.coverSize) {
             ChildCoverSize.Medium -> 152.dp
             ChildCoverSize.Large -> 204.dp
@@ -485,7 +490,7 @@ internal fun ChildModeBookCard(
                     Modifier.fillMaxWidth().aspectRatio(1f).padding(16.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(destination, style = MaterialTheme.typography.titleMedium, maxLines = 4)
+                    Text(book.title, style = MaterialTheme.typography.titleMedium, maxLines = 4)
                 }
             } else {
                 BookCover(book, modifier = Modifier.fillMaxWidth().then(coverModifier), shape = RectangleShape)
@@ -514,7 +519,7 @@ private fun childReadingLabel(book: Book): String? {
 @Composable
 private fun ShelfCard(
     progress: Float?,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     labels: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
     playLabel: String? = null,
@@ -531,7 +536,7 @@ private fun ShelfCard(
     GlassCard(
         onClick = onClick,
         modifier = modifier.width(cardWidth),
-        shape = RoundedCornerShape(BookWaveLayout.ShelfCardCorner),
+        shape = SHELF_CARD_SHAPE,
         showBorder = appearance.bordersVisible,
     ) {
         if (horizontal) {
@@ -812,3 +817,5 @@ private val PLAY_ICON_SIZE = 24.dp
 
 /** A fraction as a whole number of per cent. */
 private const val PERCENT = 100
+
+private val SHELF_CARD_SHAPE = RoundedCornerShape(BookWaveLayout.ShelfCardCorner)
