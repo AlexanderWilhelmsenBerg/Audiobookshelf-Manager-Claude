@@ -293,7 +293,13 @@ private fun BookShelfRow(
                     onBookSelected,
                 )
                 if (childMode.enabled) {
-                    ChildModeBookCard(book, childMode, artwork.open, { onBookPlaySelected(book.id) }, artwork.artwork)
+                    ChildModeBookCard(
+                        book = book,
+                        mode = childMode,
+                        onOpen = artwork.open,
+                        onPlay = { onBookPlaySelected(book.id) },
+                        coverModifier = artwork.artwork,
+                    )
                     return@items
                 }
                 ShelfCard(
@@ -428,8 +434,8 @@ internal fun ChildModeBookCard(
     mode: ChildModeSettings,
     onOpen: () -> Unit,
     onPlay: () -> Unit,
-    coverModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
+    coverModifier: Modifier = Modifier,
     seriesName: String? = book.shelfSeriesName(),
     opensSeries: Boolean = false,
 ) {

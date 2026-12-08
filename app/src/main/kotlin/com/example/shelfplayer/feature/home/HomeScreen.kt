@@ -1260,7 +1260,7 @@ private fun FlatBookRow(
     )
     if (childMode.enabled) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-            ChildModeBookCard(book, childMode, cover.open, onPlay, cover.artwork)
+            ChildModeBookCard(book, childMode, cover.open, onPlay, coverModifier = cover.artwork)
         }
         return
     }
