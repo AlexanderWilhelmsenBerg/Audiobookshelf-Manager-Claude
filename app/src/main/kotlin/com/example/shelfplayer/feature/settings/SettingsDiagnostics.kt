@@ -187,8 +187,8 @@ private fun ValueRow(labelRes: Int, value: Int, modifier: Modifier = Modifier, h
         }
         Text(
             text = value.toString(),
-            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary,
         )
     }
 }
