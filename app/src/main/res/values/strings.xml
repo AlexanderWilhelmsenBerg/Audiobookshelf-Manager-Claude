@@ -4,6 +4,10 @@
   Every user-visible string lives here so a translation is a resource change, not a code change.
 -->
 <resources>
+    <string name="widget_description">See and continue the audiobook on this device.</string>
+    <string name="widget_private">Open BookWave for this profile</string>
+    <string name="widget_no_book">No audiobook remembered</string>
+    <string name="widget_pause">Pause audiobook</string>
     <string name="system_actions_continue">Continue listening</string>
     <string name="system_actions_player">Open player</string>
     <string name="system_actions_search">Search books</string>

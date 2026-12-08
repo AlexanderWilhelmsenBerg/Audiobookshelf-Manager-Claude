@@ -22,6 +22,7 @@ import com.example.shelfplayer.lock.ProcessLockWatcher
 import com.example.shelfplayer.playback.AutoLibrary
 import com.example.shelfplayer.playback.UnifiedDiagnosticsCapture
 import com.example.shelfplayer.sync.ProcessRealtimeSyncWatcher
+import com.example.shelfplayer.widget.WidgetUpdates
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.drop
@@ -157,6 +158,7 @@ class ShelfPlayerApplication :
 
     override fun onCreate() {
         super.onCreate()
+        widgetUpdates.startIfInstalled()
         unifiedDiagnostics.restoreOptInAfterProcessRestart()
         crashReporter.install()
         logger.info(LogCategory.App, "Application started")
@@ -199,4 +201,6 @@ class ShelfPlayerApplication :
             }
         }
     }
+
+    @Inject internal lateinit var widgetUpdates: WidgetUpdates
 }

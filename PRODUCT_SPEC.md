@@ -110,7 +110,8 @@ The application must be **offline-first**. Room is the application’s canonical
 - Audio-file reordering and chapter editor.
 - Uploading new media files.
 - Custom external download folders through Android’s Storage Access Framework.
-- Widgets.
+- BW-WIDGET-01 Home-screen Now Playing widget. It shows the authorized current or remembered
+  audiobook and stored progress, with generic display for passcode-protected profiles.
 - Wear OS companion.
 - Server backup administration.
 - Advanced administrator dashboards and listening statistics.

@@ -61,6 +61,7 @@ android {
  * are the ones the dependency rules in PRODUCT_SPEC 9.3 actually constrain.
  */
 dependencies {
+    implementation(libs.androidx.glance.appwidget)
     implementation(projects.core.common)
     implementation(projects.core.database)
     benchmarkImplementation(projects.core.datastore)
