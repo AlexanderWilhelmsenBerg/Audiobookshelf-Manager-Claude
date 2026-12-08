@@ -661,11 +661,12 @@ class HomeViewModel @Inject constructor(
      * just performed is both free and more truthful.
      *
      * Offline outranks everything: with no network there is nothing to say about the server, and showing
-     * it as unreachable would blame the wrong thing. That is why this is three states rather than a
-     * boolean — "unknown" is a real answer and the honest one before anything has been attempted.
+     * it as unreachable would blame the wrong thing. An active refresh is the connection attempt.
      */
     private fun serverStatusOf(isOnline: Boolean, refresh: RefreshState, syncState: SyncState?): ServerStatus = when {
         !isOnline -> ServerStatus.Unknown
+
+        refresh.inFlight -> ServerStatus.Connecting
 
         refresh.lastError != null -> if (refresh.lastError.isReachability()) {
             ServerStatus.Unreachable

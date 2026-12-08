@@ -1,13 +1,6 @@
 package com.example.shelfplayer.feature.home
 
 import androidx.activity.compose.ReportDrawnWhen
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +21,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -47,7 +41,6 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.AlertDialog
@@ -65,7 +58,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -79,17 +71,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -111,6 +100,7 @@ import com.example.shelfplayer.core.designsystem.theme.LocalBookWaveDesign
 import com.example.shelfplayer.core.model.AuthorId
 import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ProfileId
+import com.example.shelfplayer.core.model.ProfileRole
 import com.example.shelfplayer.core.model.SeriesId
 import com.example.shelfplayer.core.model.SyncStatus
 import com.example.shelfplayer.core.model.library.Book
@@ -380,91 +370,80 @@ private fun HomeToolbar(uiState: HomeUiState, actions: HomeActions, haze: HazeSt
             shape = RectangleShape,
         ),
     ) {
-        TopAppBar(
-            // Transparent so the glass is what is seen. `TopAppBar` paints its own container over the
-            // modifier's background otherwise, and the blur would be hidden beneath it.
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-            title = {
-                BoxWithConstraints {
-                    // Four 48 dp actions can leave less than a logo's width on a compact phone. The
-                    // title and status are information; the adjacent, duplicate brand mark is not.
-                    val showBrandMark = maxWidth >= HOME_MARK_MIN_TITLE_WIDTH &&
-                        LocalDensity.current.fontScale <= HOME_MARK_MAX_FONT_SCALE
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (showBrandMark) {
-                            // Decorative: the adjacent title already names the app once for TalkBack.
-                            // A dedicated small WebP avoids decoding the launcher master.
-                            Image(
-                                painter = painterResource(R.drawable.bookwave_logo_header),
-                                contentDescription = null,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .testTag(HOME_MARK_TEST_TAG)
-                                    .size(HOME_MARK_SIZE)
-                                    .padding(end = 8.dp),
-                            )
-                        }
-                        // PRODUCT_SPEC 6.1 step 9 — a shelf narrowed to one library is titled with it.
-                        // Showing "Library" over a subset of the profile's books reads as books having
-                        // gone missing, and the setting that caused it is two screens away.
-                        Text(
-                            text = uiState.scopedTo?.name ?: stringResource(R.string.home_title),
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        ServerStatusIndicator(
-                            status = uiState.serverStatus,
-                            isOffline = uiState.isOffline,
-                            modifier = Modifier.padding(start = 8.dp),
-                        )
-                    }
+        BoxWithConstraints(Modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets)) {
+            // Give the library and account the full width before adding space to the controls.
+            if (maxWidth < 360.dp || LocalDensity.current.fontScale > STACK_LABEL_FONT_SCALE) {
+                Column(Modifier.fillMaxWidth()) {
+                    HomeToolbarIdentity(uiState, Modifier.fillMaxWidth())
+                    Row(Modifier.align(Alignment.End)) { HomeToolbarActions(uiState, actions) }
                 }
-            },
-            actions = {
-                // PRODUCT_SPEC LIB-002 / 21 — search is a button. A permanent field costs a row of
-                // vertical space on every screen to serve the one visit in ten that is a search, and
-                // a device run asked for it back.
-                if (uiState.profile != null) {
-                    val searchLabel = if (uiState.isSearching) {
-                        R.string.home_search_close
-                    } else {
-                        R.string.home_search_open
-                    }
-                    IconButton(onClick = actions.onSearchToggled) {
-                        Icon(
-                            imageVector = if (uiState.isSearching) Icons.Filled.Close else Icons.Filled.Search,
-                            contentDescription = stringResource(searchLabel),
-                        )
-                    }
+            } else {
+                Row(Modifier.heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
+                    HomeToolbarIdentity(uiState, Modifier.weight(1f))
+                    HomeToolbarActions(uiState, actions)
                 }
-                if (uiState.axis == HomeAxis.Books && uiState.profile != null) {
-                    HomeViewToggle(current = uiState.booksView, onChanged = actions.onBooksViewChanged)
-                }
-                // PRODUCT_SPEC LIB-001 — sync is "visible but non-blocking", and one indicator is
-                // enough to say so. There used to be two: a bar across the top and the pull-to-refresh
-                // spinner, for a single operation. The button that starts the sync is the honest place
-                // to show it running.
-                val syncing = uiState.syncStatus == SyncStatus.Syncing
-                IconButton(onClick = actions.onRefresh, enabled = !syncing) {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = stringResource(
-                            if (syncing) R.string.home_sync_running else R.string.home_refresh,
-                        ),
-                        modifier = Modifier
-                            .rotate(refreshSpin(syncing))
-                            .semantics { if (syncing) liveRegion = LiveRegionMode.Polite },
-                    )
-                }
-                HomeOverflowMenu(actions = actions)
-            },
-        )
+            }
+        }
         HomeFilters(uiState = uiState, actions = actions)
     }
+}
+
+@Composable
+private fun HomeToolbarIdentity(uiState: HomeUiState, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ServerStatusIndicator(status = uiState.serverStatus, isOffline = uiState.isOffline)
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = uiState.scopedTo?.name ?: stringResource(R.string.home_title),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            uiState.profile?.let { profile ->
+                val accountLabel = if (profile.requiresReauthentication) {
+                    R.string.home_account_reauthenticate
+                } else {
+                    R.string.home_account
+                }
+                val role = stringResource(
+                    when (profile.role) {
+                        ProfileRole.Admin -> R.string.home_role_admin
+                        ProfileRole.Editor -> R.string.home_role_editor
+                        ProfileRole.Manager -> R.string.home_role_manager
+                        ProfileRole.Listener -> R.string.home_role_user
+                    },
+                )
+                Text(
+                    text = stringResource(accountLabel, role, profile.username),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeToolbarActions(uiState: HomeUiState, actions: HomeActions) {
+    if (uiState.profile != null) {
+        val searchLabel = if (uiState.isSearching) R.string.home_search_close else R.string.home_search_open
+        IconButton(onClick = actions.onSearchToggled) {
+            Icon(
+                imageVector = if (uiState.isSearching) Icons.Filled.Close else Icons.Filled.Search,
+                contentDescription = stringResource(searchLabel),
+            )
+        }
+        if (uiState.axis == HomeAxis.Books) {
+            HomeViewToggle(current = uiState.booksView, onChanged = actions.onBooksViewChanged)
+        }
+    }
+    HomeOverflowMenu(actions = actions)
 }
 
 /**
@@ -979,29 +958,6 @@ private fun HomeViewToggle(current: BooksView, onChanged: (BooksView) -> Unit, m
     }
 }
 
-/**
- * A continuous turn while a sync runs, and a still arrow when it does not.
- *
- * `infiniteRepeatable` rather than a progress value: the sync has no honest percentage to report. It is
- * an N+1 over a library whose size is only known after the first request, and inventing a fraction to
- * fill a bar with would be a more confident lie than a spinner.
- */
-@Composable
-private fun refreshSpin(syncing: Boolean): Float {
-    if (!syncing) return 0f
-    val transition = rememberInfiniteTransition(label = "sync")
-    val angle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "sync-rotation",
-    )
-    return angle
-}
-
 @Composable
 private fun HomeContent(uiState: HomeUiState, actions: HomeActions, topInset: Dp, bottomInset: Dp) {
     // The two states below centre their wording in whatever they are given, and what they are given is now
@@ -1440,9 +1396,5 @@ private fun HomeUiState.entityCountLabel(partial: Boolean): String {
 }
 
 /** The visual mark stays compact and gives way before the title or top-bar actions do. */
-private val HOME_MARK_SIZE = 40.dp
-private val HOME_MARK_MIN_TITLE_WIDTH = 132.dp
-private const val HOME_MARK_MAX_FONT_SCALE = 1.3f
-internal const val HOME_MARK_TEST_TAG = "home-brand-mark"
 internal const val HOME_AXIS_LIST_TEST_TAG = "home-axis-list"
 internal const val HOME_SYNC_STATUS_TEST_TAG = "home-sync-status"

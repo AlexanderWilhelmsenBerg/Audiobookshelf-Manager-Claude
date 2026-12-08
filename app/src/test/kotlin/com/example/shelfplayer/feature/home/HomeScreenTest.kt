@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.example.shelfplayer.core.model.AppError
 import com.example.shelfplayer.core.model.LibraryItemId
+import com.example.shelfplayer.core.model.ProfileRole
 import com.example.shelfplayer.core.model.SeriesId
 import com.example.shelfplayer.core.model.ServerId
 import com.example.shelfplayer.core.model.ServerStatus
@@ -112,6 +113,7 @@ class HomeScreenTest {
     @Test
     fun `every server state the dot can show is described in words`() {
         val expected = mapOf(
+            ServerStatus.Connecting to "Connecting to server",
             ServerStatus.Reachable to "Server reachable",
             ServerStatus.Unreachable to "Server not reachable",
             ServerStatus.Unknown to "Server status unknown",
@@ -608,15 +610,15 @@ class HomeScreenTest {
         val longLibraryName = "The very long science fiction library"
         compose.setContent {
             HomeScreen(
-                uiState = state(scopedTo = library(longLibraryName)),
+                uiState = state(scopedTo = library(longLibraryName), profile = profile().copy(username = "Alexander")),
                 actions = noActions(),
             )
         }
 
         compose.onNodeWithText(longLibraryName).assertExists()
         compose.onNodeWithContentDescription("More options").assertExists()
-        compose.onNodeWithContentDescription("Refresh").assertExists()
-        compose.onNodeWithTag(HOME_MARK_TEST_TAG).assertDoesNotExist()
+        compose.onNodeWithText("User, Alexander logged in").assertExists()
+        compose.onNodeWithContentDescription("Refresh").assertDoesNotExist()
     }
 
     // ------------------------------------------- PRODUCT_SPEC LIB-002, the frosted header
@@ -701,12 +703,20 @@ class HomeScreenTest {
         assertEquals(HomeAxis.Series, axis)
     }
 
-    /** The supplied brand mark remains visible when it does not compete with navigation controls. */
     @Test
     @Config(sdk = [34], qualifiers = "w600dp-h800dp")
-    fun `the home brand mark is retained when the top bar has room`() {
-        compose.setContent { HomeScreen(uiState = state(), actions = noActions()) }
+    fun `the toolbar names the active library and account without a refresh button`() {
+        var uiState by mutableStateOf(state(profile = profile().copy(username = "root", role = ProfileRole.Admin)))
+        compose.setContent { HomeScreen(uiState = uiState, actions = noActions()) }
 
-        compose.onNodeWithTag(HOME_MARK_TEST_TAG).assertExists()
+        compose.onNodeWithText("All libraries").assertExists()
+        compose.onNodeWithText("Admin, root logged in").assertExists()
+        compose.onNodeWithContentDescription("Refresh").assertDoesNotExist()
+        compose.runOnIdle {
+            uiState = state(scopedTo = library("Family"), profile = profile().copy(username = "Alexander"))
+        }
+        compose.onNodeWithText("Family").assertExists()
+        compose.onNodeWithText("User, Alexander logged in").assertExists()
+        compose.onNodeWithText("Admin, root logged in").assertDoesNotExist()
     }
 }

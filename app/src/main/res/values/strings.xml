@@ -12,7 +12,13 @@
     -->
     <string name="app_name" translatable="false">BookWave</string>
 
-    <string name="home_title">BookWave</string>
+    <string name="home_title">All libraries</string>
+    <string name="home_account">%1$s, %2$s logged in</string>
+    <string name="home_account_reauthenticate">%1$s, %2$s needs to sign in again</string>
+    <string name="home_role_admin">Admin</string>
+    <string name="home_role_editor">Editor</string>
+    <string name="home_role_manager">Manager</string>
+    <string name="home_role_user">User</string>
     <string name="home_loading">Loading your books</string>
     <string name="home_empty_title">No books yet</string>
     <string name="home_empty_body">This account has nothing in its libraries yet, or they have not been synced. Refresh to try again.</string>
@@ -25,6 +31,7 @@
     <string name="home_offline_body">This device is offline and nothing has been downloaded for this account yet. Your library will appear once the connection returns.</string>
     <!-- PRODUCT_SPEC 21 — the dot's meaning in words, for TalkBack and for anyone who cannot tell red from green. -->
     <string name="home_server_reachable">Server reachable</string>
+    <string name="home_server_connecting">Connecting to server</string>
     <string name="home_server_unreachable">Server not reachable</string>
     <string name="home_server_unknown">Server status unknown</string>
     <string name="home_server_offline">Device offline, server status unknown</string>

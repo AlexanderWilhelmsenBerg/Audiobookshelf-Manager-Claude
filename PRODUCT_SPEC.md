@@ -340,6 +340,9 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - Local cached results appear immediately; server search may enrich results.
 - Filters and sort order persist per profile and library.
 - Empty, loading, error, and offline states are distinct.
+  - The Home header names the selected library or All libraries and identifies the signed-in role and account.
+    Its status dot distinguishes a reachable server, an active connection attempt, and an unreachable server.
+    Pull-to-refresh and automatic sync remain available from Home.
 - Home shelf cards expose a direct, labelled play/resume action without replacing the card's details action.
 - Home shelf cards reserve a consistent number of lines for book and series labels so long titles do
   not change card height within a shelf. Library book rows reserve two title lines and can grow for
