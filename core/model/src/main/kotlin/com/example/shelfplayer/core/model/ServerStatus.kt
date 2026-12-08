@@ -3,7 +3,7 @@ package com.example.shelfplayer.core.model
 /**
  * PRODUCT_SPEC LIB-002 / SYNC-001 — whether the user's server is answering.
  *
- * Three states rather than a boolean, because [Unknown] is a real and common answer: before anything
+ * [Unknown] is a real and common answer: before anything
  * has been attempted, and whenever the device has no network at all. Collapsing it into "unreachable"
  * would blame the server for the phone being in a lift.
  *
@@ -14,6 +14,9 @@ package com.example.shelfplayer.core.model
 enum class ServerStatus {
     /** Nothing has been attempted, or there is no network to attempt it over. */
     Unknown,
+
+    /** A live request is checking the server. */
+    Connecting,
 
     /** The server answered something — including a refusal, which is still an answer. */
     Reachable,

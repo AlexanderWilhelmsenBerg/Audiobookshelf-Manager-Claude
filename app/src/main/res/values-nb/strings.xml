@@ -17,13 +17,20 @@
   English does.
 -->
 <resources>
-    <string name="home_title">BookWave</string>
+    <string name="home_title">Alle biblioteker</string>
+    <string name="home_account">%1$s, %2$s er logget inn</string>
+    <string name="home_account_reauthenticate">%1$s, %2$s må logge inn igjen</string>
+    <string name="home_role_admin">Admin</string>
+    <string name="home_role_editor">Redaktør</string>
+    <string name="home_role_manager">Administrativ bruker</string>
+    <string name="home_role_user">Bruker</string>
     <string name="home_loading">Laster bøkene dine</string>
     <string name="home_empty_title">Ingen bøker ennå</string>
     <string name="home_empty_body">Denne kontoen har ingenting i bibliotekene sine ennå, eller de er ikke synkronisert. Oppdater for å prøve igjen.</string>
     <string name="home_offline_title">Ingen tilkobling</string>
     <string name="home_offline_body">Denne enheten er frakoblet, og ingenting er lastet ned for denne kontoen ennå. Biblioteket ditt vises når tilkoblingen er tilbake.</string>
     <string name="home_server_reachable">Serveren svarer</string>
+    <string name="home_server_connecting">Kobler til serveren</string>
     <string name="home_server_unreachable">Serveren svarer ikke</string>
     <string name="home_server_unknown">Ukjent serverstatus</string>
     <string name="home_server_offline">Enheten er frakoblet, serverstatus er ukjent</string>

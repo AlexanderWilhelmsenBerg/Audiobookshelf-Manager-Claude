@@ -1,7 +1,7 @@
 # BookWave launcher assets
 
 `generate-bookwave-launcher-assets.py` is the reproducible path from the approved transparent master at
-`docs/assets/bookwave-logo-master.png` to Android launcher layers, the in-app header mark, and the separate
+`docs/assets/bookwave-logo-master.png` to Android launcher layers and the separate
 Google Play listing icon. It removes detached alpha specks, but does not redraw or reinterpret the artwork.
 
 Use Python 3.12 and install only the pinned image dependencies in a local virtual environment:
