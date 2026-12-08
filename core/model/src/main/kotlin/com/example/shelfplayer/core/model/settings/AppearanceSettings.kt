@@ -21,6 +21,7 @@ data class AppearanceSettings(
     val language: AppLanguage = AppLanguage.System,
     val design: AppDesign = AppDesign.Classic,
     val shelfCards: ShelfCardAppearance = ShelfCardAppearance(),
+    val sharedCoverAnimationEnabled: Boolean = true,
 ) {
     /** The selected bundled pack, or `null` when the app is using one of its plain themes. */
     val backgroundTheme: BackgroundTheme?

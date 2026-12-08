@@ -102,6 +102,16 @@ internal fun LazyListScope.appearanceTab(state: AppearanceUiState, actions: Appe
     colourGroup(state, actions)
     if (state.design.visualStyle().usesGlass) glassGroup(state, actions)
     languageGroup(state, actions)
+    item { SectionHeader(text = stringResource(R.string.settings_section_animations)) }
+    item {
+        SettingsGroup {
+            SwitchRow(
+                label = stringResource(R.string.settings_shared_cover_animation),
+                checked = state.sharedCoverAnimationEnabled,
+                onCheckedChange = actions.onSharedCoverAnimationChanged,
+            )
+        }
+    }
 }
 
 /** Every look the app has, plain themes and bundled packs, in one inline list. */

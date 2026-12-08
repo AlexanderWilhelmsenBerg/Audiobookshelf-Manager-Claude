@@ -1,11 +1,14 @@
 package com.example.shelfplayer.feature.settings
 
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -85,6 +88,31 @@ class AppearanceSettingsScreenTest {
         assertEquals(true, beside)
         composeRule.onNodeWithText("Show Home card borders").performClick()
         assertEquals(false, borders)
+    }
+
+    @Test
+    fun `Animations has a labelled shared cover switch that can be turned off and back on`() {
+        val state = mutableStateOf(AppearanceUiState())
+        composeRule.setContent {
+            LazyColumn {
+                appearanceTab(
+                    state = state.value,
+                    actions = AppearanceActions(
+                        onSharedCoverAnimationChanged = {
+                            state.value = state.value.copy(sharedCoverAnimationEnabled = it)
+                        },
+                    ),
+                )
+            }
+        }
+
+        scrollTo("Animations")
+        composeRule.onNodeWithText("Animations").assertIsDisplayed()
+        scrollTo("Shared cover animation")
+        val switch = composeRule.onNodeWithText("Shared cover animation")
+        switch.assertIsOn().performClick()
+        switch.assertIsOff().performClick()
+        switch.assertIsOn()
     }
 
     @Test

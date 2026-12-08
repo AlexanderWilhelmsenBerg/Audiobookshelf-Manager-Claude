@@ -320,6 +320,10 @@ class AppSettingsDataSource @Inject constructor(
         dataStore.updateData { current -> current.toBuilder().setHideShelfCardBorders(!visible).build() }
     }
 
+    suspend fun setSharedCoverAnimationEnabled(enabled: Boolean) {
+        dataStore.updateData { current -> current.toBuilder().setSharedCoverAnimationDisabled(!enabled).build() }
+    }
+
     /** PRODUCT_SPEC SET-002 (Appearance) — the colour of the wash over every frosted surface. */
     suspend fun setGlassTint(tint: GlassTint) {
         dataStore.updateData { current -> current.toBuilder().setGlassTintKey(tint.key).build() }

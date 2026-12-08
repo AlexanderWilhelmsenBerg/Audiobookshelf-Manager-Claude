@@ -50,7 +50,8 @@ internal class PlayerCoverHandoff {
         !expanded || matchingKey(current) == null
 }
 
-internal fun PlaybackUiState.playerCoverKey(): PlayerCoverKey? {
+internal fun PlaybackUiState.playerCoverKey(sharedCoverAnimationEnabled: Boolean): PlayerCoverKey? {
+    if (!sharedCoverAnimationEnabled) return null
     val profileId = ownerProfileId ?: return null
     val itemId = bookId ?: return null
     val artwork = artworkUri?.takeIf { it.isNotBlank() } ?: return null

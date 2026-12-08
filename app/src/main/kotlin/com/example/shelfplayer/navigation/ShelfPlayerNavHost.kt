@@ -31,6 +31,7 @@ import com.example.shelfplayer.feature.profiles.ProfileSwitcherRoute
 import com.example.shelfplayer.feature.series.SeriesRoute
 import com.example.shelfplayer.feature.settings.SettingsRoute
 import com.example.shelfplayer.feature.users.ServerUsersScreen
+import com.example.shelfplayer.ui.LocalSharedCoverAnimationEnabled
 
 /**
  * PRODUCT_SPEC 6.1 / AUTH-002 — where the app opens, and how it gets back to sign-in.
@@ -238,21 +239,22 @@ internal fun ShelfAnimatedNavHost(
     builder: NavGraphBuilder.() -> Unit,
 ) {
     val trailing = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
+    val sharedCoverAnimationEnabled = LocalSharedCoverAnimationEnabled.current
     NavHost(
         navController = navController,
         startDestination = startDestination,
         modifier = Modifier.fillMaxSize(),
         enterTransition = {
-            shelfRouteMotion(initialState, targetState).enter(trailing, DETAIL_TRAVEL)
+            shelfRouteMotion(initialState, targetState, sharedCoverAnimationEnabled).enter(trailing, DETAIL_TRAVEL)
         },
         exitTransition = {
-            shelfRouteMotion(initialState, targetState).exit(-trailing, BACKGROUND_TRAVEL)
+            shelfRouteMotion(initialState, targetState, sharedCoverAnimationEnabled).exit(-trailing, BACKGROUND_TRAVEL)
         },
         popEnterTransition = {
-            shelfRouteMotion(targetState, initialState).enter(-trailing, BACKGROUND_TRAVEL)
+            shelfRouteMotion(targetState, initialState, sharedCoverAnimationEnabled).enter(-trailing, BACKGROUND_TRAVEL)
         },
         popExitTransition = {
-            shelfRouteMotion(targetState, initialState).exit(trailing, DETAIL_TRAVEL)
+            shelfRouteMotion(targetState, initialState, sharedCoverAnimationEnabled).exit(trailing, DETAIL_TRAVEL)
         },
         builder = builder,
     )

@@ -32,6 +32,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * SET-002 migration compatibility at the boundary that now owns it.
@@ -155,6 +157,23 @@ class DefaultAppearanceRepositoryTest {
 
         repository.setShelfCardTextBesideCover(false)
         assertEquals(ShelfCardAppearance(false, false), repository.observeAppearance().first().shelfCards)
+    }
+
+    @Test
+    fun `shared cover animation defaults on for older settings and persists both choices`() = runTest {
+        settings.setAppDesign(AppDesign.Editorial)
+        assertTrue(repository.observeAppearance().first().sharedCoverAnimationEnabled)
+
+        repository.setSharedCoverAnimationEnabled(false)
+        val stored = storeFile.inputStream().use { AppSettings.parseFrom(it) }
+        assertTrue(stored.sharedCoverAnimationDisabled)
+        val appearance = repository.observeAppearance().first()
+        assertFalse(appearance.sharedCoverAnimationEnabled)
+        assertEquals(AppDesign.Editorial, appearance.design)
+
+        repository.setSharedCoverAnimationEnabled(true)
+        assertTrue(repository.observeAppearance().first().sharedCoverAnimationEnabled)
+        assertFalse(storeFile.inputStream().use { AppSettings.parseFrom(it) }.sharedCoverAnimationDisabled)
     }
 
     private object EmptyCatalog : BackgroundThemeCatalog {

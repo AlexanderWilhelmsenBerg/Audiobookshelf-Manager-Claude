@@ -25,6 +25,7 @@ import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.ServerId
 import com.example.shelfplayer.core.model.library.Book
 import com.example.shelfplayer.feature.browse.LocalCoverUrls
+import com.example.shelfplayer.ui.LocalSharedCoverAnimationEnabled
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -44,11 +45,16 @@ internal enum class ShelfRouteMotion(val durationMillis: Int) {
 }
 
 /** The shared artwork moves in the overlay while the two screens crossfade in place. */
-internal fun shelfRouteMotion(source: NavBackStackEntry, destination: NavBackStackEntry): ShelfRouteMotion {
+internal fun shelfRouteMotion(
+    source: NavBackStackEntry,
+    destination: NavBackStackEntry,
+    sharedCoverAnimationEnabled: Boolean,
+): ShelfRouteMotion {
     val route = destination.destination.route
     val arguments = destination.arguments
     return when {
-        route == ShelfDestinations.BOOK &&
+        sharedCoverAnimationEnabled &&
+            route == ShelfDestinations.BOOK &&
             source.destination.route == ShelfDestinations.HOME &&
             arguments != null &&
             arguments.getString(ShelfDestinations.ARG_COVER_ENTRY) == source.id &&
@@ -157,6 +163,7 @@ internal class BookCoverMotion(
 ) {
     @Composable
     fun Modifier.shareArtwork(book: Book, profileId: ProfileId?, slot: BookCoverSlot? = destinationSlot): Modifier {
+        if (!LocalSharedCoverAnimationEnabled.current) return this
         if (!ValueAnimator.areAnimatorsEnabled() || profileId == null || LocalCoverUrls.current.forBook(book) == null) {
             return this
         }

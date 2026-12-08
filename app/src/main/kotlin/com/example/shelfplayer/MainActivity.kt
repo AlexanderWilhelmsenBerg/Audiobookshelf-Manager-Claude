@@ -77,6 +77,7 @@ import com.example.shelfplayer.feature.settings.resolvedColor
 import com.example.shelfplayer.navigation.ShelfDestinations
 import com.example.shelfplayer.navigation.ShelfPlayerNavHost
 import com.example.shelfplayer.playback.PlaybackController
+import com.example.shelfplayer.ui.LocalSharedCoverAnimationEnabled
 import com.example.shelfplayer.ui.LocalShelfCardAppearance
 import com.example.shelfplayer.ui.glass.BackdropArtwork
 import com.example.shelfplayer.ui.glass.BackdropScroll
@@ -227,7 +228,10 @@ private fun AppAppearance(
             systemTintEnabled = state.systemGlassTintEnabled,
             blurRadius = state.glassBlurDp.dp,
         )
-        CompositionLocalProvider(LocalShelfCardAppearance provides state.shelfCards) {
+        CompositionLocalProvider(
+            LocalShelfCardAppearance provides state.shelfCards,
+            LocalSharedCoverAnimationEnabled provides state.sharedCoverAnimationEnabled,
+        ) {
             content(glass, !design.usesGlass || plainBackdrop, artwork)
         }
     }
@@ -319,7 +323,7 @@ private fun ShelfPlayerContent(
         targetState = playerOverlayVisibility.targetState,
     )
     val coverHandoff = rememberPlayerCoverHandoff(isPlayerOverlayComposed)
-    val currentCoverKey = playback.playerCoverKey()
+    val currentCoverKey = playback.playerCoverKey(LocalSharedCoverAnimationEnabled.current)
     val playerCoverKey = coverHandoff.matchingKey(currentCoverKey)
     val hazeState = remember { HazeState() }
     /*

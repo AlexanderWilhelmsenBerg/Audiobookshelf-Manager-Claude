@@ -930,6 +930,8 @@
     <string name="settings_system_tint">Legg skj\u00e6r p\u00e5 linjene og spilleren</string>
     <string name="settings_section_theme">Tema</string>
     <string name="settings_section_design">Design</string>
+    <string name="settings_section_animations">Animasjoner</string>
+    <string name="settings_shared_cover_animation">Delt omslagsanimasjon</string>
     <string name="settings_home_card_text">Tekst på hjemmekort</string>
     <string name="settings_home_card_text_below">Under omslaget</string>
     <string name="settings_home_card_text_beside">Ved siden av omslaget</string>

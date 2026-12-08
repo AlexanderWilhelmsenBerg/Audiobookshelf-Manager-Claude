@@ -1215,6 +1215,8 @@ See [the device integration contract](docs/garmin-device-management.md) and
 - dynamic color;
 - text scaling follows system;
 - reduced motion;
+- Appearance → Animations includes a device-wide Shared cover animation switch, enabled by default.
+  It controls the moving artwork between Books and Book Details and between the mini-player and full player.
 - high-contrast option;
 - cover-grid density.
 
