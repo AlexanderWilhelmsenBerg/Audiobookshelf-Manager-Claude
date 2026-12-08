@@ -3,16 +3,16 @@ package com.example.shelfplayer.feature.settings
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -20,34 +20,21 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Dns
-import androidx.compose.material.icons.filled.Headphones
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabPosition
-import androidx.compose.material3.TabRow
-import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
@@ -55,11 +42,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.lerp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.shelfplayer.R
-import com.example.shelfplayer.core.designsystem.layout.centredListPadding
+import com.example.shelfplayer.core.designsystem.layout.READING_WIDTH
+import com.example.shelfplayer.core.designsystem.layout.hasRoomForTwoPanes
+import com.example.shelfplayer.core.designsystem.layout.windowSize
 import com.example.shelfplayer.core.designsystem.layout.windowWidth
 import com.example.shelfplayer.core.model.LibraryId
 import com.example.shelfplayer.core.model.Profile
@@ -83,8 +71,6 @@ import com.example.shelfplayer.ui.glass.systemGlass
 import com.example.shelfplayer.updates.AppUpdateRow
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
-import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.roundToInt
 
 @Composable
@@ -218,17 +204,7 @@ fun SettingsRoute(
     )
 }
 
-/**
- * PRODUCT_SPEC SET-001 / SET-002 — two tabs: what the app is connected to, and what it knows about
- * itself.
- *
- * Tabs rather than a list of sections with a row that opens another screen. The two halves are read for
- * different reasons and neither is long enough to deserve a destination of its own; a tab switch keeps
- * both one gesture away, which a pushed screen does not.
- *
- * The selection is `rememberSaveable`, so a rotation or a trip through the background comes back to the
- * tab the user was on. Losing it would be a small thing that reads as the screen restarting.
- */
+/** SET-002: one saved category selection shared by touch and navigation controls. */
 @Composable
 fun SettingsScreen(
     uiState: SettingsUiState,
@@ -248,42 +224,12 @@ fun SettingsScreen(
     recovery: RecoveryTestInputs = RecoveryTestInputs(),
     appUpdate: @Composable () -> Unit = {},
 ) {
-    // The first tab, whichever that is. Named through `entries` rather than by hand so that reordering
-    // the enum cannot leave the screen opening on a tab that is no longer the one the pager starts on —
-    // which is exactly what happened when Appearance was put in front of Server.
-    var selected by rememberSaveable { mutableStateOf(SettingsTab.entries.first()) }
-    /*
-     * PRODUCT_SPEC SET-002 / 16.2 — the tabs are pages, and the drag is the transition.
-     *
-     * [selected] stays the saved truth — it is what survives a rotation, and what a tap sets — and the
-     * pager is kept in step with it in both directions. `settledPage` rather than `currentPage` on the
-     * way back, so a drag the user abandons half-way does not change the tab it sprang back from.
-     */
-    val pagerState = rememberPagerState(
-        initialPage = selected.ordinal,
-        pageCount = { SettingsTab.entries.size },
-    )
-    LaunchedEffect(selected) {
-        if (selected.ordinal != pagerState.currentPage) pagerState.animateScrollToPage(selected.ordinal)
-    }
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }.collect { page ->
-            SettingsTab.entries.getOrNull(page)?.let { settled -> selected = settled }
-        }
-    }
-    /** Where the underline is, as a fractional tab index. See [TabIndicator]. */
-    val tabPosition = pagerState.currentPage + pagerState.currentPageOffsetFraction
+    val pagerState = rememberPagerState(pageCount = { SettingsTab.entries.size })
+    val selectCategory: (Int) -> Unit = { page -> pagerState.requestScrollToPage(page) }
+    val wide = windowWidth().hasRoomForTwoPanes
     // Read here rather than in the tab: a `LazyListScope` builder is not a composable, and the swatches
     // need to know which ground they are previewing themselves against.
     val systemIsDark = isSystemInDarkTheme()
-    /*
-     * PRODUCT_SPEC SET-002 / 16.2 — the give at both ends, and the pull that leaves the screen.
-     *
-     * One component for both because they are one gesture: at the first tab there is no page to the left,
-     * so a drag back is overspill, and letting go past the threshold is what leaves for the shelf. Two
-     * nested-scroll connections reading the same delta would each count it and the screen would leave at
-     * half the distance it looks like.
-     */
     val overspill = rememberEdgeOverspill(onPulledPastStart = onNavigateUp)
     // The header's own blur source, and it must be *this* one rather than the app-wide state the mini
     // player uses. A haze effect that is a descendant of its own source draws nothing, and the header is
@@ -304,8 +250,6 @@ fun SettingsScreen(
         // pair in the scheme and Material's fallback for that is literally black. See
         // `glassContentColor`, and the device report that found it.
         contentColor = glassContentColor(),
-        // The tab strip is the complete header. Navigation out of Settings is a gesture: Android back or
-        // the existing pull past the first page, both of which still call `onNavigateUp`.
         topBar = {
             Column(
                 modifier = Modifier
@@ -316,117 +260,57 @@ fun SettingsScreen(
                     )
                     .statusBarsPadding(),
             ) {
-                /*
-                 * PRODUCT_SPEC 16.2 — the indicator follows the drag rather than jumping when it lands.
-                 *
-                 * `TabRow` positions its own indicator from `selectedTabIndex`, which is an `Int` — so
-                 * during a drag it either sits still or snaps. Its `indicator` slot takes the tab
-                 * positions, and interpolating between the two the drag is between is what makes the
-                 * underline travel with the page. `selectedTabIndex` still drives the *labels*, which
-                 * have nothing to interpolate.
-                 */
-                TabRow(
-                    selectedTabIndex = pagerState.currentPage,
-                    containerColor = Color.Transparent,
-                    indicator = { positions -> TabIndicator(positions = positions, position = tabPosition) },
-                ) {
-                    SettingsTab.entries.forEach { tab ->
-                        val label = stringResource(tab.labelRes)
-                        val icon = tab.icon
-                        Tab(
-                            selected = tab == selected,
-                            onClick = { selected = tab },
-                            /*
-                             * An icon where the tab has one, and the label becomes its **description**
-                             * rather than its text.
-                             *
-                             * A tab whose only content is a glyph is an unnamed control to a screen
-                             * reader, and *Appearance* has to stay findable by name even when it is a
-                             * palette. `Tab` merges its content's semantics, so the description lands on
-                             * the tab itself — which is what `SettingsScreenTest` matches on.
-                             */
-                            icon = icon?.let { vector ->
-                                { Icon(imageVector = vector, contentDescription = label) }
-                            },
-                            // Null for the three that carry an icon, or the tab would show both and be
-                            // back to being too narrow to read — which is the whole reason for the icons.
-                            text = if (icon == null) ({ Text(text = label) }) else null,
-                        )
-                    }
+                SettingsTitleBar(onNavigateUp = onNavigateUp)
+                if (!wide) {
+                    SettingsCategoryTabs(
+                        selectedPage = pagerState.currentPage,
+                        position = pagerState.currentPage + pagerState.currentPageOffsetFraction,
+                        onSelect = selectCategory,
+                    )
                 }
             }
         },
     ) { innerPadding ->
-        Column(
+        val topInset = innerPadding.calculateTopPadding()
+        val startInset = innerPadding.calculateStartPadding(LocalLayoutDirection.current)
+        val endInset = innerPadding.calculateEndPadding(LocalLayoutDirection.current)
+        val paneWidth = windowSize().width - startInset - endInset - if (wide) SettingsRailWidth else 0.dp
+        val gutter = ((paneWidth - READING_WIDTH) / 2).coerceAtLeast(PAGE_EDGE_INSET)
+        val gestureModifier = if (wide) Modifier else Modifier.nestedScroll(overspill.connection)
+        Row(
             modifier = Modifier
                 .fillMaxSize()
-                /*
-                 * No top padding: the list runs under the header, which is the whole point of frosting
-                 * it. The horizontal and bottom insets still apply.
-                 */
-                .padding(
-                    start = innerPadding.calculateStartPadding(LocalLayoutDirection.current),
-                    end = innerPadding.calculateEndPadding(LocalLayoutDirection.current),
-                    bottom = innerPadding.calculateBottomPadding(),
-                )
-                /*
-                 * PRODUCT_SPEC SET-002 / 16.2 — the give at the ends, and the pull that leaves.
-                 *
-                 * Dragging back past the first tab leaves the screen entirely: Server is the leftmost tab,
-                 * there is nothing to its left inside this screen, and what is behind the screen is the
-                 * shelf. A pager has no page before its first, so the drag comes out of it unconsumed and
-                 * `rememberEdgeOverspill` is what catches it — both to move the page and to notice the
-                 * pull. On the parent rather than the pager so it sees the drag, not the drag's result.
-                 */
-                .nestedScroll(overspill.connection)
-                // PRODUCT_SPEC SET-002 — tells the backdrop how far this screen has scrolled, so a
-                // themed background can lag behind it. Reads what the content actually moved; see
-                // `BackdropScroll` for why that is a connection and not a list's own offset.
+                .padding(start = startInset, end = endInset, bottom = innerPadding.calculateBottomPadding())
+                .then(gestureModifier)
                 .reportsBackdropScroll()
                 .hazeSource(state = headerHaze),
         ) {
-            /*
-             * The tab row is **not** here — it is in the `topBar` slot, above.
-             *
-             * That is the frosted-header arrangement: the list passes beneath the tab strip while the
-             * pager reads `pagerState` and its taps write `selected` from the header.
-             */
+            if (wide) {
+                SettingsCategoryRail(
+                    selectedPage = pagerState.currentPage,
+                    onSelect = selectCategory,
+                    topInset = topInset,
+                )
+            }
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier
-                    .fillMaxSize()
+                    .weight(1f)
+                    .fillMaxHeight()
                     .offset { IntOffset(x = overspill.offsetPx.roundToInt(), y = 0) },
-                // The platform's stretch would consume the delta at the edges before `overspill` could see
-                // it — and the pull past the first tab is how this screen is left.
+                userScrollEnabled = !wide,
                 overscrollEffect = null,
-                // Both neighbours composed, so a drag reveals the real tab from its first pixel. Settings
-                // tabs are cheap — every one of them renders from state already in hand — which is why
-                // this is affordable here and deliberately narrower on Home.
                 beyondViewportPageCount = 1,
                 key = { page -> SettingsTab.entries[page].name },
             ) { page ->
                 val tab = SettingsTab.entries[page]
                 LazyColumn(
-                    // A page that is not on screen stays out of the accessibility tree — see
-                    // `offscreenPage`, and the two tests that found this.
-                    modifier = Modifier
-                        .fillMaxSize()
-                        // The margin the edge overspill opens into — see `PAGE_EDGE_INSET`.
-                        .padding(horizontal = PAGE_EDGE_INSET)
-                        .offscreenPage(isCurrent = page == pagerState.currentPage),
-                    // PRODUCT_SPEC 4 / §51 — every row here is a label and a control, and on a tablet the
-                    // two end up a hand-span apart with nothing between them. The column keeps a readable
-                    // measure and the window keeps the rest; see `centredListPadding` for why this is
-                    // padding rather than a width cap on each row.
-                    contentPadding = centredListPadding(
-                        width = windowWidth(),
-                        // The header's measured height, so the first row starts below the tabs rather
-                        // than behind them. Content padding, not layout padding — the list keeps its
-                        // full viewport and simply has further to scroll. Every page takes it, not just
-                        // the visible one: a page revealed mid-drag must already be laid out the way it
-                        // will look when it lands.
-                        top = innerPadding.calculateTopPadding(),
-                        // Plus whatever the floating mini player is covering, so the last row can be read.
+                    modifier = Modifier.fillMaxSize().offscreenPage(isCurrent = page == pagerState.currentPage),
+                    // The list draws beneath the glass and can scroll clear of the mini player.
+                    contentPadding = PaddingValues(
+                        start = gutter,
+                        top = topInset,
+                        end = gutter,
                         bottom = 24.dp + playerChromeClearance(),
                     ),
                 ) {
@@ -478,50 +362,6 @@ fun SettingsScreen(
             }
         }
     }
-}
-
-/**
- * Which two tabs a fractional position lies between, and how far along.
- *
- * Its own function because it is the only part of the indicator with a rule in it, and the rule has two
- * edges that are easy to get wrong: a position at or past the **last** tab must not index one beyond the
- * end, and a position outside the range at either side must clamp rather than wrap. Both are reachable —
- * `currentPageOffsetFraction` is signed, so the position dips below zero on an over-drag at the first tab.
- */
-internal fun tabBlend(count: Int, position: Float): TabBlend {
-    val clamped = position.coerceIn(0f, (count - 1).coerceAtLeast(0).toFloat())
-    val lower = floor(clamped).toInt()
-    return TabBlend(from = lower, to = ceil(clamped).toInt(), fraction = clamped - lower)
-}
-
-/** The two tabs an indicator is between, and the fraction of the way from [from] to [to]. */
-internal data class TabBlend(val from: Int, val to: Int, val fraction: Float)
-
-/**
- * PRODUCT_SPEC SET-002 / 16.2 — the tab underline, placed at a **fractional** tab index.
- *
- * `TabRow`'s own indicator is positioned from an `Int`, so during a drag it either sits still until the
- * page lands or snaps to it. This one is drawn between the two tabs the drag is between: at 1.4 it is
- * 40% of the way from the second to the third, in both position and width, so a drag that springs back
- * carries the underline back with it.
- *
- * `lerp` on the width as well as the offset because the tabs are not all the same width — *Playback* is
- * wider than *Sleep* — and an indicator that kept one width while travelling would arrive too short or
- * too long.
- */
-@Composable
-private fun TabIndicator(positions: List<TabPosition>, position: Float) {
-    if (positions.isEmpty()) return
-    val blend = tabBlend(count = positions.size, position = position)
-    val from = positions[blend.from]
-    val to = positions[blend.to]
-    val fraction = blend.fraction
-    TabRowDefaults.SecondaryIndicator(
-        modifier = Modifier
-            .wrapContentSize(Alignment.BottomStart)
-            .offset(x = lerp(from.left, to.left, fraction))
-            .width(lerp(from.width, to.width, fraction)),
-    )
 }
 
 /** PRODUCT_SPEC SET-002 — which server, and which of its libraries. */
@@ -678,33 +518,6 @@ data class DeviceSettingsActions(
     val onPolicyChanged: (String, DevicePolicy) -> Unit = { _, _ -> },
     val onForget: (String) -> Unit = {},
 )
-
-/**
- * PRODUCT_SPEC SET-002 — the tabs, in the order the owner asked for.
- *
- * Appearance first because it is what somebody opens Settings to change; About last because it is the one
- * nobody opens twice. **Sleep is gone** — its controls are the second half of the Playback tab now. It was
- * a whole tab for one feature, and the feature it belongs to is how playback behaves: a reader setting a
- * default speed and a reader setting a sleep timer are the same reader on the same errand.
- */
-private enum class SettingsTab(val labelRes: Int, val icon: ImageVector?) {
-    Appearance(R.string.settings_tab_appearance, Icons.Filled.Palette),
-    Playback(R.string.settings_tab_playback, Icons.Filled.Headphones),
-    Server(R.string.settings_tab_server, Icons.Filled.Dns),
-
-    /**
-     * The one tab that keeps its word.
-     *
-     * *About* is short, it is the only one of the four whose name is not also the name of a thing on the
-     * screen, and there is no icon that means "what this app is" without being guessed at. So the row is
-     * three icons and a word — deliberately, and on the owner's instruction to leave this one alone.
-     */
-    About(R.string.settings_tab_about, icon = null),
-    ;
-
-    /** Every icon still carries its name for TalkBack — see the `Tab` below. */
-    val hasIcon: Boolean get() = icon != null
-}
 
 /**
  * PRODUCT_SPEC SET-002 / USER-001 — what the Server tab needs beyond [SettingsUiState].
