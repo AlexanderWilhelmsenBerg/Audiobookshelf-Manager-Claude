@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.service.quicksettings.TileService
 import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.domain.repository.PlaybackOpenOwner
@@ -74,6 +75,9 @@ internal object SystemActionIntents {
         .build()
 
     fun decode(intent: Intent, packageName: String): BookWaveAction? {
+        if (intent.action == TileService.ACTION_QS_TILE_PREFERENCES) {
+            return BookWaveAction.Command.OpenSleepSettings
+        }
         if (intent.action != Intent.ACTION_VIEW) return null
         intent.data?.let { return decodeUri(it, packageName) }
         return when (intent.getStringExtra(ASSISTANT_FEATURE)) {

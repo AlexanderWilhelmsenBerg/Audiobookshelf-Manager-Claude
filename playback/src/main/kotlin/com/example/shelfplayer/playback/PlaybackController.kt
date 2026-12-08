@@ -794,6 +794,7 @@ internal fun Player.playbackUiState(
         // thing left is to tell the listener and offer the button.
         hasFailed = playerError != null,
         ownerProfileId = item?.let(MediaItems::ownerOf),
+        playWhenReady = playWhenReady && playerError == null && playbackState != Player.STATE_ENDED,
     )
 }
 
@@ -828,6 +829,8 @@ data class PlaybackUiState(
     val hasFailed: Boolean = false,
     /** Captured by Media3 when the queue opened; external displays must never infer it from selection. */
     val ownerProfileId: ProfileId? = null,
+    /** The user's current transport choice, including while Media3 is buffering. */
+    val playWhenReady: Boolean = isPlaying,
 ) {
     /** Fraction in `0.0..1.0`; `0` when the duration is not known yet rather than a division by zero. */
     val fractionComplete: Float
