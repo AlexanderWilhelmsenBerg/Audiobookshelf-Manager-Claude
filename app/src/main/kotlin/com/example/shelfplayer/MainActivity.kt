@@ -42,6 +42,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.navigation.compose.rememberNavController
 import com.example.shelfplayer.core.designsystem.theme.ShelfPlayerTheme
 import com.example.shelfplayer.core.model.settings.BackgroundTheme
 import com.example.shelfplayer.feature.browse.LocalAuthorUrls
@@ -76,7 +77,11 @@ import com.example.shelfplayer.feature.player.sharedPlayerCover
 import com.example.shelfplayer.feature.settings.resolvedColor
 import com.example.shelfplayer.navigation.ShelfDestinations
 import com.example.shelfplayer.navigation.ShelfPlayerNavHost
+import com.example.shelfplayer.navigation.SystemActionNavigationEffect
 import com.example.shelfplayer.playback.PlaybackController
+import com.example.shelfplayer.systemactions.BookWaveShortcuts
+import com.example.shelfplayer.systemactions.SystemActionPolicy
+import com.example.shelfplayer.systemactions.SystemNavigation
 import com.example.shelfplayer.ui.LocalSharedCoverAnimationEnabled
 import com.example.shelfplayer.ui.LocalShelfCardAppearance
 import com.example.shelfplayer.ui.glass.BackdropArtwork
@@ -111,6 +116,12 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var playbackController: PlaybackController
+
+    @Inject internal lateinit var systemNavigation: SystemNavigation
+
+    @Inject internal lateinit var systemActionPolicy: SystemActionPolicy
+
+    @Inject internal lateinit var bookWaveShortcuts: BookWaveShortcuts
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -169,6 +180,8 @@ class MainActivity : ComponentActivity() {
                                 flatBackdrop = flatBackdrop,
                                 backgroundTheme = background,
                                 openDownloadsRequest = downloadsRequest,
+                                systemNavigation = systemNavigation,
+                                systemActionPolicy = systemActionPolicy,
                             )
                         }
                     }
@@ -181,6 +194,11 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         consumeDownloadsNavigation(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        bookWaveShortcuts.publish()
     }
 
     private fun consumeDownloadsNavigation(intent: Intent?) {
@@ -255,6 +273,8 @@ private fun ShelfPlayerContent(
     /** PRODUCT_SPEC SET-002 — the chosen bundled pack, whose artwork becomes the backdrop. */
     backgroundTheme: BackgroundTheme?,
     openDownloadsRequest: Int,
+    systemNavigation: SystemNavigation,
+    systemActionPolicy: SystemActionPolicy,
     playerViewModel: PlayerViewModel = hiltViewModel(),
     lockViewModel: LockViewModel = hiltViewModel(),
 ) {
@@ -304,6 +324,15 @@ private fun ShelfPlayerContent(
     var isSpeedSheetOpen by remember { mutableStateOf(false) }
     var isHistorySheetOpen by remember { mutableStateOf(false) }
     var isBookmarkSheetOpen by remember { mutableStateOf(false) }
+    val navController = rememberNavController()
+    SystemActionNavigationEffect(
+        navigation = systemNavigation,
+        policy = systemActionPolicy,
+        signedIn = startDestination == ShelfDestinations.HOME,
+        navController = navController,
+        openPlayer = playerViewModel::onExpand,
+        openHistory = { isHistorySheetOpen = true },
+    )
     val isPlayerModalOpen = isAnyPlayerModalOpen(
         isTimerSheetOpen = isTimerSheetOpen,
         isChapterSheetOpen = isChapterSheetOpen,
@@ -388,6 +417,7 @@ private fun ShelfPlayerContent(
                     playbackMessage = playbackMessage,
                     onPlaybackMessageShown = playerViewModel::onMessageShown,
                     openDownloadsRequest = openDownloadsRequest,
+                    navController = navController,
                     modifier = Modifier
                         .fillMaxSize()
                         .hazeSource(state = hazeState),

@@ -17,6 +17,17 @@
   English does.
 -->
 <resources>
+    <string name="system_actions_continue">Fortsett å lytte</string>
+    <string name="system_actions_player">Åpne spilleren</string>
+    <string name="system_actions_search">Søk etter bøker</string>
+    <string name="system_actions_downloads">Nedlastinger</string>
+    <string name="system_actions_library">Bibliotek</string>
+    <string name="system_actions_automation">Tillat eksterne avspillingshandlinger</string>
+    <string name="system_actions_automation_help">Tillat at automatiseringsapper styrer avspilling når profilen er låst opp.</string>
+    <string name="system_actions_unlock">Lås opp enheten og BookWave-profilen for å bruke denne handlingen.</string>
+    <string name="system_actions_disabled">Eksterne avspillingshandlinger er slått av for denne profilen.</string>
+    <string name="system_actions_unavailable">Denne BookWave-handlingen er ikke tilgjengelig.</string>
+    <string name="system_actions_failed">BookWave kunne ikke fullføre handlingen.</string>
     <string name="home_title">Alle biblioteker</string>
     <string name="home_account">%1$s, %2$s er logget inn</string>
     <string name="home_account_reauthenticate">%1$s, %2$s må logge inn igjen</string>

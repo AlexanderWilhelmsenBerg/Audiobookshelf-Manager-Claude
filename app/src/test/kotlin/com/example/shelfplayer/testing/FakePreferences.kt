@@ -9,6 +9,7 @@ import com.example.shelfplayer.core.model.settings.ProfilePreferences
 import com.example.shelfplayer.domain.repository.PreferencesRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 
 /**
@@ -26,6 +27,16 @@ internal class FakePreferences(initial: ProfilePreferences = ProfilePreferences.
 
     private val state = MutableStateFlow(initial)
     private val childModes = MutableStateFlow(emptyMap<ProfileId, ChildModeSettings>())
+    private val externalActions = MutableStateFlow(emptyMap<ProfileId, Boolean>())
+
+    override fun observeExternalPlaybackActions(profileId: ProfileId): Flow<Boolean> =
+        externalActions.map { it[profileId] == true }
+
+    override suspend fun setExternalPlaybackActions(profileId: ProfileId, enabled: Boolean): AppResult<Unit> {
+        if (refuseWrites) return AppResult.Failure(AppError.Storage(summary = "The store is unwritable."))
+        externalActions.update { it + (profileId to enabled) }
+        return AppResult.Success(Unit)
+    }
 
     /** Makes every write fail, which is how "the chip does not move" gets a test. */
     var refuseWrites: Boolean = false
@@ -59,6 +70,7 @@ internal class FakePreferences(initial: ProfilePreferences = ProfilePreferences.
     override suspend fun forget(profileId: ProfileId): AppResult<Unit> {
         forgotten += profileId
         childModes.update { it - profileId }
+        externalActions.update { it - profileId }
         return AppResult.Success(Unit)
     }
 

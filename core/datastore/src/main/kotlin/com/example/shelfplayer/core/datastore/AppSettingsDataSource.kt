@@ -163,6 +163,14 @@ class AppSettingsDataSource @Inject constructor(
         }
         .distinctUntilChanged()
 
+    fun observeExternalPlaybackActions(profileId: ProfileId): Flow<Boolean> =
+        settings.map { it.profileSettingsMap[profileId.value]?.externalPlaybackActionsEnabled == true }
+            .distinctUntilChanged()
+
+    suspend fun setExternalPlaybackActions(profileId: ProfileId, enabled: Boolean) {
+        updateProfile(profileId) { it.setExternalPlaybackActionsEnabled(enabled) }
+    }
+
     suspend fun updateChildMode(profileId: ProfileId, update: (ChildModeSettings) -> ChildModeSettings) {
         updateProfile(profileId) { profile ->
             val existing = profile.childMode

@@ -29,6 +29,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -87,6 +88,8 @@ fun SettingsRoute(
     // AUTH-005 — its own ViewModel for the same reason: `MainActivity` reads the lock to decide
     // whether to draw the app at all, so this screen is its writer rather than its owner.
     lockViewModel: ProfileLockViewModel = hiltViewModel(),
+    openPlayback: Boolean = false,
+    onOpenPlaybackHandled: () -> Unit = {},
 ) {
     val garminViewModel: GarminDeviceViewModel = hiltViewModel()
     val watch by garminViewModel.state.collectAsStateWithLifecycle()
@@ -201,6 +204,9 @@ fun SettingsRoute(
         onNavigateUp = onNavigateUp,
         modifier = modifier,
         appUpdate = { AppUpdateRow() },
+        externalActions = { ExternalPlaybackActionsSetting() },
+        openPlayback = openPlayback,
+        onOpenPlaybackHandled = onOpenPlaybackHandled,
     )
 }
 
@@ -223,8 +229,17 @@ fun SettingsScreen(
     // render without a ViewModel (PRODUCT_SPEC 16.4).
     recovery: RecoveryTestInputs = RecoveryTestInputs(),
     appUpdate: @Composable () -> Unit = {},
+    externalActions: @Composable () -> Unit = {},
+    openPlayback: Boolean = false,
+    onOpenPlaybackHandled: () -> Unit = {},
 ) {
     val pagerState = rememberPagerState(pageCount = { SettingsTab.entries.size })
+    LaunchedEffect(openPlayback) {
+        if (openPlayback) {
+            pagerState.requestScrollToPage(SettingsTab.Playback.ordinal)
+            onOpenPlaybackHandled()
+        }
+    }
     val selectCategory: (Int) -> Unit = { page -> pagerState.requestScrollToPage(page) }
     val wide = windowWidth().hasRoomForTwoPanes
     // Read here rather than in the tab: a `LazyListScope` builder is not a composable, and the swatches
@@ -343,6 +358,7 @@ fun SettingsScreen(
                                 actions = sleepScheduleActions,
                             )
                             devicesSection(devices)
+                            item(key = "external-playback-actions") { externalActions() }
                         }
 
                         SettingsTab.Server -> {

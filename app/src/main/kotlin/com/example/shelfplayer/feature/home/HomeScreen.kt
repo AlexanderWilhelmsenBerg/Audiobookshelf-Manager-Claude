@@ -146,12 +146,20 @@ fun HomeRoute(
     onPlaybackMessageShown: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: HomeViewModel = hiltViewModel(),
+    openSearch: Boolean = false,
+    onSearchRequestHandled: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
     // PRODUCT_SPEC LIB-001 — a profile that has never synced gets one attempt without being asked. Keyed
     // on the profile so switching accounts gives the new one its chance too.
     LaunchedEffect(uiState.profile?.id) { viewModel.onVisible() }
+    LaunchedEffect(openSearch) {
+        if (openSearch) {
+            viewModel.onSearchRequested()
+            onSearchRequestHandled()
+        }
+    }
 
     HomeScreen(
         uiState = uiState,

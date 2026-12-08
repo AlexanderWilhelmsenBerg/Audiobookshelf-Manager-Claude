@@ -465,6 +465,10 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    fun onSearchRequested() {
+        controls.update { it.copy(isSearching = true) }
+    }
+
     /** Switching axis drops the focus: an author picked on the Authors axis is not a filter on Genres. */
     fun onAxisChanged(axis: HomeAxis) {
         controls.update { it.copy(axis = axis, focus = null) }
