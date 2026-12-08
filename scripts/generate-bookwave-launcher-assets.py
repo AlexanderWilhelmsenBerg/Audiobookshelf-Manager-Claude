@@ -114,18 +114,6 @@ def main() -> None:
         if args.store_icon.stat().st_size > 1024 * 1024:
             raise ValueError("The Google Play listing icon exceeds 1 MiB")
 
-    cropped = source.crop(source.getchannel("A").getbbox())
-    header_canvas = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
-    header_scale = min(230 / cropped.width, 230 / cropped.height)
-    header = cropped.resize(
-        (round(cropped.width * header_scale), round(cropped.height * header_scale)),
-        Image.Resampling.LANCZOS,
-    )
-    header_canvas.alpha_composite(header, ((256 - header.width) // 2, (256 - header.height) // 2))
-    header_path = args.resource_root / "drawable-nodpi" / "bookwave_logo_header.webp"
-    header_path.parent.mkdir(parents=True, exist_ok=True)
-    header_canvas.save(header_path, format="WEBP", lossless=True, method=6)
-
     for density, pixels_per_dp in DENSITIES.items():
         directory = args.resource_root / f"mipmap-{density}"
         directory.mkdir(parents=True, exist_ok=True)
