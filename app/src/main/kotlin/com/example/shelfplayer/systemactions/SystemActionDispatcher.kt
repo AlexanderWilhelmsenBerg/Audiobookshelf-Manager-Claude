@@ -42,11 +42,25 @@ internal class SystemActionDispatcher @Inject constructor(
             policy.denial(owner, needsOptIn)?.let { return@withLock it }
             val request = AuthorizedAction(owner) { policy.denial(owner, needsOptIn) == null }
             when (action) {
-                is BookWaveAction.StartSleepTimer -> startTimer(request, action)
+                is BookWaveAction.StartSleepTimer -> setTimer(
+                    request,
+                    liveBook(request),
+                    SleepTimerMode.Fixed(action.duration),
+                )
+
                 is Command -> if (action.changesPlayback) transport(request, action) else navigation(request, action)
             }
         }
     }
+
+    /** PLAY-008. Recheck the profile that owned the widget pop-up when it opened. */
+    suspend fun setWidgetSleepTimer(owner: PlaybackOpenOwner, mode: SleepTimerMode?): SystemActionResult =
+        serial.withLock {
+            policy.denial(owner)?.let { return@withLock it }
+            if (mode == null && !timer.state.value.isActive) return@withLock SystemActionResult.Completed
+            val request = AuthorizedAction(owner) { policy.denial(owner) == null }
+            setTimer(request, liveBook(request), mode)
+        }
 
     private suspend fun transport(request: AuthorizedAction, command: Command): SystemActionResult {
         val live = liveBook(request)
@@ -62,7 +76,7 @@ internal class SystemActionDispatcher @Inject constructor(
 
             Command.SkipBack, Command.SkipForward -> skip(request, live, command == Command.SkipBack)
 
-            Command.CancelSleepTimer -> cancelTimer(request, live)
+            Command.CancelSleepTimer -> setTimer(request, live, null)
 
             Command.OpenCurrentBook, Command.OpenPlayer, Command.OpenLibrary, Command.OpenSearch, Command.OpenDownloads,
             Command.OpenHistory, Command.OpenSleepSettings, Command.OpenSleepTimer,
@@ -87,18 +101,15 @@ internal class SystemActionDispatcher @Inject constructor(
         return control(request, book, ExistingPlaybackAction.Skip(if (back) -intervals.back else intervals.forward))
     }
 
-    private suspend fun cancelTimer(request: AuthorizedAction, live: LibraryItemId?): SystemActionResult {
+    private suspend fun setTimer(
+        request: AuthorizedAction,
+        live: LibraryItemId?,
+        mode: SleepTimerMode?,
+    ): SystemActionResult {
         if (live == null || !request.allowed()) return SystemActionResult.Unavailable
+        if (mode != null) return timer.start(mode).actionResult()
         timer.cancel()
         return SystemActionResult.Completed
-    }
-
-    private suspend fun startTimer(
-        request: AuthorizedAction,
-        action: BookWaveAction.StartSleepTimer,
-    ): SystemActionResult {
-        if (liveBook(request) == null || !request.allowed()) return SystemActionResult.Unavailable
-        return timer.start(SleepTimerMode.Fixed(action.duration)).actionResult()
     }
 
     private suspend fun navigation(request: AuthorizedAction, command: Command): SystemActionResult {

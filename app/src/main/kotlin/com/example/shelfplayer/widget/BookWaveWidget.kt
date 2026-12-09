@@ -140,7 +140,7 @@ private fun FullBookWidget(book: WidgetPlayback.BookCard, openApp: Intent, modif
             Spacer(GlanceModifier.width(12.dp))
             WidgetTransport(book)
             Spacer(GlanceModifier.width(12.dp))
-            val timer = SystemActionIntents.trusted(context, Command.OpenSleepTimer, book.profileId)
+            val timer = WidgetSleepTimerActivity.intent(context, book.profileId)
             WidgetIcon(R.drawable.ic_widget_sleep, R.string.sleep_timer_title, timer)
         }
     }
