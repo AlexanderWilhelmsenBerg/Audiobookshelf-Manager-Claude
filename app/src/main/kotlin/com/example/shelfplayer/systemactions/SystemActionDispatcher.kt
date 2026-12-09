@@ -53,17 +53,9 @@ internal class SystemActionDispatcher @Inject constructor(
         return when (command) {
             Command.ContinueListening -> playRemembered(request, live)
 
-            Command.Play -> if (live == null) {
-                playRemembered(request, null)
-            } else {
-                control(request, live, ExistingPlaybackAction.Play)
-            }
+            Command.Play -> playCurrentOrRemembered(request, live, ExistingPlaybackAction.Play)
 
-            Command.TogglePlayback -> if (live == null) {
-                playRemembered(request, null)
-            } else {
-                control(request, live, ExistingPlaybackAction.Toggle)
-            }
+            Command.TogglePlayback -> playCurrentOrRemembered(request, live, ExistingPlaybackAction.Toggle)
 
             Command.Pause -> live?.let { control(request, it, ExistingPlaybackAction.Pause) }
                 ?: SystemActionResult.Unavailable
@@ -73,10 +65,16 @@ internal class SystemActionDispatcher @Inject constructor(
             Command.CancelSleepTimer -> cancelTimer(request, live)
 
             Command.OpenCurrentBook, Command.OpenPlayer, Command.OpenLibrary, Command.OpenSearch, Command.OpenDownloads,
-            Command.OpenHistory, Command.OpenSleepSettings,
+            Command.OpenHistory, Command.OpenSleepSettings, Command.OpenSleepTimer,
             -> SystemActionResult.Unavailable
         }
     }
+
+    private suspend fun playCurrentOrRemembered(
+        request: AuthorizedAction,
+        live: LibraryItemId?,
+        action: ExistingPlaybackAction,
+    ): SystemActionResult = if (live == null) playRemembered(request, null) else control(request, live, action)
 
     private suspend fun playRemembered(request: AuthorizedAction, live: LibraryItemId?): SystemActionResult {
         val book = remembered.rememberedBook(request.owner.profileId) ?: return SystemActionResult.Unavailable
@@ -119,9 +117,8 @@ internal class SystemActionDispatcher @Inject constructor(
         return SystemActionResult.Navigate(command, request.owner, book)
     }
 
-    private suspend fun liveBook(request: AuthorizedAction): LibraryItemId? = playback.system.existingPlayback()
-        .takeIf { it.ownerProfileId == request.owner.profileId }
-        ?.bookId
+    private suspend fun liveBook(request: AuthorizedAction): LibraryItemId? =
+        playback.system.existingPlayback().loadedBookFor(request.owner.profileId)
 
     private suspend fun start(request: AuthorizedAction, book: LibraryItemId): SystemActionResult =
         playback.system.open(book, request.owner, startPlaying = true, request.allowed).actionResult()
@@ -141,8 +138,10 @@ internal class SystemActionDispatcher @Inject constructor(
         is AppResult.Failure -> SystemActionResult.Failed
     }
 
-    private fun BookWaveAction.requiresExternalOptIn(): Boolean =
-        this !is Command || changesPlayback || opensLivePlayer()
+    private fun BookWaveAction.requiresExternalOptIn(): Boolean = when (this) {
+        Command.OpenSleepTimer, is BookWaveAction.StartSleepTimer -> true
+        is Command -> changesPlayback || opensLivePlayer()
+    }
 
     private fun Command.opensLivePlayer(): Boolean = this == Command.OpenPlayer || this == Command.OpenHistory
 }

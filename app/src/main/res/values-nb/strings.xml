@@ -18,12 +18,13 @@
 -->
 <resources>
     <string name="tile_bookwave_action">BookWave, %1$s</string>
-    <string name="tile_play">Spill av lydbok</string>
+    <string name="tile_action_progress">%1$s · %2$s</string>
     <string name="tile_locked">Lås opp BookWave</string>
     <string name="widget_description">Se og fortsett med lydboken på denne enheten.</string>
     <string name="widget_private">Åpne BookWave for denne profilen</string>
     <string name="widget_no_book">Ingen lagret lydbok</string>
     <string name="widget_pause">Sett lydboken på pause</string>
+    <string name="widget_open_app">Åpne BookWave</string>
     <string name="system_actions_continue">Fortsett å lytte</string>
     <string name="system_actions_player">Åpne spilleren</string>
     <string name="system_actions_search">Søk etter bøker</string>

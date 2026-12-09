@@ -311,7 +311,7 @@ Use `org.homebord.bookwave` for release and `org.homebord.bookwave.debug` for de
 
 Available commands are `continue`, `play`, `pause`, `toggle`, `skip-forward`, `skip-back`,
 `start-sleep-timer/<minutes>` (1–120), `cancel-sleep-timer`, `open-current-book`, `open-player`,
-`open-library`, `open-search`, `open-downloads`, `open-history`, and `open-sleep-settings`.
+`open-library`, `open-search`, `open-downloads`, `open-history`, `open-sleep-settings`, and `open-sleep-timer`.
 Assistant's open-app-feature capability accepts Library, Search and Downloads. Launcher shortcuts are
 generic and pin through the Android launcher.
 
@@ -319,15 +319,22 @@ Enable **Settings → Playback → Allow external playback actions** on the inte
 sending an external playback command. Unlock the device and BookWave profile first. Android may
 defer an automation app's activity launch until the user interacts with it. BookWave obtains the
 book and profile internally and rejects unknown commands, media IDs and URI arguments.
+Play and Toggle use the active profile's playable Media3 item before falling back to its locally
+remembered book. A Media3 resume placeholder is a browse card, so these actions load the remembered
+book through the normal playback path when that is the only item held by the session.
 
-BW-WIDGET-01 renders one responsive Home-screen widget from the authorized current or remembered
-book and its stored progress. The launcher retains rendered widgets after a process dies, so
-passcode-protected profiles render a generic widget with an app entry point. Widget actions are
-explicit app-owned intents and read current authorization again when invoked.
+BW-WIDGET-01 renders a responsive Home-screen widget from the authorized current or remembered
+book. The full layout places the cover beside title, author and series, then shows the stored checkpoint
+as a bar with elapsed time, percentage and remaining time. Its three icons open BookWave, control the
+book's playback and open the existing sleep timer sheet. The launcher retains rendered widgets after
+a process dies, so passcode-protected profiles show the generic app entry point. Book actions recheck
+authorization when invoked.
 
-BW-QS-01 adds the BookWave Quick Settings tile. It displays generic Continue, Play, Pause or
-unavailable state, delegates a tap to the shared Toggle action and opens Playback settings on
-long press. Android prompts for device unlock when needed.
+BW-QS-01 adds the system-sized BookWave Quick Settings tile. It delegates its tap to the shared Toggle
+action and opens Playback settings on long press. The tile uses a playable Media3 queue's percentage
+or the remembered book's stored percentage when there is no loaded audiobook. The percentage is
+omitted for protected profiles and when the tile renders on a locked device. Android prompts for
+device unlock when needed and controls tile dimensions and subtitle visibility.
 
 They may display a projection of durable BookWave state; they do not own:
 

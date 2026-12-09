@@ -21,12 +21,15 @@ internal fun SystemActionNavigationEffect(
     navController: NavHostController,
     openPlayer: () -> Unit,
     openHistory: () -> Unit,
+    openSleepTimer: () -> Unit,
 ) {
     val current by navigation.pending.collectAsStateWithLifecycle()
     LaunchedEffect(current, signedIn) {
         val request = current ?: return@LaunchedEffect
         val allowed = signedIn && policy.denial(request.owner) == null
-        if (navigation.consume(request) && allowed) navController.navigateSystemAction(request, openPlayer, openHistory)
+        if (navigation.consume(request) && allowed) {
+            navController.navigateSystemAction(request, openPlayer, openHistory, openSleepTimer)
+        }
     }
 }
 
@@ -34,6 +37,7 @@ private fun NavHostController.navigateSystemAction(
     request: SystemActionResult.Navigate,
     openPlayer: () -> Unit,
     openHistory: () -> Unit,
+    openSleepTimer: () -> Unit,
 ) {
     when (request.command) {
         Command.OpenLibrary, Command.OpenSearch -> {
@@ -58,6 +62,8 @@ private fun NavHostController.navigateSystemAction(
         Command.OpenPlayer -> openPlayer()
 
         Command.OpenHistory -> if (request.bookId != null) openHistory() else Unit
+
+        Command.OpenSleepTimer -> openSleepTimer()
 
         Command.ContinueListening, Command.Play, Command.Pause, Command.TogglePlayback, Command.SkipForward,
         Command.SkipBack, Command.CancelSleepTimer,

@@ -332,6 +332,7 @@ private fun ShelfPlayerContent(
         navController = navController,
         openPlayer = playerViewModel::onExpand,
         openHistory = { isHistorySheetOpen = true },
+        openSleepTimer = { isTimerSheetOpen = true },
     )
     val isPlayerModalOpen = isAnyPlayerModalOpen(
         isTimerSheetOpen = isTimerSheetOpen,
