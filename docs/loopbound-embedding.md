@@ -55,6 +55,7 @@ The manually dispatched **Build APK** workflow can also embed Loopbound without 
 The workflow exposes:
 
 - `delivery` — select `loopbound-test` to embed the game in an APK for manual installation;
+- `build_loopbound_test` — enabled by default for update builds and queues a separate test APK;
 - `loopbound_ref` — the Loopbound branch, tag or commit to resolve, defaulting to `main`.
 
 Embedding requires the BookWave repository secret `LOOPBOUND_READ_TOKEN`. It must be a **fine-grained personal access token restricted to `AlexanderWilhelmsenBerg/Loopbound` with only `Contents: Read`**. Do not give it write, administration or BookWave permissions, and never paste its value into repository files, build logs or chat.
@@ -70,7 +71,7 @@ The private build and BookWave build are deliberately separate jobs:
 
 This separation matters because the Build APK workflow may compile a selected BookWave PR. Private Loopbound credentials and source must not be exposed to code from that selected BookWave revision merely because both are needed to produce one final APK.
 
-The `update` delivery publishes the signed APK to the public in-app feed and excludes the Loopbound bundle. That delivery and ordinary CI require no Loopbound credential.
+The `update` delivery publishes the signed APK to the public in-app feed and excludes the Loopbound bundle. Its separate test run uses the same BookWave source and links its download from the update run summary. The public build and ordinary CI can complete independently of the Loopbound build.
 
 ## How Loopbound updates in BookWave
 

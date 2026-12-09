@@ -7,8 +7,9 @@ Only two user-facing workflow files are maintained in `.github/workflows/`:
   source branch and package variant separately. Verified PR handoffs publish to the debug feed.
 
 PR CI packages an APK when a manual Standard or Intensive run requests a debug update and passes.
-Signing stays in its separately permissioned workflow. For manual installation with Loopbound,
-choose the **loopbound-test** delivery in Build APK. See [APK delivery](release.md#publishing-in-app-updates).
+Signing stays in its separately permissioned workflow. Update builds queue a separate signed
+Loopbound test APK by default and link it in the summary. For just the test artifact, choose the
+**loopbound-test** delivery in Build APK. See [APK delivery](release.md#publishing-in-app-updates).
 
 ## Supporting jobs within CI
 

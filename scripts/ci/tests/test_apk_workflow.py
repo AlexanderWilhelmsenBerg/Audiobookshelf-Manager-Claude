@@ -70,8 +70,10 @@ def resolve_apk(**env):
                 "GITHUB_REPOSITORY": "example/bookwave",
                 "GITHUB_OUTPUT": output.as_posix(),
                 "MANUAL_SOURCE_BRANCH": "",
+                "EXPECTED_SOURCE_SHA": "",
                 "MANUAL_VARIANT": input_default("variant"),
                 "MANUAL_DELIVERY": input_default("delivery"),
+                "MANUAL_BUILD_LOOPBOUND_TEST": input_default("build_loopbound_test"),
                 **env,
             },
             text=True,
@@ -124,14 +126,21 @@ def publish_apk(variant, *, change_release=None, existing=False):
 
 
 class ApkWorkflowTest(unittest.TestCase):
-    def test_default_manual_build_publishes_after_verification_without_loopbound(self):
+    def test_default_manual_build_publishes_and_queues_a_separate_loopbound_test(self):
         for variant in ("debug", "release"):
             with self.subTest(variant=variant):
                 result, settings = resolve_apk(MANUAL_VARIANT=variant)
                 self.assertEqual(0, result.returncode, result.stderr or result.stdout)
                 self.assertEqual("true", settings["publish_update"])
                 self.assertEqual("false", settings["include_loopbound"])
+                self.assertEqual("true", settings["queue_loopbound_test"])
                 self.assertEqual(variant, settings["variant"])
+
+    def test_manual_update_can_turn_off_the_additional_test_build(self):
+        result, settings = resolve_apk(MANUAL_BUILD_LOOPBOUND_TEST="false")
+        self.assertEqual(0, result.returncode, result.stderr or result.stdout)
+        self.assertEqual("true", settings["publish_update"])
+        self.assertEqual("false", settings["queue_loopbound_test"])
 
     def test_blank_delivery_defaults_to_public_update(self):
         result, settings = resolve_apk(MANUAL_DELIVERY="")
@@ -144,6 +153,16 @@ class ApkWorkflowTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr or result.stdout)
         self.assertEqual("false", settings["publish_update"])
         self.assertEqual("true", settings["include_loopbound"])
+        self.assertEqual("false", settings["queue_loopbound_test"])
+
+    def test_automated_test_build_rejects_a_branch_that_moved(self):
+        result, settings = resolve_apk(
+            MANUAL_DELIVERY="loopbound-test", MANUAL_SOURCE_BRANCH="feature/reader",
+            BRANCH_SHA="a" * 40, EXPECTED_SOURCE_SHA=SHA,
+        )
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("BookWave source moved after the handoff", result.stdout)
+        self.assertEqual({}, settings)
 
     def test_stable_public_updates_require_main(self):
         result, _ = resolve_apk(MANUAL_VARIANT="release", MANUAL_SOURCE_BRANCH="feature")
@@ -174,6 +193,7 @@ class ApkWorkflowTest(unittest.TestCase):
         self.assertEqual("debug", settings["variant"])
         self.assertEqual("true", settings["publish_update"])
         self.assertEqual("false", settings["include_loopbound"])
+        self.assertEqual("true", settings["queue_loopbound_test"])
         self.assertEqual(SHA, settings["sha"])
 
     def test_legacy_artifact_handoff_cannot_publish(self):
@@ -184,6 +204,41 @@ class ApkWorkflowTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr or result.stdout)
         self.assertEqual("false", settings["publish_update"])
         self.assertEqual("true", settings["include_loopbound"])
+        self.assertEqual("false", settings["queue_loopbound_test"])
+
+    def test_separate_test_dispatch_preserves_both_refs_and_links_the_run(self):
+        url = "https://github.com/example/bookwave/actions/runs/42"
+        mock = f"gh() {{ cat > request.json; printf '%s\\n' '{url}'; }}\n"
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)
+            result = subprocess.run(
+                ["bash", "-c", mock + step_script("Dispatch Loopbound test build")],
+                cwd=work,
+                env={
+                    **os.environ,
+                    "GITHUB_REPOSITORY": "example/bookwave",
+                    "GITHUB_STEP_SUMMARY": "summary.md",
+                    "SOURCE_BRANCH": "feature/reader",
+                    "SOURCE_SHA": SHA,
+                    "VARIANT": "debug",
+                    "LOOPBOUND_REF": "act1-earned-magic",
+                },
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(0, result.returncode, result.stderr or result.stdout)
+            request = json.loads((path / "request.json").read_text())
+            self.assertEqual("main", request["ref"])
+            self.assertTrue(request["return_run_details"])
+            self.assertEqual({
+                "source_branch": "feature/reader",
+                "expected_source_sha": SHA,
+                "variant": "debug",
+                "delivery": "loopbound-test",
+                "build_loopbound_test": False,
+                "loopbound_ref": "act1-earned-magic",
+            }, request["inputs"])
+            self.assertIn(url, (path / "summary.md").read_text())
 
     def test_verified_fork_or_stale_source_cannot_publish(self):
         for invalid in ({"CROSS_REPO": "true"}, {"PR_SHA": "0" * 40}):

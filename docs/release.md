@@ -414,8 +414,10 @@ This uses the current publishing workflow even when the source branch predates i
 
 Every update build verifies the source, package, version code, and signing certificate, and checks
 the published release metadata and asset digest before reporting success. Runs keep independent
-version codes and finish independently. The signed Loopbound test APK is available as a workflow
-artifact for manual installation. Public updates exclude the Loopbound bundle.
+version codes and finish independently. Build APK also queues a signed Loopbound test APK by
+default. Follow the link in the run summary to download it for manual installation. Turn off
+`build_loopbound_test` for a manual update without the extra test build. Public updates exclude the
+Loopbound bundle.
 
 The first APK with the updater is installed normally. Then open **Settings → About → Check for
 updates** and choose **Download update** followed by **Install update**. Android can ask you to
