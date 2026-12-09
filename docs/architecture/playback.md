@@ -320,6 +320,11 @@ sending an external playback command. Unlock the device and BookWave profile fir
 defer an automation app's activity launch until the user interacts with it. BookWave obtains the
 book and profile internally and rejects unknown commands, media IDs and URI arguments.
 
+BW-WIDGET-01 renders one responsive Home-screen widget from the authorized current or remembered
+book and its stored progress. The launcher retains rendered widgets after a process dies, so
+passcode-protected profiles render a generic widget with an app entry point. Widget actions are
+explicit app-owned intents and read current authorization again when invoked.
+
 They may display a projection of durable BookWave state; they do not own:
 
 - remembered-book selection;

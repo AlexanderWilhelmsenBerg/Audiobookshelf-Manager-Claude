@@ -145,6 +145,13 @@
             android:excludeFromRecents="true"
             android:theme="@style/Theme.ShelfPlayer.SystemAction" />
 
+        <receiver android:name=".widget.BookWaveWidgetReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/bookwave_widget" />
+        </receiver>
+
         <activity
             android:name=".systemactions.ExternalBookWaveActionActivity"
             android:exported="true"

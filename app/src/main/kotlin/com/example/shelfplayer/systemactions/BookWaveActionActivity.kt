@@ -41,7 +41,10 @@ internal abstract class BookWaveActionActivity : ComponentActivity() {
         handled = true
         lifecycleScope.launch {
             val action = runCatching { SystemActionIntents.decode(intent, packageName) }.getOrNull()
-            if (action != null) deliver(actions.run(action, external))
+            if (action != null) {
+                val expected = if (external) null else SystemActionIntents.expectedProfile(intent)
+                deliver(actions.run(action, external, expected))
+            }
             finish()
         }
     }

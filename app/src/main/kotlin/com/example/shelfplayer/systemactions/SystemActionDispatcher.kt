@@ -2,6 +2,7 @@ package com.example.shelfplayer.systemactions
 
 import com.example.shelfplayer.core.model.AppResult
 import com.example.shelfplayer.core.model.LibraryItemId
+import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.playback.SleepTimerMode
 import com.example.shelfplayer.domain.repository.LibraryRepository
 import com.example.shelfplayer.domain.repository.PlaybackOpenOwner
@@ -29,8 +30,13 @@ internal class SystemActionDispatcher @Inject constructor(
 ) {
     private val serial = Mutex()
 
-    suspend fun run(action: BookWaveAction, external: Boolean = false): SystemActionResult {
+    suspend fun run(
+        action: BookWaveAction,
+        external: Boolean = false,
+        expectedProfile: ProfileId? = null,
+    ): SystemActionResult {
         val owner = policy.owner() ?: return SystemActionResult.Unavailable
+        if (expectedProfile != null && owner.profileId != expectedProfile) return SystemActionResult.Unavailable
         val needsOptIn = external && action.requiresExternalOptIn()
         return serial.withLock {
             policy.denial(owner, needsOptIn)?.let { return@withLock it }

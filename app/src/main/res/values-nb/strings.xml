@@ -17,6 +17,10 @@
   English does.
 -->
 <resources>
+    <string name="widget_description">Se og fortsett med lydboken på denne enheten.</string>
+    <string name="widget_private">Åpne BookWave for denne profilen</string>
+    <string name="widget_no_book">Ingen lagret lydbok</string>
+    <string name="widget_pause">Sett lydboken på pause</string>
     <string name="system_actions_continue">Fortsett å lytte</string>
     <string name="system_actions_player">Åpne spilleren</string>
     <string name="system_actions_search">Søk etter bøker</string>
