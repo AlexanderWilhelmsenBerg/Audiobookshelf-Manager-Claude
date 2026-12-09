@@ -3,9 +3,12 @@
 Only two user-facing workflow files are maintained in `.github/workflows/`:
 
 - **CI · Verification** (`pull-request.yml`): Quick/Standard/Intensive checks and main branch gates.
-- **Build APK** (`apk.yml`): manual signed debug/release APKs and an explicitly requested, verified-PR APK handoff.
+- **Build APK** (`apk.yml`): publishes signed updates from the trusted `main` workflow. Choose the
+  source branch and package variant separately. Verified PR handoffs publish to the debug feed.
 
-PR CI does not package an APK automatically. APK signing stays in its separately permissioned workflow.
+PR CI packages an APK when a manual Standard or Intensive run requests a debug update and passes.
+Signing stays in its separately permissioned workflow. For manual installation with Loopbound,
+choose the **loopbound-test** delivery in Build APK. See [APK delivery](release.md#publishing-in-app-updates).
 
 ## Supporting jobs within CI
 

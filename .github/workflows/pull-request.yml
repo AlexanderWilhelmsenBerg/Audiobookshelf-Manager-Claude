@@ -16,7 +16,7 @@ run-name: "CI · ${{ github.event_name == 'pull_request' && format('PR #{0}', gi
 # - Quick remains available as a manual smoke test;
 # - Standard keeps the complete verifyDebug evidence without packaging an APK;
 # - --rerun-tasks follows build/classpath changes, not workflow-only edits;
-# - an optional debug APK is dispatched through the dedicated trusted Build APK workflow only after Standard/Intensive passes.
+# - an optional debug update is dispatched through the trusted Build APK workflow after Standard/Intensive passes.
 
 on:
   pull_request:
@@ -42,7 +42,7 @@ on:
         type: boolean
         default: true
       build_apk:
-        description: 'Build and upload a debug APK only after Standard/Intensive checks pass'
+        description: 'Publish a signed debug in-app update after Standard/Intensive checks pass'
         type: boolean
         default: false
       force_rerun:
@@ -862,7 +862,7 @@ jobs:
               done
 
   dispatch-apk:
-    name: Dispatch verified debug APK
+    name: Dispatch verified debug update
     if: ${{ github.event_name == 'workflow_dispatch' && needs.identity.outputs.build_apk == 'true' && needs.identity.outputs.depth != 'quick' && needs.verify.result == 'success' }}
     needs:
       - identity
@@ -887,14 +887,14 @@ jobs:
           fi
 
           jq -n \
-            --arg event_type build_verified_apk \
+            --arg event_type publish_verified_debug_update \
             --arg source_sha "$VERIFIED_SHA" \
             --arg source_branch "$VERIFIED_BRANCH" \
             --arg pr_number "$PR_NUMBER" \
             '{event_type: $event_type, client_payload: {source_sha: $source_sha, source_branch: $source_branch, pr_number: $pr_number}}' \
             | gh api --method POST "repos/$GITHUB_REPOSITORY/dispatches" --input -
 
-          echo "Dispatched trusted Build APK for PR #$PR_NUMBER @ ${VERIFIED_SHA:0:8}; signing remains isolated in apk.yml."
+          echo "Dispatched public debug update for PR #$PR_NUMBER @ ${VERIFIED_SHA:0:8}; signing remains isolated in apk.yml."
 
   release-checks:
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}

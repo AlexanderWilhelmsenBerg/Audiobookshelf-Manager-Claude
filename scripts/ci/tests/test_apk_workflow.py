@@ -1,20 +1,39 @@
-"""Exercise Build APK's source step before any signing or publishing jobs."""
+"""Exercise Build APK's routing and release metadata without signing or publishing."""
 
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 import unittest
+from zipfile import ZipFile
 
 
-WORKFLOW = (Path(__file__).resolve().parents[3] / ".github/workflows/apk.yml").read_text(encoding="utf-8")
+WORKFLOWS = Path(__file__).resolve().parents[3] / ".github/workflows"
+WORKFLOW = (WORKFLOWS / "apk.yml").read_text(encoding="utf-8")
 SHA = "0123456789abcdef0123456789abcdef01234567"
 MOCK_GH = """
 gh() {
   case "$1 $2" in
     'pr list') ;;
-    'pr view') printf '%s\\t%s\\tfalse\\n' "$VERIFIED_SHA" "$VERIFIED_BRANCH" ;;
+    'pr view') printf '%s\\t%s\\t%s\\n' "${PR_SHA:-$VERIFIED_SHA}" "$VERIFIED_BRANCH" "${CROSS_REPO:-false}" ;;
+    'api repos/example/bookwave/branches/feature%2Freader') printf '%s\\n' "$BRANCH_SHA" ;;
+    *) return 1 ;;
+  esac
+}
+"""
+MOCK_PUBLISH_GH = """
+sleep() { :; }
+gh() {
+  case "$1 $2" in
+    "api repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG") printf '%s\\n' "$SOURCE_SHA" ;;
+    "api repos/$GITHUB_REPOSITORY/releases/tags/$TAG")
+      if [ "${3:-}" = "--silent" ] && [ "$EXISTING_RELEASE" = false ]; then return 1; fi
+      cat release.json
+      ;;
+    'release create') printf '%s\\n' "$@" > release-arguments.txt ;;
     *) return 1 ;;
   esac
 }
@@ -25,19 +44,23 @@ def input_default(name):
     return re.search(rf"^      {name}:\n(?:^        .*?\n)*?^        default: (\S+)", WORKFLOW, re.M)[1]
 
 
-def resolve_apk(**env):
+def step_script(name):
     lines = WORKFLOW.splitlines()
-    start = lines.index("      - name: Resolve and validate source")
+    start = lines.index(f"      - name: {name}")
     run = lines.index("        run: |", start)
     script = []
     for line in lines[run + 1:]:
         if line and not line.startswith("          "):
             break
         script.append(line[10:])
+    return "\n".join(script)
+
+
+def resolve_apk(**env):
     with tempfile.TemporaryDirectory() as work:
         output = Path(work) / "output"
         result = subprocess.run(
-            ["bash", "-c", MOCK_GH + "\n".join(script)],
+            ["bash", "-c", MOCK_GH + step_script("Resolve and validate source")],
             env={
                 **os.environ,
                 "EVENT_NAME": "workflow_dispatch",
@@ -46,10 +69,9 @@ def resolve_apk(**env):
                 "GITHUB_REF_TYPE": "branch",
                 "GITHUB_REPOSITORY": "example/bookwave",
                 "GITHUB_OUTPUT": output.as_posix(),
+                "MANUAL_SOURCE_BRANCH": "",
                 "MANUAL_VARIANT": input_default("variant"),
-                "MANUAL_RUN_CHECKS": input_default("run_checks"),
-                "MANUAL_PUBLISH_UPDATE": input_default("publish_update"),
-                "MANUAL_INCLUDE_LOOPBOUND": input_default("include_loopbound"),
+                "MANUAL_DELIVERY": input_default("delivery"),
                 **env,
             },
             text=True,
@@ -59,6 +81,48 @@ def resolve_apk(**env):
         return result, settings
 
 
+def publish_apk(variant, *, change_release=None, existing=False):
+    tag = f"bookwave-{variant}-2347"
+    apk = f"{tag}.apk"
+    content = b"signed APK fixture"
+    release = {
+        "tag_name": tag,
+        "draft": False,
+        "prerelease": variant == "debug",
+        "assets": [{
+            "name": apk,
+            "browser_download_url": f"https://github.com/example/bookwave/releases/download/{tag}/{apk}",
+            "state": "uploaded",
+            "size": len(content),
+            "digest": f"sha256:{hashlib.sha256(content).hexdigest()}",
+        }],
+    }
+    if change_release is not None:
+        change_release(release)
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work)
+        (path / apk).write_bytes(content)
+        (path / "release.json").write_text(json.dumps(release), encoding="utf-8")
+        result = subprocess.run(
+            ["bash", "-c", MOCK_PUBLISH_GH + step_script("Publish update")],
+            cwd=work,
+            env={
+                **os.environ,
+                "TAG": tag,
+                "VARIANT": variant,
+                "SOURCE_SHA": SHA,
+                "GITHUB_REPOSITORY": "example/bookwave",
+                "GITHUB_SERVER_URL": "https://github.com",
+                "GITHUB_STEP_SUMMARY": "summary.md",
+                "EXISTING_RELEASE": "true" if existing else "false",
+            },
+            text=True,
+            capture_output=True,
+        )
+        arguments = path / "release-arguments.txt"
+        return result, arguments.read_text().splitlines() if arguments.exists() else []
+
+
 class ApkWorkflowTest(unittest.TestCase):
     def test_default_manual_build_publishes_after_verification_without_loopbound(self):
         for variant in ("debug", "release"):
@@ -66,43 +130,116 @@ class ApkWorkflowTest(unittest.TestCase):
                 result, settings = resolve_apk(MANUAL_VARIANT=variant)
                 self.assertEqual(0, result.returncode, result.stderr or result.stdout)
                 self.assertEqual("true", settings["publish_update"])
-                self.assertEqual("true", settings["run_checks"])
                 self.assertEqual("false", settings["include_loopbound"])
                 self.assertEqual(variant, settings["variant"])
 
-    def test_unset_manual_flags_have_the_same_policy(self):
-        result, settings = resolve_apk(MANUAL_PUBLISH_UPDATE="", MANUAL_INCLUDE_LOOPBOUND="")
+    def test_blank_delivery_defaults_to_public_update(self):
+        result, settings = resolve_apk(MANUAL_DELIVERY="")
         self.assertEqual(0, result.returncode, result.stderr or result.stdout)
         self.assertEqual("true", settings["publish_update"])
         self.assertEqual("false", settings["include_loopbound"])
 
     def test_loopbound_can_only_be_built_as_an_artifact(self):
-        result, _ = resolve_apk(MANUAL_PUBLISH_UPDATE="true", MANUAL_INCLUDE_LOOPBOUND="true")
-        self.assertNotEqual(0, result.returncode)
-        self.assertIn("private Loopbound bundle", result.stdout)
-
-        result, settings = resolve_apk(MANUAL_PUBLISH_UPDATE="false", MANUAL_INCLUDE_LOOPBOUND="true")
+        result, settings = resolve_apk(MANUAL_DELIVERY="loopbound-test")
         self.assertEqual(0, result.returncode, result.stderr or result.stdout)
         self.assertEqual("false", settings["publish_update"])
         self.assertEqual("true", settings["include_loopbound"])
 
     def test_stable_public_updates_require_main(self):
-        result, _ = resolve_apk(MANUAL_VARIANT="release", GITHUB_REF_NAME="feature")
+        result, _ = resolve_apk(MANUAL_VARIANT="release", MANUAL_SOURCE_BRANCH="feature")
         self.assertNotEqual(0, result.returncode)
         self.assertIn("must be built from main", result.stdout)
 
-    def test_verified_pr_handoff_stays_artifact_only(self):
+    def test_main_workflow_can_publish_a_debug_update_from_an_older_branch(self):
+        branch_sha = "a" * 40
+        result, settings = resolve_apk(MANUAL_SOURCE_BRANCH="feature/reader", BRANCH_SHA=branch_sha)
+        self.assertEqual(0, result.returncode, result.stderr or result.stdout)
+        self.assertEqual("feature/reader", settings["branch"])
+        self.assertEqual(branch_sha, settings["sha"])
+        self.assertEqual("true", settings["publish_update"])
+
+    def test_public_workflow_runs_only_from_main(self):
+        for ref, ref_type in (("feature", "branch"), ("main", "tag")):
+            with self.subTest(ref=ref, ref_type=ref_type):
+                result, settings = resolve_apk(GITHUB_REF_NAME=ref, GITHUB_REF_TYPE=ref_type)
+                self.assertNotEqual(0, result.returncode)
+                self.assertEqual({}, settings)
+
+    def test_verified_pr_handoff_publishes_debug_only(self):
         result, settings = resolve_apk(
-            EVENT_NAME="repository_dispatch", VERIFIED_SHA=SHA, VERIFIED_BRANCH="feature", VERIFIED_PR="19"
+            EVENT_NAME="repository_dispatch", DISPATCH_EVENT="publish_verified_debug_update",
+            VERIFIED_SHA=SHA, VERIFIED_BRANCH="feature", VERIFIED_PR="19", MANUAL_VARIANT="release",
+        )
+        self.assertEqual(0, result.returncode, result.stderr or result.stdout)
+        self.assertEqual("debug", settings["variant"])
+        self.assertEqual("true", settings["publish_update"])
+        self.assertEqual("false", settings["include_loopbound"])
+        self.assertEqual(SHA, settings["sha"])
+
+    def test_legacy_artifact_handoff_cannot_publish(self):
+        result, settings = resolve_apk(
+            EVENT_NAME="repository_dispatch", DISPATCH_EVENT="build_verified_apk",
+            VERIFIED_SHA=SHA, VERIFIED_BRANCH="feature", VERIFIED_PR="19",
         )
         self.assertEqual(0, result.returncode, result.stderr or result.stdout)
         self.assertEqual("false", settings["publish_update"])
         self.assertEqual("true", settings["include_loopbound"])
 
-    def test_debug_stable_and_artifact_builds_use_distinct_concurrency_groups(self):
-        group = next(line for line in WORKFLOW.splitlines() if line.strip().startswith("group:"))
-        self.assertIn("inputs.variant", group)
-        self.assertIn("inputs.publish_update", group)
+    def test_verified_fork_or_stale_source_cannot_publish(self):
+        for invalid in ({"CROSS_REPO": "true"}, {"PR_SHA": "0" * 40}):
+            with self.subTest(invalid=invalid):
+                result, settings = resolve_apk(
+                    EVENT_NAME="repository_dispatch", DISPATCH_EVENT="publish_verified_debug_update",
+                    VERIFIED_SHA=SHA, VERIFIED_BRANCH="feature", VERIFIED_PR="19", **invalid,
+                )
+                self.assertNotEqual(0, result.returncode)
+                self.assertEqual({}, settings)
+
+    def test_pr_ci_dispatches_the_update_event_and_builds_run_independently(self):
+        ci = (WORKFLOWS / "pull-request.yml").read_text(encoding="utf-8")
+        self.assertIn("--arg event_type publish_verified_debug_update", ci)
+        self.assertNotIn("\nconcurrency:", WORKFLOW)
+
+    def test_published_debug_is_a_prerelease_and_release_is_stable(self):
+        for variant in ("debug", "release"):
+            with self.subTest(variant=variant):
+                result, args = publish_apk(variant)
+                self.assertEqual(0, result.returncode, result.stderr or result.stdout)
+                self.assertIn(f"bookwave-{variant}-2347.apk", args)
+                self.assertEqual(variant == "debug", "--prerelease" in args)
+                self.assertEqual(variant == "debug", "--latest=false" in args)
+
+    def test_existing_matching_update_survives_a_retry(self):
+        result, args = publish_apk("debug", existing=True)
+        self.assertEqual(0, result.returncode, result.stderr or result.stdout)
+        self.assertEqual([], args)
+
+    def test_public_staging_rejects_an_apk_with_the_loopbound_bundle(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)
+            with ZipFile(path / "app.apk", "w") as apk:
+                apk.writestr("assets/loopbound/BOOKWAVE_LOOPBOUND_VERSION", SHA)
+            result = subprocess.run(
+                ["bash", "-c", step_script("Stage the verified in-app update")],
+                cwd=work,
+                env={**os.environ, "APK": "app.apk", "VARIANT": "debug", "CODE": "2347", "GITHUB_OUTPUT": "output"},
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("cannot contain the Loopbound test bundle", result.stdout)
+            self.assertFalse((path / "update").exists())
+
+    def test_ineligible_release_fails_publication_verification(self):
+        for change in (
+            lambda release: release.update(draft=True),
+            lambda release: release.update(prerelease=False),
+            lambda release: release["assets"][0].update(digest=None),
+            lambda release: release["assets"][0].update(name="different.apk"),
+        ):
+            result, _ = publish_apk("debug", change_release=change)
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("does not expose the verified APK", result.stdout)
 
 
 if __name__ == "__main__":

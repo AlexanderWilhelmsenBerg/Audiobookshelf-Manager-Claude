@@ -54,7 +54,7 @@ The manually dispatched **Build APK** workflow can also embed Loopbound without 
 
 The workflow exposes:
 
-- `include_loopbound` — enabled by default for device-test APKs;
+- `delivery` — select `loopbound-test` to embed the game in an APK for manual installation;
 - `loopbound_ref` — the Loopbound branch, tag or commit to resolve, defaulting to `main`.
 
 Embedding requires the BookWave repository secret `LOOPBOUND_READ_TOKEN`. It must be a **fine-grained personal access token restricted to `AlexanderWilhelmsenBerg/Loopbound` with only `Contents: Read`**. Do not give it write, administration or BookWave permissions, and never paste its value into repository files, build logs or chat.
@@ -70,7 +70,7 @@ The private build and BookWave build are deliberately separate jobs:
 
 This separation matters because the Build APK workflow may compile a selected BookWave PR. Private Loopbound credentials and source must not be exposed to code from that selected BookWave revision merely because both are needed to produce one final APK.
 
-When `include_loopbound` is disabled, the workflow requires no Loopbound credential and preserves the public/no-game build path. Normal push and pull-request CI also remain independent of the private repository.
+The `update` delivery publishes the signed APK to the public in-app feed and excludes the Loopbound bundle. That delivery and ordinary CI require no Loopbound credential.
 
 ## How Loopbound updates in BookWave
 
@@ -115,7 +115,7 @@ With both repositories available locally:
 .\gradlew.bat verifyDebug -Pshelfplayer.warningsAsErrors=true
 ```
 
-For GitHub device builds, run **Build APK** from a workflow revision containing the private-bundle job, keep `include_loopbound` enabled, and confirm the run summary identifies the intended Loopbound commit before installing the APK.
+For GitHub device builds, run **Build APK** from `main`, select the BookWave source branch, and choose `loopbound-test`. Confirm the run summary identifies the intended Loopbound commit before installing the artifact.
 
 Device acceptance should verify:
 
