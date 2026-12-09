@@ -5,6 +5,8 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -29,6 +31,7 @@ import com.example.shelfplayer.domain.repository.PlaybackOpenOwner
 import com.example.shelfplayer.domain.repository.ProfileLockRepository
 import com.example.shelfplayer.domain.repository.ProfileRepository
 import com.example.shelfplayer.feature.player.SleepTimerOptions
+import com.example.shelfplayer.feature.player.asShortLabel
 import com.example.shelfplayer.playback.PlaybackController
 import com.example.shelfplayer.playback.SleepTimerController
 import com.example.shelfplayer.systemactions.BookWaveAction.Command
@@ -131,7 +134,23 @@ private fun WidgetSleepTimerPopup(
         modifier = Modifier.padding(horizontal = 12.dp),
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.sleep_timer_title)) },
-        text = { SleepTimerOptions(state, canStart, onSelect, Modifier.verticalScroll(rememberScrollState())) },
+        text = {
+            if (canStart) {
+                SleepTimerOptions(state, canStart, onSelect, Modifier.verticalScroll(rememberScrollState()))
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.isActive) {
+                        Text(stringResource(R.string.sleep_timer_active, state.remaining.asShortLabel()))
+                    }
+                    Text(stringResource(R.string.sleep_timer_requires_playing))
+                }
+            }
+        },
+        dismissButton = if (!canStart && state.isActive) {
+            { TextButton(onClick = { onSelect(null) }) { Text(stringResource(R.string.sleep_timer_off)) } }
+        } else {
+            null
+        },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.sleep_timer_close)) } },
     )
 }
