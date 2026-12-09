@@ -1,0 +1,29 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <capability android:name="actions.intent.OPEN_APP_FEATURE">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.example.shelfplayer.systemactions.ExternalBookWaveActionActivity"
+            android:targetPackage="@string/system_action_package">
+            <parameter android:name="feature" android:key="feature" />
+        </intent>
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.example.shelfplayer.systemactions.ExternalBookWaveActionActivity"
+            android:targetPackage="@string/system_action_package" />
+    </capability>
+    <shortcut android:shortcutId="open-library" android:shortcutShortLabel="@string/system_actions_library">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding android:key="feature" android:value="@array/system_action_library_names" />
+        </capability-binding>
+    </shortcut>
+    <shortcut android:shortcutId="open-search" android:shortcutShortLabel="@string/system_actions_search">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding android:key="feature" android:value="@array/system_action_search_names" />
+        </capability-binding>
+    </shortcut>
+    <shortcut android:shortcutId="open-downloads" android:shortcutShortLabel="@string/system_actions_downloads">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding android:key="feature" android:value="@array/system_action_download_names" />
+        </capability-binding>
+    </shortcut>
+</shortcuts>

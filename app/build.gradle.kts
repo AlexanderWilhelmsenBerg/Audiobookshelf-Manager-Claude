@@ -9,6 +9,13 @@ plugins {
 val githubRelease = providers.gradleProperty("bookwave.githubRelease").map(String::toBooleanStrict).orElse(false)
 
 android {
+    defaultConfig {
+        resValue("string", "system_action_package", "org.homebord.bookwave")
+    }
+    buildTypes.named("debug") {
+        resValue("string", "system_action_package", "org.homebord.bookwave.debug")
+    }
+
     namespace = "com.example.shelfplayer"
 
     // Only GitHub-distributed APKs include the installer.

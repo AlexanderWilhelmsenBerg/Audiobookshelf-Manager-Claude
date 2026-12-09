@@ -19,6 +19,10 @@ import kotlinx.coroutines.flow.Flow
  * did nothing is worse than one that reports it could not.
  */
 interface PreferencesRepository {
+    fun observeExternalPlaybackActions(profileId: ProfileId): Flow<Boolean>
+
+    suspend fun setExternalPlaybackActions(profileId: ProfileId, enabled: Boolean): AppResult<Unit>
+
     /** The Profiles screen can edit a saved account even when it is inactive. */
     fun observeChildModes(): Flow<Map<ProfileId, ChildModeSettings>>
 

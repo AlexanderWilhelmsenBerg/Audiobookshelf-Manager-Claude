@@ -36,6 +36,17 @@ class DefaultPreferencesRepository @Inject constructor(
     private val logger: Logger,
 ) : PreferencesRepository {
 
+    override fun observeExternalPlaybackActions(profileId: ProfileId): Flow<Boolean> =
+        settings.observeExternalPlaybackActions(profileId)
+
+    override suspend fun setExternalPlaybackActions(profileId: ProfileId, enabled: Boolean): AppResult<Unit> =
+        resultOf(onError = ::storeFailure) {
+            if (profiles.activeProfileId() != profileId) {
+                return AppResult.Failure(AppError.Conflict("The active profile changed."))
+            }
+            settings.setExternalPlaybackActions(profileId, enabled)
+        }
+
     override fun observeChildModes(): Flow<Map<ProfileId, ChildModeSettings>> = settings.observeChildModes()
 
     override suspend fun updateChildMode(

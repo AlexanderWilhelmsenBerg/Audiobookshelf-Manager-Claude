@@ -176,6 +176,52 @@ class PlaybackController @Inject constructor(
      */
     suspend fun play(bookId: LibraryItemId): AppResult<Unit> = open(bookId, startPlaying = true)
 
+    val system = SystemAccess()
+
+    /** Authorized operations shared by Android entry points. */
+    inner class SystemAccess internal constructor() {
+        /** PLAY-001 / AUTH-005. Preserve the profile and permission that authorized an external start. */
+        suspend fun open(
+            bookId: LibraryItemId,
+            owner: PlaybackOpenOwner,
+            startPlaying: Boolean,
+            stillAuthorized: suspend () -> Boolean,
+        ): AppResult<Unit> = this@PlaybackController.open(bookId, startPlaying, owner, stillAuthorized)
+
+        /** Attaching to a live session never starts the service on an idle phone. */
+        suspend fun existingPlayback(): PlaybackUiState {
+            liveSession.currentToken()?.let { attachToExistingSession(it) } ?: return PlaybackUiState.Idle
+            return state.value
+        }
+
+        suspend fun controlExistingBook(
+            owner: PlaybackOpenOwner,
+            bookId: LibraryItemId,
+            action: ExistingPlaybackAction,
+            stillAuthorized: suspend () -> Boolean,
+        ): Boolean = withContext(mainDispatcher) {
+            if (!stillAuthorized() || !owner.isCurrent(profileRepository)) return@withContext false
+            val media = controller?.takeIf { it.isConnected } ?: return@withContext false
+            val item = media.currentMediaItem?.takeIf { it.isRealBook() } ?: return@withContext false
+            if (MediaItems.ownerOf(item) != owner.profileId ||
+                MediaItems.bookIdOf(item) != bookId
+            ) {
+                return@withContext false
+            }
+            when (action) {
+                ExistingPlaybackAction.Play -> media.playOrResume()
+
+                ExistingPlaybackAction.Pause -> media.pause()
+
+                ExistingPlaybackAction.Toggle -> if (media.playWhenReady) media.pause() else media.playOrResume()
+
+                is ExistingPlaybackAction.Skip ->
+                    seek(media, audioOutputs.positions.effectivePosition(media) + action.delta, PlaybackEvent.Skip)
+            }
+            true
+        }
+    }
+
     /**
      * PRODUCT_SPEC ROUTE-003 — loads a book **paused**, ready for a play from anywhere.
      *
@@ -193,22 +239,26 @@ class PlaybackController @Inject constructor(
         bookId: LibraryItemId,
         startPlaying: Boolean,
         claim: PlaybackOpenOwner? = null,
+        stillAuthorized: suspend () -> Boolean = { true },
     ): AppResult<Unit> {
         val captured = claim?.let { AppResult.Success(it) } ?: profileRepository.capturePlaybackOpenOwner()
         if (captured is AppResult.Failure) return captured
         val owner = (captured as AppResult.Success).value
-        if (claim != null && !owner.isCurrent(profileRepository)) return AppResult.Success(Unit)
+        if (!stillAuthorized() || (claim != null && !owner.isCurrent(profileRepository))) {
+            return if (startPlaying) playbackProfileChanged() else AppResult.Success(Unit)
+        }
 
         _state.value = _state.value.copy(isLoading = true)
         val result = try {
             when (val opened = openPlaybackSession(owner, bookId)) {
                 is AppResult.Failure -> opened
-                is AppResult.Success -> start(opened.value, owner, startPlaying)
+                is AppResult.Success -> start(opened.value, owner, startPlaying, stillAuthorized)
             }
         } finally {
             _state.value = _state.value.copy(isLoading = false)
         }
-        return if (claim != null && result is AppResult.Failure && result.error is AppError.Conflict) {
+        val courtesyArm = !startPlaying && claim != null
+        return if (courtesyArm && result is AppResult.Failure && result.error is AppError.Conflict) {
             AppResult.Success(Unit)
         } else {
             result
@@ -220,7 +270,9 @@ class PlaybackController @Inject constructor(
         session: PlaybackSession,
         owner: PlaybackOpenOwner,
         startPlaying: Boolean,
+        stillAuthorized: suspend () -> Boolean,
     ): AppResult<Unit> = withContext(mainDispatcher) {
+        if (!stillAuthorized()) return@withContext playbackProfileChanged()
         val media = connect() ?: return@withContext AppResult.Failure(
             AppError.Playback(summary = "The player could not be started.", isRetryable = true),
         )
@@ -234,8 +286,10 @@ class PlaybackController @Inject constructor(
         val installed = bookChanges.acceptBook(
             session = session,
             stillAuthorized = {
-                owner.isCurrent(profileRepository) && controller === media && media.isConnected &&
-                    (startPlaying || !media.currentMediaItem.isRealBook())
+                val authorized = stillAuthorized() && owner.isCurrent(profileRepository)
+                val controllerMatches = controller === media && media.isConnected
+                val canReplace = startPlaying || !media.currentMediaItem.isRealBook()
+                authorized && controllerMatches && canReplace
             },
             initialPlayWillFollow = startPlaying,
         ) {
@@ -349,18 +403,18 @@ class PlaybackController @Inject constructor(
             // seek with no session from doing anything.
             val media = connect() ?: return@launch
             if (media.mediaItemCount == 0) return@launch
-            val bookId = media.currentMediaItem?.let(MediaItems::bookIdOf)
-            val owner = media.currentMediaItem?.let(MediaItems::ownerOf)
-            val from = audioOutputs.positions.effectivePosition(media)
-            // ADR-0016 — a book position *is* a player position. The clamp that `GlobalTimeline.cursorFor`
-            // used to apply is now Media3's own: it refuses a seek past the window's duration.
-            val to = position.coerceAtLeast(Duration.ZERO)
-            media.seekTo(to.inWholeMilliseconds)
-            publish(media)
-            // After the seek, never before: a jump that did not happen is not history. Launched rather than
-            // awaited because a database write must not sit between a finger and a position.
-            if (bookId != null) applicationScope.launch { history.record(bookId, event, from, to, owner = owner) }
+            seek(media, position, event)
         }
+    }
+
+    private fun seek(media: MediaController, position: Duration, event: PlaybackEvent) {
+        val bookId = media.currentMediaItem?.let(MediaItems::bookIdOf)
+        val owner = media.currentMediaItem?.let(MediaItems::ownerOf)
+        val from = audioOutputs.positions.effectivePosition(media)
+        val to = position.coerceAtLeast(Duration.ZERO)
+        media.seekTo(to.inWholeMilliseconds)
+        publish(media)
+        if (bookId != null) applicationScope.launch { history.record(bookId, event, from, to, owner = owner) }
     }
 
     /**

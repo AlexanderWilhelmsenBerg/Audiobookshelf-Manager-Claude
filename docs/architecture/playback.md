@@ -305,7 +305,20 @@ Phone players retain the book title and display the countdown on the Sleep actio
 
 ## System surfaces
 
-Future launcher shortcuts, widgets, App Actions and deep links must call a stable semantic action/playback boundary.
+BW-SYS-01 launcher shortcuts, App Actions and automation delegate to `SystemActionDispatcher`. Its
+external Android entry accepts `<applicationId>://action/v1/<command>` as an `ACTION_VIEW` activity intent.
+Use `org.homebord.bookwave` for release and `org.homebord.bookwave.debug` for debug.
+
+Available commands are `continue`, `play`, `pause`, `toggle`, `skip-forward`, `skip-back`,
+`start-sleep-timer/<minutes>` (1–120), `cancel-sleep-timer`, `open-current-book`, `open-player`,
+`open-library`, `open-search`, `open-downloads`, `open-history`, and `open-sleep-settings`.
+Assistant's open-app-feature capability accepts Library, Search and Downloads. Launcher shortcuts are
+generic and pin through the Android launcher.
+
+Enable **Settings → Playback → Allow external playback actions** on the intended profile before
+sending an external playback command. Unlock the device and BookWave profile first. Android may
+defer an automation app's activity launch until the user interacts with it. BookWave obtains the
+book and profile internally and rejects unknown commands, media IDs and URI arguments.
 
 They may display a projection of durable BookWave state; they do not own:
 

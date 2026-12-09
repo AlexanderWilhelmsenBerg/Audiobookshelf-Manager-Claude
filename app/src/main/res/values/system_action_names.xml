@@ -1,0 +1,14 @@
+<resources>
+    <string-array name="system_action_library_names">
+        <item>Library</item>
+        <item>Books</item>
+    </string-array>
+    <string-array name="system_action_search_names">
+        <item>Search</item>
+        <item>Find books</item>
+    </string-array>
+    <string-array name="system_action_download_names">
+        <item>Downloads</item>
+        <item>Offline books</item>
+    </string-array>
+</resources>

@@ -346,6 +346,9 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - Standard Home shelf cards expose separate details and labelled play/resume actions.
 - Tapping a Child mode book cover starts or resumes the book. Long pressing opens its details.
   The cover itself is the playback control.
+- BW-SYS-01 Android shortcuts and automation use one allowlisted action contract. Continue selects
+  the active profile's locally remembered audiobook and delegates to normal playback. Third-party
+  playback commands require opt-in for the active profile and an unlocked device and profile.
 - Home shelf cards reserve a consistent number of lines for book and series labels so long titles do
   not change card height within a shelf. Library book rows reserve two title lines and can grow for
   series and progress metadata at larger text sizes.

@@ -139,6 +139,25 @@
             android:resizeableActivity="true"
             android:theme="@style/Theme.ShelfPlayer" />
 
+        <activity
+            android:name=".systemactions.TrustedBookWaveActionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.ShelfPlayer.SystemAction" />
+
+        <activity
+            android:name=".systemactions.ExternalBookWaveActionActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.ShelfPlayer.SystemAction">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="${applicationId}" android:host="action" android:pathPrefix="/v1/" />
+            </intent-filter>
+        </activity>
+
         <!--
           The icons, in the order the picker shows them. BookWave is the one enabled out of the box; the
           rest are disabled until somebody chooses them, and `LauncherIcons` keeps exactly one enabled.
@@ -157,6 +176,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity-alias>
         <activity-alias
             android:name=".launcher.IndigoClassicAlias"
@@ -169,6 +189,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity-alias>
         <activity-alias
             android:name=".launcher.SpectrumAlias"
@@ -181,6 +202,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity-alias>
         <activity-alias
             android:name=".launcher.CrimsonAlias"
@@ -193,6 +215,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity-alias>
         <activity-alias
             android:name=".launcher.IlluminatedAlias"
@@ -205,6 +228,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity-alias>
         <activity-alias
             android:name=".launcher.VintageAlias"
@@ -217,6 +241,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity-alias>
         <activity-alias
             android:name=".launcher.MonochromeAlias"
@@ -229,6 +254,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity-alias>
         <!--
           PRODUCT_SPEC DL-001 — WorkManager's own foreground service, told what kind of work it hosts.

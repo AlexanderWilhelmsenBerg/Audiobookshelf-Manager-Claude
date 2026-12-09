@@ -4,6 +4,17 @@
   Every user-visible string lives here so a translation is a resource change, not a code change.
 -->
 <resources>
+    <string name="system_actions_continue">Continue listening</string>
+    <string name="system_actions_player">Open player</string>
+    <string name="system_actions_search">Search books</string>
+    <string name="system_actions_downloads">Downloads</string>
+    <string name="system_actions_library">Library</string>
+    <string name="system_actions_automation">Allow external playback actions</string>
+    <string name="system_actions_automation_help">Allow automation apps to control playback for this profile while it is unlocked.</string>
+    <string name="system_actions_unlock">Unlock your device and BookWave profile to use this action.</string>
+    <string name="system_actions_disabled">External playback actions are off for this profile.</string>
+    <string name="system_actions_unavailable">This BookWave action is unavailable.</string>
+    <string name="system_actions_failed">BookWave could not complete this action.</string>
     <!--
       The launcher label, and the one string that is never translated: the product is called
       BookWave in every locale, and a translated name would read as a different app on the home

@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -106,6 +108,7 @@ private fun SharedTransitionScope.ShelfNavigationGraph(
             )
         }
         composable(ShelfDestinations.HOME) { entry ->
+            val openSearch by entry.savedStateHandle.getStateFlow(OPEN_SEARCH, false).collectAsStateWithLifecycle()
             val coverMotion = BookCoverMotion(
                 shared = this@ShelfNavigationGraph,
                 visibility = this,
@@ -116,6 +119,8 @@ private fun SharedTransitionScope.ShelfNavigationGraph(
             )
             CompositionLocalProvider(LocalBookCoverMotion provides coverMotion) {
                 HomeRoute(
+                    openSearch = openSearch,
+                    onSearchRequestHandled = { entry.savedStateHandle[OPEN_SEARCH] = false },
                     onBookSelected = { bookId ->
                         navController.navigate(ShelfDestinations.book(bookId))
                     },
@@ -145,13 +150,18 @@ private fun SharedTransitionScope.ShelfNavigationGraph(
                 },
             )
         }
-        composable(ShelfDestinations.SETTINGS) {
+        composable(ShelfDestinations.SETTINGS) { entry ->
             // PRODUCT_SPEC SET-002 / 6.1 step 9 — Settings *scopes* the shelf; it is not a second place
             // to browse from. There used to be a library screen behind this list with its own tabs,
             // search and sort chips, which a device run called out as "two different places for the same
             // functions". Choosing a library here narrows the home screen, and the home screen is where
             // browsing happens.
             SettingsRoute(
+                openPlayback = entry.savedStateHandle.getStateFlow(
+                    OPEN_SLEEP_SETTINGS,
+                    false,
+                ).collectAsStateWithLifecycle().value,
+                onOpenPlaybackHandled = { entry.savedStateHandle[OPEN_SLEEP_SETTINGS] = false },
                 onNavigateUp = navController::navigateUp,
                 onManageDownloads = { navController.navigate(ShelfDestinations.DOWNLOADS) },
                 onManageServerUsers = { navController.navigate(ShelfDestinations.SERVER_USERS) },

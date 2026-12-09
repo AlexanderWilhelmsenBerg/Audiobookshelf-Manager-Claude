@@ -364,6 +364,8 @@ message ProfileSettings {
 
   // SET-002. Absent or disabled keeps the standard layout for older profiles.
   ChildModePreferences child_mode = 6;
+  // BW-SYS-01. External playback commands are disabled on every profile until explicitly enabled.
+  bool external_playback_actions_enabled = 7;
 }
 
 message ChildModePreferences {
