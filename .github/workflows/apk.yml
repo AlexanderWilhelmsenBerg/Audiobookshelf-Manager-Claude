@@ -1,12 +1,12 @@
 name: Build APK
 
-run-name: "Build APK · ${{ github.ref_name }} · ${{ inputs.variant || 'debug' }}"
+run-name: "Build APK · ${{ github.event.client_payload.source_branch || inputs.source_branch || github.ref_name }} · ${{ inputs.variant || 'debug' }} · ${{ inputs.delivery || (github.event.action == 'build_verified_apk' && 'loopbound-test' || 'update') }}"
 
 # Canonical BookWave APK producer.
 #
-# Manual builds publish an in-app update after verification by default. Turn off publication for test artifacts.
-# Verified PR handoff: PR CI sends repository_dispatch only after a requested Standard/Intensive run passes;
-# this trusted workflow revalidates the exact same-repository PR head before exposing signing secrets.
+# Update builds are verified and published to the matching in-app feed.
+# This workflow validates the same-repository PR head again after a verified handoff.
+# Keep artifact-only handoffs from older CI revisions separate from the public update event.
 #
 # Debug and release builds use the same protected BOOKWAVE_SIGNING_* identity, matching the proven
 # Forgejo path. Downloaded debug APKs therefore upgrade one another in place without certificate drift.
@@ -14,6 +14,14 @@ run-name: "Build APK · ${{ github.ref_name }} · ${{ inputs.variant || 'debug' 
 on:
   workflow_dispatch:
     inputs:
+      source_branch:
+        description: 'BookWave source branch. Use the workflow from main for in-app updates.'
+        type: string
+        required: false
+      expected_source_sha:
+        description: 'Expected BookWave commit for an automated handoff. Leave blank for a manual build.'
+        type: string
+        required: false
       variant:
         description: 'Which build to produce'
         type: choice
@@ -21,29 +29,26 @@ on:
         options:
           - debug
           - release
-      run_checks:
-        description: 'Run verifyDebug before building'
-        type: boolean
-        default: false
-      publish_update:
-        description: 'Publish to the public in-app update feed after checks (requires Loopbound off)'
+      delivery:
+        description: 'Publish an in-app update or build a Loopbound test artifact for manual installation'
+        type: choice
+        default: update
+        options:
+          - update
+          - loopbound-test
+      build_loopbound_test:
+        description: 'Also queue a separate signed Loopbound test APK when publishing an update'
         type: boolean
         default: true
-      include_loopbound:
-        description: 'Embed the private Loopbound game bundle (artifact builds only)'
-        type: boolean
-        default: false
       loopbound_ref:
-        description: 'Loopbound branch, tag, or commit to embed'
+        description: 'Loopbound branch, tag, or commit for the test artifact'
         type: string
         required: true
         default: 'main'
   repository_dispatch:
-    types: [build_verified_apk]
+    types: [publish_verified_debug_update, build_verified_apk]
 
-concurrency:
-  group: build-apk-${{ github.event_name }}-${{ github.ref }}-${{ inputs.variant || 'debug' }}-${{ inputs.publish_update && 'update' || 'artifact' }}
-  cancel-in-progress: true
+# Each run owns a distinct version code. Let concurrent requests finish and let the app select by code.
 
 permissions:
   contents: read
@@ -62,36 +67,39 @@ jobs:
       branch: ${{ steps.source.outputs.branch }}
       sha: ${{ steps.source.outputs.sha }}
       variant: ${{ steps.source.outputs.variant }}
-      run_checks: ${{ steps.source.outputs.run_checks }}
       include_loopbound: ${{ steps.source.outputs.include_loopbound }}
       loopbound_ref: ${{ steps.source.outputs.loopbound_ref }}
       publish_update: ${{ steps.source.outputs.publish_update }}
+      queue_loopbound_test: ${{ steps.source.outputs.queue_loopbound_test }}
     steps:
       - name: Resolve and validate source
         id: source
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_EVENT: ${{ github.event.action }}
           VERIFIED_SHA: ${{ github.event.client_payload.source_sha }}
           VERIFIED_BRANCH: ${{ github.event.client_payload.source_branch }}
           VERIFIED_PR: ${{ github.event.client_payload.pr_number }}
+          MANUAL_SOURCE_BRANCH: ${{ inputs.source_branch }}
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
           MANUAL_VARIANT: ${{ inputs.variant }}
-          MANUAL_RUN_CHECKS: ${{ inputs.run_checks }}
-          MANUAL_INCLUDE_LOOPBOUND: ${{ inputs.include_loopbound }}
+          MANUAL_DELIVERY: ${{ inputs.delivery }}
           MANUAL_LOOPBOUND_REF: ${{ inputs.loopbound_ref }}
-          MANUAL_PUBLISH_UPDATE: ${{ inputs.publish_update }}
+          MANUAL_BUILD_LOOPBOUND_TEST: ${{ inputs.build_loopbound_test }}
         run: |
           set -euo pipefail
-          PUBLISH_UPDATE=false
-
           if [ "$EVENT_NAME" = "repository_dispatch" ]; then
             SHA="${VERIFIED_SHA,,}"
             BRANCH="$VERIFIED_BRANCH"
             NUMBER="$VERIFIED_PR"
             VARIANT=debug
-            RUN_CHECKS=false
-            INCLUDE_LOOPBOUND=true
             LOOPBOUND_REF=main
+            case "$DISPATCH_EVENT" in
+              publish_verified_debug_update) DELIVERY=update ;;
+              build_verified_apk) DELIVERY=loopbound-test ;;
+              *) echo "::error::Unsupported APK handoff."; exit 1 ;;
+            esac
 
             if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
               echo "::error::Verified dispatch must contain a full commit SHA."
@@ -122,39 +130,84 @@ jobs:
             echo "Verified CI handoff: PR #$NUMBER · $BRANCH @ ${SHA:0:8}"
           else
             SHA="$GITHUB_SHA"
-            BRANCH="$GITHUB_REF_NAME"
-            NUMBER="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" \
-              --state open --limit 1 --json number --jq '.[0].number // empty')"
+            BRANCH="${MANUAL_SOURCE_BRANCH:-$GITHUB_REF_NAME}"
             VARIANT="${MANUAL_VARIANT:-debug}"
-            RUN_CHECKS="${MANUAL_RUN_CHECKS:-false}"
-            INCLUDE_LOOPBOUND="${MANUAL_INCLUDE_LOOPBOUND:-false}"
+            DELIVERY="${MANUAL_DELIVERY:-update}"
             LOOPBOUND_REF="${MANUAL_LOOPBOUND_REF:-main}"
-            PUBLISH_UPDATE="${MANUAL_PUBLISH_UPDATE:-true}"
-            echo "Manual build: $BRANCH @ ${SHA:0:8}; PR ${NUMBER:-none}."
           fi
 
           case "$VARIANT" in debug|release) ;; *) echo "::error::Unsupported APK variant: $VARIANT"; exit 1 ;; esac
+          case "$DELIVERY" in
+            update) PUBLISH_UPDATE=true; INCLUDE_LOOPBOUND=false ;;
+            loopbound-test) PUBLISH_UPDATE=false; INCLUDE_LOOPBOUND=true ;;
+            *) echo "::error::Unsupported APK delivery: $DELIVERY"; exit 1 ;;
+          esac
           if [ "$PUBLISH_UPDATE" = "true" ]; then
-            if [ "$GITHUB_REF_TYPE" != "branch" ] || { [ "$VARIANT" = "release" ] && [ "$BRANCH" != "main" ]; }; then
-              echo "::error::Public stable updates must be built from main. Debug updates must be built from a branch."
+            if [ "$GITHUB_REF_TYPE" != "branch" ] || [ "$GITHUB_REF_NAME" != "main" ]; then
+              echo "::error::Run the publishing workflow from main and select the source branch separately."
               exit 1
             fi
-            if [ "$INCLUDE_LOOPBOUND" != "false" ]; then
-              echo "::error::Turn off the private Loopbound bundle for public update APKs."
+            if [ "$VARIANT" = "release" ] && [ "$BRANCH" != "main" ]; then
+              echo "::error::Public stable updates must be built from main."
               exit 1
             fi
-            RUN_CHECKS=true
+          fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ -n "$MANUAL_SOURCE_BRANCH" ] && { [ "$BRANCH" != "$GITHUB_REF_NAME" ] || [ "$GITHUB_REF_TYPE" != "branch" ]; }; then
+              encoded_branch=$(jq -nr --arg branch "$BRANCH" '$branch | @uri')
+              SHA=$(gh api "repos/$GITHUB_REPOSITORY/branches/$encoded_branch" --jq '.commit.sha')
+              [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+            fi
+            if [ -n "$EXPECTED_SOURCE_SHA" ] && [ "$SHA" != "$EXPECTED_SOURCE_SHA" ]; then
+              echo "::error::BookWave source moved after the handoff: expected $EXPECTED_SOURCE_SHA, current head is $SHA."
+              exit 1
+            fi
+            NUMBER="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" \
+              --state open --limit 1 --json number --jq '.[0].number // empty')"
+            echo "Manual build: $BRANCH @ ${SHA:0:8}; PR ${NUMBER:-none}."
+          fi
+          QUEUE_LOOPBOUND_TEST=false
+          if [ "$PUBLISH_UPDATE" = "true" ] && [ "${MANUAL_BUILD_LOOPBOUND_TEST:-true}" = "true" ]; then
+            QUEUE_LOOPBOUND_TEST=true
           fi
           {
             echo "pr=${NUMBER:-}"
             echo "branch=$BRANCH"
             echo "sha=$SHA"
             echo "variant=$VARIANT"
-            echo "run_checks=$RUN_CHECKS"
             echo "include_loopbound=$INCLUDE_LOOPBOUND"
             echo "loopbound_ref=$LOOPBOUND_REF"
             echo "publish_update=$PUBLISH_UPDATE"
+            echo "queue_loopbound_test=$QUEUE_LOOPBOUND_TEST"
           } >> "$GITHUB_OUTPUT"
+
+  queue-loopbound-test:
+    name: Queue signed Loopbound test APK
+    needs: source
+    if: ${{ needs.source.outputs.queue_loopbound_test == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch Loopbound test build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_BRANCH: ${{ needs.source.outputs.branch }}
+          SOURCE_SHA: ${{ needs.source.outputs.sha }}
+          VARIANT: ${{ needs.source.outputs.variant }}
+          LOOPBOUND_REF: ${{ needs.source.outputs.loopbound_ref }}
+        run: |
+          set -euo pipefail
+          url=$(jq -n --arg branch "$SOURCE_BRANCH" --arg sha "$SOURCE_SHA" \
+            --arg variant "$VARIANT" --arg loopbound "$LOOPBOUND_REF" \
+            '{ref: "main", return_run_details: true, inputs: {
+              source_branch: $branch, expected_source_sha: $sha, variant: $variant,
+              delivery: "loopbound-test", build_loopbound_test: false, loopbound_ref: $loopbound
+            }}' | gh api --method POST -H 'X-GitHub-Api-Version: 2026-03-10' \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/apk.yml/dispatches" --input - --jq .html_url)
+          test -n "$url"
+          printf '[Signed Loopbound test APK run](%s)\n' "$url" >> "$GITHUB_STEP_SUMMARY"
 
   loopbound:
     name: Loopbound web bundle
@@ -215,7 +268,7 @@ jobs:
   apk:
     name: ${{ needs.source.outputs.variant }} APK
     needs: [source, loopbound]
-    if: ${{ always() && needs.source.result == 'success' && (needs.loopbound.result == 'success' || needs.loopbound.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.source.result == 'success' && (needs.loopbound.result == 'success' || needs.loopbound.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -305,10 +358,7 @@ jobs:
           echo "signer=$signer" >> "$GITHUB_OUTPUT"
           echo "Signing identity: ${signer:0:16}…"
 
-      # Off by default so a quick device build is quick. On when you want the APK to carry the same
-      # guarantee a merged commit does.
       - name: Verify debug
-        if: ${{ needs.source.outputs.run_checks == 'true' }}
         env:
           BOOKWAVE_DEBUG_KEYSTORE: ${{ steps.keystore.outputs.path }}
           BOOKWAVE_DEBUG_STORE_PASSWORD: ${{ secrets.BOOKWAVE_SIGNING_STORE_PASSWORD }}
@@ -366,6 +416,7 @@ jobs:
           SOURCE_SHA: ${{ needs.source.outputs.sha }}
           SOURCE_BRANCH: ${{ needs.source.outputs.branch }}
           INCLUDE_LOOPBOUND: ${{ needs.source.outputs.include_loopbound }}
+          LOOPBOUND_REF: ${{ needs.source.outputs.loopbound_ref }}
           LOOPBOUND_SHA: ${{ needs.loopbound.outputs.sha }}
           EXPECTED_SIGNER: ${{ steps.keystore.outputs.signer }}
         run: |
@@ -414,11 +465,11 @@ jobs:
             echo "| Commit | \`${SOURCE_SHA:0:8}\` on \`$SOURCE_BRANCH\` |"
             echo "| Source | ${PR_NUMBER:+PR $PR_NUMBER · }\`$SOURCE_BRANCH\`, as the About tab reports it |"
             if [ "$INCLUDE_LOOPBOUND" = "true" ]; then
-              echo "| Loopbound | \`${LOOPBOUND_SHA:0:8}\` from \`${{ inputs.loopbound_ref }}\` |"
+              echo "| Loopbound | \`${LOOPBOUND_SHA:0:8}\` from \`$LOOPBOUND_REF\` |"
             else
               echo "| Loopbound | not bundled |"
             fi
-            echo "| Checks | ${{ needs.source.outputs.run_checks == 'true' && 'verifyDebug passed' || 'not run — assembled only' }} |"
+            echo "| Checks | verifyDebug passed |"
             echo "| Signer | \`${SIGNER:0:16}…\` |"
             echo
             if [[ "$VARIANT" == release ]]; then
@@ -477,8 +528,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-      # Prepare the exact artifact on test builds too so staging can be verified without publishing.
       - name: Stage the verified in-app update
+        if: ${{ needs.source.outputs.publish_update == 'true' }}
         id: update
         env:
           VARIANT: ${{ needs.source.outputs.variant }}
@@ -486,6 +537,11 @@ jobs:
           CODE: ${{ steps.version.outputs.code }}
         run: |
           set -euo pipefail
+          files=$(unzip -Z1 "$APK")
+          if grep -q '^assets/loopbound/' <<< "$files"; then
+            echo "::error::A public update cannot contain the Loopbound test bundle."
+            exit 1
+          fi
           TAG="bookwave-$VARIANT-$CODE"
           mkdir -p update
           cp "$APK" "update/$TAG.apk"
@@ -520,13 +576,48 @@ jobs:
           SOURCE_SHA: ${{ needs.source.outputs.sha }}
         run: |
           set -euo pipefail
-          [[ "$TAG" =~ ^bookwave-(debug|release)-[1-9][0-9]*$ ]]
+          case "$VARIANT" in
+            debug) prerelease=true; flags=(--prerelease --latest=false) ;;
+            release) prerelease=false; flags=() ;;
+            *) echo "::error::Unsupported update channel: $VARIANT"; exit 1 ;;
+          esac
+          [[ "$TAG" =~ ^bookwave-$VARIANT-[1-9][0-9]*$ ]]
+          apk="$TAG.apk"
+          digest="sha256:$(sha256sum "$apk" | cut -d ' ' -f 1)"
+          size=$(wc -c < "$apk")
+          # The app accepts release assets up to 256 MiB.
+          if (( size < 1 || size > 256 * 1024 * 1024 )); then
+            echo "::error::The verified APK is outside the in-app updater's size limit."
+            exit 1
+          fi
+          release_api="repos/$GITHUB_REPOSITORY/releases/tags/$TAG"
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG/$apk"
+
           if TAG_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null); then
             test "$TAG_SHA" = "$SOURCE_SHA"
           else
             gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SOURCE_SHA" >/dev/null
           fi
-          flags=()
-          if [ "$VARIANT" = "debug" ]; then flags=(--prerelease --latest=false); fi
-          gh release create "$TAG" "$TAG.apk" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "BookWave $VARIANT build ${TAG##*-}" --notes "Verified signed APK from $SOURCE_SHA." "${flags[@]}"
+
+          if ! gh api "$release_api" --silent 2>/dev/null; then
+            gh release create "$TAG" "$apk" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "BookWave $VARIANT build ${TAG##*-}" --notes "Verified signed APK from $SOURCE_SHA." "${flags[@]}"
+          fi
+
+          # Match the updater's release and asset expectations before marking the run successful.
+          for attempt in 1 2 3 4 5; do
+            if gh api "$release_api" | jq -e \
+              --arg tag "$TAG" --arg apk "$apk" --arg digest "$digest" --arg url "$url" \
+              --argjson size "$size" --argjson prerelease "$prerelease" '
+                .tag_name == $tag and .draft == false and .prerelease == $prerelease
+                and ([.assets[] | select(.name == $apk and .browser_download_url == $url
+                  and .state == "uploaded" and .digest == $digest and .size == $size)] | length == 1)
+              ' >/dev/null; then
+              printf 'Published %s build [%s](%s) to the in-app feed.\n' \
+                "$VARIANT" "${TAG##*-}" "$url" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if [ "$attempt" -lt 5 ]; then sleep 3; fi
+          done
+          echo "::error::Release $TAG does not expose the verified APK in the $VARIANT update feed."
+          exit 1

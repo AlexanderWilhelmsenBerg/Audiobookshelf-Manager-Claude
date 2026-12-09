@@ -28,9 +28,8 @@ release work/acceptance. Signed debug delivery does not establish PRODUCT_SPEC 2
 Accepted release/signing/privacy decisions remain binding.
 
 For a final merge check that needs an internal APK, run **Build APK** for the exact source with
-publication turned off. Enable the Loopbound bundle when the test requires it. Use `run_checks=true`
-when initiating verification and packaging together. An assemble-only run may reuse already passing
-exact-SHA verification if both runs are recorded.
+the `loopbound-test` delivery. It verifies the source, includes Loopbound, and uploads a signed APK
+for manual installation.
 Verify artifact source/version/checksum/signer/bundle identity and record in-place phone upgrade separately.
 
 ## Historical release notes and lasting decisions
@@ -351,9 +350,9 @@ R-31.
 
 ## Current GitHub APK producer
 
-Run GitHub Actions → **Build APK** (`apk.yml`) against the selected source. Manual runs publish signed
-[in-app updates](#publishing-in-app-updates) by default. For a test artifact that includes Loopbound,
-set `publish_update=false` and `include_loopbound=true`. Loopbound is read from the private GitHub repo
+Run GitHub Actions → **Build APK** (`apk.yml`) from `main` and choose the source branch separately.
+The default `update` delivery publishes a signed [in-app update](#publishing-in-app-updates).
+Choose `loopbound-test` for a signed APK with Loopbound and manual installation. Loopbound is read from the private GitHub repo
 AlexanderWilhelmsenBerg/Loopbound at the pinned source. LOOPBOUND_READ_TOKEN must be a GitHub token
 with that repository's Contents:Read permission. A Forgejo credential cannot authenticate this checkout.
 The owner replaced the failing secret on 2026-10-07; retry37623427096 attempt2 passed and produced
@@ -401,20 +400,24 @@ maintained; its older picker mechanism does not define the active Forgejo workfl
 
 ## Publishing in-app updates
 
-In GitHub Actions, run **Build APK** and choose the variant. Manual runs default to
-`publish_update=true` and `include_loopbound=false`. The workflow runs verification before publication.
-Every APK build uses BookWave’s pinned Android Build Tools to verify the package, version code and
-signing certificate, then stages the APK under its update filename. Publication creates a publicly
-downloadable GitHub Release. Turn off `publish_update` for a manual artifact-only build. Verified PR
-handoffs also produce artifacts without publishing. Debug, stable and artifact-only runs on the same
-branch can run independently. The protected signing identity is the same for in-place updates within
-each package.
+In GitHub Actions, open **Build APK**, keep **Use workflow from** on `main`, and leave **Delivery**
+on `update`. Enter the BookWave branch in **source_branch**. An empty source branch builds `main`.
+This uses the current publishing workflow even when the source branch predates it.
 
-- For the stable channel, run the workflow from `main` with variant `release`. The workflow enables
-  `bookwave.githubRelease`, then publishes `bookwave-release-<versionCode>.apk` on a regular release.
-- For the debug channel, select the branch and variant `debug`. The workflow publishes
-  `bookwave-debug-<versionCode>.apk` as a prerelease. Select a branch whose build is ready for all
-  debug-channel users.
+- Select `debug` to publish `bookwave-debug-<versionCode>.apk` as a prerelease for the debug app.
+  Choose a source branch whose build is ready for every debug-channel user.
+- Select `release` with source `main` to publish `bookwave-release-<versionCode>.apk` as a regular
+  release for the GitHub-distributed stable app. This builds with `bookwave.githubRelease` enabled.
+- To publish a PR build after verification, enable **Publish a signed debug in-app update** on a
+  manual **CI · Verification** run at Standard or Intensive depth. Build APK confirms the PR head
+  still matches the verified commit and publishes it to the debug feed.
+
+Every update build verifies the source, package, version code, and signing certificate, and checks
+the published release metadata and asset digest before reporting success. Runs keep independent
+version codes and finish independently. Build APK also queues a signed Loopbound test APK by
+default. Follow the link in the run summary to download it for manual installation. Turn off
+`build_loopbound_test` for a manual update without the extra test build. Public updates exclude the
+Loopbound bundle.
 
 The first APK with the updater is installed normally. Then open **Settings → About → Check for
 updates** and choose **Download update** followed by **Install update**. Android can ask you to

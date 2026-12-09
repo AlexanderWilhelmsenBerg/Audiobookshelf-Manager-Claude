@@ -1152,6 +1152,8 @@ checks approved prereleases and the stable APK checks published releases built f
 Android version codes and verify the downloaded checksum, application ID, version code, and signing
 certificate before opening the Android installer. The listener starts the download and confirms
 the installation. Google Play distributes updates to the Store build.
+Signed in-app update builds publish and verify a release asset for their selected channel. They queue a
+separate Loopbound device-test APK by default for manual installation.
 
 **Playback**
 - default speed;
