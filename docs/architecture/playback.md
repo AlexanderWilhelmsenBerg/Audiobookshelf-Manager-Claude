@@ -325,6 +325,10 @@ book and its stored progress. The launcher retains rendered widgets after a proc
 passcode-protected profiles render a generic widget with an app entry point. Widget actions are
 explicit app-owned intents and read current authorization again when invoked.
 
+BW-QS-01 adds the BookWave Quick Settings tile. It displays generic Continue, Play, Pause or
+unavailable state, delegates a tap to the shared Toggle action and opens Playback settings on
+long press. Android prompts for device unlock when needed.
+
 They may display a projection of durable BookWave state; they do not own:
 
 - remembered-book selection;

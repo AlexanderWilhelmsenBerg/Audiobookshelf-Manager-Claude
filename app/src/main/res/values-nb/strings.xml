@@ -17,6 +17,9 @@
   English does.
 -->
 <resources>
+    <string name="tile_bookwave_action">BookWave, %1$s</string>
+    <string name="tile_play">Spill av lydbok</string>
+    <string name="tile_locked">Lås opp BookWave</string>
     <string name="widget_description">Se og fortsett med lydboken på denne enheten.</string>
     <string name="widget_private">Åpne BookWave for denne profilen</string>
     <string name="widget_no_book">Ingen lagret lydbok</string>
