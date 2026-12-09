@@ -110,8 +110,9 @@ The application must be **offline-first**. Room is the application’s canonical
 - Audio-file reordering and chapter editor.
 - Uploading new media files.
 - Custom external download folders through Android’s Storage Access Framework.
-- BW-WIDGET-01 Home-screen Now Playing widget. It shows the authorized current or remembered
-  audiobook and stored progress, with generic display for passcode-protected profiles.
+- BW-WIDGET-01 Home-screen Now Playing widget. Its full layout shows cover, title, author, series,
+  a checkpoint progress bar with elapsed time, percentage and remaining time, and actions to open
+  BookWave, control playback and open the sleep timer. Passcode-protected profiles show a generic widget.
 - Wear OS companion.
 - Server backup administration.
 - Advanced administrator dashboards and listening statistics.
@@ -348,10 +349,11 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - Tapping a Child mode book cover starts or resumes the book. Long pressing opens its details.
   The cover itself is the playback control.
 - BW-SYS-01 Android shortcuts and automation use one allowlisted action contract. Continue selects
-  the active profile's locally remembered audiobook and delegates to normal playback. Third-party
-  playback commands require opt-in for the active profile and an unlocked device and profile.
-- BW-QS-01 The BookWave Quick Settings tile offers Continue, Play, or Pause through the same action
-  contract. Tile labels never contain book or profile metadata.
+  the active profile's locally remembered audiobook. Play and Toggle use the profile's loaded playable
+  Media3 audiobook when available and fall back to the remembered audiobook. Third-party playback
+  commands require opt-in for the active profile and an unlocked device and profile.
+- BW-QS-01 The system-sized BookWave Quick Settings tile toggles playback and shows a progress
+  percentage where the host displays the subtitle. Protected profiles use a generic state.
 - Home shelf cards reserve a consistent number of lines for book and series labels so long titles do
   not change card height within a shelf. Library book rows reserve two title lines and can grow for
   series and progress metadata at larger text sizes.

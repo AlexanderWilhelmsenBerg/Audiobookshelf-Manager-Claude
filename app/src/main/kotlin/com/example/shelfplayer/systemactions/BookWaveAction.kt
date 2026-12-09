@@ -28,6 +28,7 @@ internal sealed interface BookWaveAction {
         OpenDownloads("open-downloads"),
         OpenHistory("open-history"),
         OpenSleepSettings("open-sleep-settings"),
+        OpenSleepTimer("open-sleep-timer"),
     }
 
     data class StartSleepTimer(val duration: Duration) : BookWaveAction

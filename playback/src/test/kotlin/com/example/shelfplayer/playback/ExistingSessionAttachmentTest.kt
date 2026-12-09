@@ -28,6 +28,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * Issue #75 — a fresh phone-side controller can recover the already-live session instead of waiting for
@@ -66,6 +67,25 @@ class ExistingSessionAttachmentTest {
             player.clearMediaItems()
             assertNull(player.playbackUiState().ownerProfileId)
             assertFalse(player.playWhenReady)
+        } finally {
+            player.release()
+        }
+    }
+
+    @Test
+    fun `held resume metadata is distinguishable from a loaded book`() {
+        val player = ExoPlayer.Builder(context).build()
+        try {
+            val metadata = book().mediaMetadata.buildUpon().setExtras(
+                Bundle().apply {
+                    putString(MediaItems.KEY_OWNER_PROFILE_ID, "owner-a")
+                    putBoolean(MediaItems.KEY_RESUME_PLACEHOLDER, true)
+                },
+            ).build()
+            player.setMediaItem(book().buildUpon().setMediaMetadata(metadata).build())
+            assertTrue(player.playbackUiState().isResumePlaceholder)
+            player.setMediaItem(book())
+            assertFalse(player.playbackUiState().isResumePlaceholder)
         } finally {
             player.release()
         }

@@ -12,12 +12,16 @@ import com.example.shelfplayer.core.model.Profile
 import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.library.Book
 import com.example.shelfplayer.core.model.lock.ProfileLockState
+import com.example.shelfplayer.domain.library.SeriesDisplayLabel
 import com.example.shelfplayer.domain.repository.LibraryRepository
 import com.example.shelfplayer.domain.repository.ProfileLockRepository
 import com.example.shelfplayer.domain.repository.ProfileRepository
 import com.example.shelfplayer.domain.repository.RememberedBookRepository
 import com.example.shelfplayer.feature.browse.coverUrlsFor
 import com.example.shelfplayer.playback.PlaybackController
+import com.example.shelfplayer.systemactions.SystemBookProgress
+import com.example.shelfplayer.systemactions.loadedBookFor
+import com.example.shelfplayer.systemactions.storedSystemProgress
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -42,7 +46,8 @@ internal sealed interface WidgetPlayback {
         val profileId: ProfileId,
         val title: String,
         val author: String?,
-        val progress: Float?,
+        val series: String?,
+        val progress: SystemBookProgress?,
         val isPlaying: Boolean,
         val cover: Bitmap? = null,
     ) : WidgetPlayback
@@ -61,7 +66,9 @@ internal class WidgetPlaybackProjection @Inject constructor(
     private val images: ImageLoader,
 ) {
     private val live = playback.state
-        .map { LiveBook(it.ownerProfileId, it.bookId, it.isPlaying) }
+        .map { state ->
+            LiveBook(state.ownerProfileId, state.ownerProfileId?.let(state::loadedBookFor), state.playWhenReady)
+        }
         .distinctUntilChanged()
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -105,8 +112,9 @@ internal class WidgetPlaybackProjection @Inject constructor(
         val state = WidgetPlayback.BookCard(
             profileId = profileId,
             title = book.title,
-            author = book.authors.firstOrNull()?.name,
-            progress = book.progress?.fractionComplete,
+            author = book.authors.joinToString { it.name }.takeIf(String::isNotBlank),
+            series = SeriesDisplayLabel.primary(book.seriesMemberships),
+            progress = book.storedSystemProgress(),
             isPlaying = playing,
         )
         emit(state)

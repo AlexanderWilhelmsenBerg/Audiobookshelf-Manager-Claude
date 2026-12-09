@@ -189,9 +189,10 @@ class PlaybackController @Inject constructor(
         ): AppResult<Unit> = this@PlaybackController.open(bookId, startPlaying, owner, stillAuthorized)
 
         /** Attaching to a live session never starts the service on an idle phone. */
-        suspend fun existingPlayback(): PlaybackUiState {
-            liveSession.currentToken()?.let { attachToExistingSession(it) } ?: return PlaybackUiState.Idle
-            return state.value
+        suspend fun existingPlayback(): PlaybackUiState = withContext(mainDispatcher) {
+            val token = liveSession.currentToken() ?: return@withContext PlaybackUiState.Idle
+            attachToExistingSession(token)
+            if (controllerToken == token && controller?.isConnected == true) state.value else PlaybackUiState.Idle
         }
 
         suspend fun controlExistingBook(
@@ -213,7 +214,7 @@ class PlaybackController @Inject constructor(
 
                 ExistingPlaybackAction.Pause -> media.pause()
 
-                ExistingPlaybackAction.Toggle -> if (media.playWhenReady) media.pause() else media.playOrResume()
+                ExistingPlaybackAction.Toggle -> if (media.hasPlayIntent()) media.pause() else media.playOrResume()
 
                 is ExistingPlaybackAction.Skip ->
                     seek(media, audioOutputs.positions.effectivePosition(media) + action.delta, PlaybackEvent.Skip)
@@ -362,6 +363,7 @@ class PlaybackController @Inject constructor(
 
     private fun MediaController.playOrResume() {
         if (mediaItemCount > 0 && needsPreparing()) prepare()
+        if (playbackState == Player.STATE_ENDED) seekToDefaultPosition()
         play()
     }
 
@@ -625,7 +627,7 @@ class PlaybackController @Inject constructor(
     private suspend fun attachToExistingSession(token: SessionToken) {
         withContext(mainDispatcher) {
             connectionMutex.withLock {
-                if (controller != null && controllerToken == token) return@withLock
+                if (controllerToken == token && controller?.isConnected == true) return@withLock
 
                 // A different direct token means the service replaced its MediaSession. Drop the old client
                 // before attaching to the replacement so stale state cannot win the next publish.
@@ -794,9 +796,13 @@ internal fun Player.playbackUiState(
         // thing left is to tell the listener and offer the button.
         hasFailed = playerError != null,
         ownerProfileId = item?.let(MediaItems::ownerOf),
-        playWhenReady = playWhenReady && playerError == null && playbackState != Player.STATE_ENDED,
+        playWhenReady = hasPlayIntent(),
+        isResumePlaceholder = item?.let(MediaItems::isResumePlaceholder) == true,
     )
 }
+
+private fun Player.hasPlayIntent(): Boolean =
+    playWhenReady && playerError == null && playbackState != Player.STATE_ENDED
 
 /**
  * What the app shows about playback.
@@ -831,6 +837,8 @@ data class PlaybackUiState(
     val ownerProfileId: ProfileId? = null,
     /** The user's current transport choice, including while Media3 is buffering. */
     val playWhenReady: Boolean = isPlaying,
+    /** Media3 holds a browse/resume card rather than a playable book. */
+    val isResumePlaceholder: Boolean = false,
 ) {
     /** Fraction in `0.0..1.0`; `0` when the duration is not known yet rather than a division by zero. */
     val fractionComplete: Float
