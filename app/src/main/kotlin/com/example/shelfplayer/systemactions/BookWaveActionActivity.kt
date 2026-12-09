@@ -1,5 +1,6 @@
 package com.example.shelfplayer.systemactions
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
@@ -65,14 +66,7 @@ internal abstract class BookWaveActionActivity : ComponentActivity() {
             )
             return
         }
-        val message = when (result) {
-            SystemActionResult.Locked -> R.string.system_actions_unlock
-            SystemActionResult.Disabled -> R.string.system_actions_disabled
-            SystemActionResult.Unavailable -> R.string.system_actions_unavailable
-            SystemActionResult.Failed -> R.string.system_actions_failed
-            SystemActionResult.Completed, is SystemActionResult.Navigate -> null
-        }
-        if (message != null) Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        result.showActionMessage(this)
     }
 
     private companion object {
@@ -88,4 +82,15 @@ internal class ExternalBookWaveActionActivity : BookWaveActionActivity() {
 @AndroidEntryPoint
 internal class TrustedBookWaveActionActivity : BookWaveActionActivity() {
     override val external = false
+}
+
+internal fun SystemActionResult.showActionMessage(context: Context) {
+    val message = when (this) {
+        SystemActionResult.Locked -> R.string.system_actions_unlock
+        SystemActionResult.Disabled -> R.string.system_actions_disabled
+        SystemActionResult.Unavailable -> R.string.system_actions_unavailable
+        SystemActionResult.Failed -> R.string.system_actions_failed
+        SystemActionResult.Completed, is SystemActionResult.Navigate -> null
+    }
+    if (message != null) Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
 }

@@ -3,9 +3,9 @@ package com.example.shelfplayer.widget
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -36,6 +37,7 @@ import com.example.shelfplayer.systemactions.SystemActionIntents
 import com.example.shelfplayer.systemactions.SystemActionPolicy
 import com.example.shelfplayer.systemactions.SystemActionResult
 import com.example.shelfplayer.systemactions.loadedBookFor
+import com.example.shelfplayer.systemactions.showActionMessage
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
@@ -68,7 +70,7 @@ internal class WidgetSleepTimerActivity : ComponentActivity() {
     private suspend fun openPopup(profile: ProfileId) {
         val request = actions.run(Command.OpenSleepTimer, expectedProfile = profile)
         if (request !is SystemActionResult.Navigate) {
-            showFailure(request)
+            request.showActionMessage(this)
             finish()
             return
         }
@@ -76,7 +78,7 @@ internal class WidgetSleepTimerActivity : ComponentActivity() {
         val owner = request.owner
         playback.system.existingPlayback()
         policy.denial(owner)?.let {
-            showFailure(it)
+            it.showActionMessage(this)
             finish()
             return
         }
@@ -105,26 +107,10 @@ internal class WidgetSleepTimerActivity : ComponentActivity() {
     private fun setTimer(owner: PlaybackOpenOwner, mode: SleepTimerMode?) {
         if (applying?.isActive == true) return
         applying = lifecycleScope.launch {
-            when (val result = actions.setWidgetSleepTimer(owner, mode)) {
-                SystemActionResult.Completed -> finish()
-
-                SystemActionResult.Locked -> {
-                    showFailure(result)
-                    finish()
-                }
-
-                else -> showFailure(result)
-            }
+            val result = actions.setWidgetSleepTimer(owner, mode)
+            result.showActionMessage(this@WidgetSleepTimerActivity)
+            if (result == SystemActionResult.Completed || result == SystemActionResult.Locked) finish()
         }
-    }
-
-    private fun showFailure(result: SystemActionResult) {
-        val message = when (result) {
-            SystemActionResult.Locked -> R.string.system_actions_unlock
-            SystemActionResult.Failed -> R.string.system_actions_failed
-            else -> R.string.system_actions_unavailable
-        }
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
     companion object {
@@ -142,6 +128,7 @@ private fun WidgetSleepTimerPopup(
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
+        modifier = Modifier.padding(horizontal = 12.dp),
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.sleep_timer_title)) },
         text = { SleepTimerOptions(state, canStart, onSelect, Modifier.verticalScroll(rememberScrollState())) },
