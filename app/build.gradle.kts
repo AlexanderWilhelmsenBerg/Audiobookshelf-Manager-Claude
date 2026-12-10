@@ -8,8 +8,8 @@ plugins {
     alias(libs.plugins.kover)
 }
 
-val githubRelease = providers.gradleProperty("bookwave.githubRelease").map(String::toBooleanStrict).orElse(false)
 val companion = providers.gradleProperty("bookwave.companion").map(String::toBooleanStrict).orElse(false).get()
+val githubRelease = providers.gradleProperty("bookwave.githubRelease").map(String::toBooleanStrict).orElse(companion)
 
 android {
     defaultConfig {

@@ -97,6 +97,7 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
 
     private val rolling = ArrayDeque<Row>()
     private val windows = ArrayDeque<Window>()
+    private val startupRows = ArrayDeque<Row>()
 
     @Synchronized
     fun start() {
@@ -114,6 +115,7 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
     fun clear(keepRecording: Boolean) {
         stop()
         windows.clear()
+        startupRows.clear()
         if (keepRecording) start()
     }
 
@@ -127,6 +129,20 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
     fun outputEvent(capture: Capture, epoch: Long?, kind: String) {
         if (active !== capture) return
         add(Row(capture, nowNs(), epoch, kind))
+    }
+
+    /** Keep sparse reset evidence even if a route marker never opens a write window. */
+    fun startupEvent(event: String, epoch: Long? = null, details: () -> String = { "" }) {
+        val capture = active ?: return
+        val row = Row(capture, nowNs(), epoch, "audio-startup", fields = "event=$event ${details()}")
+        keepStartupRow(row)
+    }
+
+    @Synchronized
+    private fun keepStartupRow(row: Row) {
+        if (active !== row.capture) return
+        if (startupRows.size == MAX_STARTUP_ROWS) startupRows.removeFirst()
+        startupRows.addLast(row)
     }
 
     @Synchronized
@@ -145,7 +161,10 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
     private fun positionWrite(capture: Capture, stage: PlaybackPositionWrite, targetMs: Long) {
         if (active !== capture) return
         val target = targetMs.takeUnless { it == C.TIME_UNSET }?.toString() ?: "null"
-        add(Row(capture, nowNs(), null, "position-action", fields = "stage=$stage targetMs=$target"))
+        val atNs = nowNs()
+        val fields = "stage=$stage targetMs=$target"
+        add(Row(capture, atNs, null, "position-action", fields = fields))
+        keepStartupRow(Row(capture, atNs, null, "audio-startup", fields = "event=position-action $fields"))
     }
 
     @Synchronized
@@ -197,7 +216,7 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
     }
 
     @Synchronized
-    private fun snapshot(): List<Row> = windows.flatMap(Window::rows)
+    private fun snapshot(): List<Row> = windows.flatMap(Window::rows) + startupRows
 
     fun nowNs(): Long = clock.elapsed().inWholeNanoseconds
 
@@ -210,5 +229,6 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
         const val MAX_PRE_ROWS = 768
         const val MAX_WINDOW_ROWS = 1_024
         const val MAX_WINDOWS = 6
+        const val MAX_STARTUP_ROWS = 512
     }
 }

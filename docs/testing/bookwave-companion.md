@@ -1,7 +1,10 @@
 # BookWave Companion acceptance
 
 Build APK accepts `companion-test` delivery with the debug variant. Install the signed BookWave debug APK and
-the signed Companion APK from the same run. The normal stable and debug update feeds carry their usual package IDs.
+the signed Companion APK from the same run. Companion checks its own prerelease feed in **Settings → About**.
+Copy a verified signed Companion APK into a prerelease tagged `bookwave-companion-<versionCode>`, with an
+asset of the same name plus `.apk`. Keep the matching Companion R8 mapping from the build. Existing Companion
+installations without an updater need the signed APK installed over them once.
 
 1. Open Companion before pairing. Verify it offers **Import from BookWave** with no sign-in fields and that its
    heading and instructions are readable in the light and dark themes. Verify its Android Auto media library
@@ -21,6 +24,15 @@ the signed Companion APK from the same run. The normal stable and debug update f
 6. While Companion plays, select **Unlink BookWave Companion** under BookWave **Settings → About**. Within one
    link check, verify that Companion stops, its previously cached Android Auto books are unavailable, and the
    phone shows setup. Repeat by removing or signing out the linked profile in BookWave.
+
+### Trace a car playback start
+
+In **Companion → Settings → About → Advanced & diagnostics → Playback diagnostics**, start recording before
+playing a book from the car. Leave the adult book playing in the headset. After the test, stop the Companion
+capture and export JSON. The `audio-startup` events contain Media3 load stages, transport and position changes,
+and caller stacks for sink flushes, output flushes and releases. Match `monotonicNs` to the phone trace and
+`trackEpoch` to the other Companion audio events. Use the mapping for the exact Companion APK to retrace
+release stacks. The capture records timing, code locations and error types without URLs or error messages.
 
 The permission-protected handshake serves the approved profile only and validates the caller's package and signer.
 Companion holds access tokens in memory. BookWave keeps the refresh token and owns token renewal. Each app keeps

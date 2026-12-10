@@ -33,6 +33,19 @@ class PublishedUpdateTest {
     }
 
     @Test
+    fun companionOnlyReadsItsOwnPrereleaseFeed() {
+        val releases = JSONArray()
+            .put(release("bookwave-companion-2365", prerelease = true))
+            .put(release("bookwave-companion-2370"))
+            .put(release("bookwave-debug-2380", prerelease = true))
+            .put(release("bookwave-release-2390"))
+        assertEquals(2365L, selectUpdate(releases, UpdateChannel.Companion, INSTALLED)?.versionCode)
+        assertEquals(2380L, selectUpdate(releases, UpdateChannel.Debug, INSTALLED)?.versionCode)
+        assertEquals(2390L, selectUpdate(releases, UpdateChannel.Release, INSTALLED)?.versionCode)
+        assertNull(selectUpdate(releases, UpdateChannel.Companion, 2365L))
+    }
+
+    @Test
     fun wrongAssetUrlMissingHashAndWrongPrereleaseFlagAreIgnored() {
         val releases = JSONArray()
             .put(release("bookwave-release-2450", prerelease = true))

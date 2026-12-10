@@ -21,11 +21,13 @@ internal class DiagnosticAudioSink(
     }
 
     override fun handleDiscontinuity() {
+        trace.startupEvent("sink-discontinuity", playerProbe.trackEpoch)
         event("audio-sink-discontinuity")
         super.handleDiscontinuity()
     }
 
     override fun flush() {
+        trace.startupEvent("sink-flush", playerProbe.trackEpoch, ::audioResetCallers)
         playerProbe.recording?.flush(playerProbe)
         event("audio-sink-flush")
         super.flush()
@@ -35,3 +37,9 @@ internal class DiagnosticAudioSink(
         trace.active?.let { trace.outputEvent(it, null, kind) }
     }
 }
+
+/** Keep only code locations. Companion's signed build retains its R8 map for retracing them. */
+internal fun audioResetCallers(): String = Throwable().stackTrace.asSequence()
+    .drop(1)
+    .take(16)
+    .joinToString(separator = " | ", prefix = "callerStack=") { "at $it" }

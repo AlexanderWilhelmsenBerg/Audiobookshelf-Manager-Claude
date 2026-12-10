@@ -568,6 +568,7 @@ class PlaybackService : MediaLibraryService() {
 
     private fun attachPlayerListeners(exoPlayer: ExoPlayer) {
         playerEvents = PlayerEvents().also(exoPlayer::addListener)
+        exoPlayer.addAnalyticsListener(StartupTraceListener(audioRouteLab.outputWrites))
         exoPlayer.addListener(
             PlaybackFocusDiagnostics(clock) { fields ->
                 autoTraces.log("Playback focus observation", fields = fields + carSnapshotFields())

@@ -301,17 +301,19 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: loopbound-web-${{ github.run_id }}
-          path: app/src/main/assets/loopbound
+          path: app/src/${{ needs.source.outputs.variant }}/assets/loopbound
 
       - name: Verify staged Loopbound bundle
         if: ${{ needs.source.outputs.include_loopbound == 'true' }}
         env:
           EXPECTED_LOOPBOUND_SHA: ${{ needs.loopbound.outputs.sha }}
+          VARIANT: ${{ needs.source.outputs.variant }}
         run: |
           set -euo pipefail
-          test -f app/src/main/assets/loopbound/index.html
-          test -f app/src/main/assets/loopbound/BOOKWAVE_LOOPBOUND_VERSION
-          ACTUAL_LOOPBOUND_SHA=$(tr -d '\r\n' < app/src/main/assets/loopbound/BOOKWAVE_LOOPBOUND_VERSION)
+          BUNDLE="app/src/$VARIANT/assets/loopbound"
+          test -f "$BUNDLE/index.html"
+          test -f "$BUNDLE/BOOKWAVE_LOOPBOUND_VERSION"
+          ACTUAL_LOOPBOUND_SHA=$(tr -d '\r\n' < "$BUNDLE/BOOKWAVE_LOOPBOUND_VERSION")
           if [ "$ACTUAL_LOOPBOUND_SHA" != "$EXPECTED_LOOPBOUND_SHA" ]; then
             echo "::error::Loopbound bundle version marker does not match the build job."
             exit 1
@@ -543,6 +545,11 @@ jobs:
           BADGING=$("$TOOLS/aapt2" dump badging "$APK")
           grep -q "^package: name='org.homebord.bookwave.companion' versionCode='$HOST_VERSION'" <<< "$BADGING"
           grep -q "^application-label:'BookWave Companion'$" <<< "$BADGING"
+          FILES=$(unzip -Z1 "$APK")
+          if grep -q '^assets/loopbound/' <<< "$FILES"; then
+            echo "::error::The Companion update cannot contain the Loopbound test bundle."
+            exit 1
+          fi
           CERTS=$("$TOOLS/apksigner" verify --print-certs "$APK")
           SIGNER=$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([[:xdigit:]]{64})[[:space:]]*$/\1/p' <<<"$CERTS")
           test "$SIGNER" = "$EXPECTED_SIGNER"
@@ -554,6 +561,15 @@ jobs:
         with:
           path: bookwave-companion-${{ steps.version.outputs.label }}.apk
           archive: false
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Companion R8 mapping
+        if: ${{ needs.source.outputs.build_companion == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: bookwave-companion-mapping-${{ steps.version.outputs.label }}
+          path: app/build/outputs/mapping/release/mapping.txt
           if-no-files-found: error
           retention-days: 30
 
