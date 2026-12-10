@@ -178,6 +178,13 @@ class ApkWorkflowTest(unittest.TestCase):
         self.assertIn("use a debug BookWave host", result.stdout)
         self.assertEqual({}, settings)
 
+    def test_companion_test_can_build_without_the_optional_web_bundle(self):
+        result, settings = resolve_apk(MANUAL_DELIVERY="companion-test", MANUAL_BUILD_LOOPBOUND_TEST="false")
+        self.assertEqual(0, result.returncode, result.stderr or result.stdout)
+        self.assertEqual("true", settings["build_companion"])
+        self.assertEqual("false", settings["include_loopbound"])
+        self.assertEqual("false", settings["publish_update"])
+
     def test_stable_public_updates_require_main(self):
         result, _ = resolve_apk(MANUAL_VARIANT="release", MANUAL_SOURCE_BRANCH="feature")
         self.assertNotEqual(0, result.returncode)

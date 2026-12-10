@@ -39,7 +39,9 @@ internal class DiagnosticAudioSink(
 }
 
 /** Keep only code locations. Companion's signed build retains its R8 map for retracing them. */
-internal fun audioResetCallers(): String = Throwable().stackTrace.asSequence()
+internal fun audioResetCallers(): String = Throwable("Audio reset caller").stackTrace.asSequence()
     .drop(1)
-    .take(16)
+    .take(MAX_RESET_CALLERS)
     .joinToString(separator = " | ", prefix = "callerStack=") { "at $it" }
+
+private const val MAX_RESET_CALLERS = 16

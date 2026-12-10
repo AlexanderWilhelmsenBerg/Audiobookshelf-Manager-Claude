@@ -38,7 +38,7 @@ on:
           - loopbound-test
           - companion-test
       build_loopbound_test:
-        description: 'Also queue a separate signed Loopbound test APK when publishing an update'
+        description: 'Queue a Loopbound APK for updates or bundle it in the Companion test host'
         type: boolean
         default: true
       loopbound_ref:
@@ -149,7 +149,7 @@ jobs:
                 exit 1
               fi
               PUBLISH_UPDATE=false
-              INCLUDE_LOOPBOUND=true
+              INCLUDE_LOOPBOUND="${MANUAL_BUILD_LOOPBOUND_TEST:-true}"
               BUILD_COMPANION=true
               ;;
             *) echo "::error::Unsupported APK delivery: $DELIVERY"; exit 1 ;;

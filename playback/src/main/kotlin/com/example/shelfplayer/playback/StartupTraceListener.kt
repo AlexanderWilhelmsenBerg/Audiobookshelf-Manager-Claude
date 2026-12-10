@@ -46,11 +46,9 @@ internal class StartupTraceListener(private val trace: AudioOutputWriteTrace) : 
         wasCanceled: Boolean,
     ) {
         trace.startupEvent("load-error") {
-            val response = (error as? HttpDataSource.InvalidResponseCodeException)?.responseCode
-            "${loadFields(
-                loadEventInfo,
-                mediaLoadData,
-            )} type=${error.javaClass.name} httpStatus=$response canceled=$wasCanceled"
+            val httpStatus = (error as? HttpDataSource.InvalidResponseCodeException)?.responseCode?.toString() ?: "none"
+            val fields = loadFields(loadEventInfo, mediaLoadData)
+            "$fields type=${error.javaClass.name} httpStatus=$httpStatus canceled=$wasCanceled"
         }
     }
 

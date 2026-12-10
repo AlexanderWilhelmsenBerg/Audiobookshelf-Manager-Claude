@@ -2,6 +2,7 @@
 
 Build APK accepts `companion-test` delivery with the debug variant. Install the signed BookWave debug APK and
 the signed Companion APK from the same run. Companion checks its own prerelease feed in **Settings → About**.
+Turn off `build_loopbound_test` when the debug host does not need the optional Loopbound bundle.
 Copy a verified signed Companion APK into a prerelease tagged `bookwave-companion-<versionCode>`, with an
 asset of the same name plus `.apk`. Keep the matching Companion R8 mapping from the build. Existing Companion
 installations without an updater need the signed APK installed over them once.
