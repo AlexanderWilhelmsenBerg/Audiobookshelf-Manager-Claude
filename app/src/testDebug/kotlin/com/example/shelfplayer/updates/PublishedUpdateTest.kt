@@ -35,14 +35,14 @@ class PublishedUpdateTest {
     @Test
     fun companionOnlyReadsItsOwnPrereleaseFeed() {
         val releases = JSONArray()
-            .put(release("bookwave-companion-2365", prerelease = true))
+            .put(release("bookwave-companion-$LATEST_COMPANION", prerelease = true))
             .put(release("bookwave-companion-2370"))
-            .put(release("bookwave-debug-2380", prerelease = true))
-            .put(release("bookwave-release-2390"))
-        assertEquals(2365L, selectUpdate(releases, UpdateChannel.Companion, INSTALLED)?.versionCode)
-        assertEquals(2380L, selectUpdate(releases, UpdateChannel.Debug, INSTALLED)?.versionCode)
-        assertEquals(2390L, selectUpdate(releases, UpdateChannel.Release, INSTALLED)?.versionCode)
-        assertNull(selectUpdate(releases, UpdateChannel.Companion, 2365L))
+            .put(release("bookwave-debug-$LATEST_DEBUG", prerelease = true))
+            .put(release("bookwave-release-$LATEST_RELEASE"))
+        assertEquals(LATEST_COMPANION, selectUpdate(releases, UpdateChannel.Companion, INSTALLED)?.versionCode)
+        assertEquals(LATEST_DEBUG, selectUpdate(releases, UpdateChannel.Debug, INSTALLED)?.versionCode)
+        assertEquals(LATEST_RELEASE, selectUpdate(releases, UpdateChannel.Release, INSTALLED)?.versionCode)
+        assertNull(selectUpdate(releases, UpdateChannel.Companion, LATEST_COMPANION))
     }
 
     @Test
@@ -103,6 +103,7 @@ class PublishedUpdateTest {
         const val INSTALLED = 2332L
         const val LATEST_RELEASE = 2360L
         const val LATEST_DEBUG = 2410L
+        const val LATEST_COMPANION = 2365L
         const val SHA256_HEX_LENGTH = 64
         const val ASSET_BYTES = 1_000
         const val DOWNLOAD_BASE =
