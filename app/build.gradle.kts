@@ -40,10 +40,14 @@ android {
                 res.srcDir("src/companion/res")
             }
         }
-        named("debug") { java.srcDir("src/githubUpdates/kotlin") }
+        named("debug") {
+            java.srcDir("src/githubUpdates/kotlin")
+            res.srcDir("src/githubUpdates/res")
+        }
         named("release") {
             if (githubRelease.get()) {
                 java.srcDir("src/githubUpdates/kotlin")
+                res.srcDir("src/githubUpdates/res")
                 manifest.srcFile("src/githubUpdates/AndroidManifest.xml")
             } else {
                 java.srcDir("src/storeDistribution/kotlin")
