@@ -20,7 +20,6 @@ import com.example.shelfplayer.core.model.auth.SessionStatus
 import com.example.shelfplayer.data.auth.LinkedAccountCredentials
 import com.example.shelfplayer.data.auth.SessionTokenProvider
 import com.example.shelfplayer.domain.playback.PlaybackHandover
-import com.example.shelfplayer.domain.usecase.SyncAccountUseCase
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
@@ -47,7 +46,6 @@ internal class CompanionLinkClient @Inject constructor(
     private val settings: AppSettingsDataSource,
     private val sessionTokens: Lazy<SessionTokenProvider>,
     private val handover: Lazy<PlaybackHandover>,
-    private val syncAccount: Lazy<SyncAccountUseCase>,
     private val access: Optional<LinkedProfileAccess>,
     @param:Dispatcher(ShelfDispatcher.Io) private val io: CoroutineDispatcher,
     @param:ApplicationScope private val scope: CoroutineScope,
@@ -133,7 +131,6 @@ internal class CompanionLinkClient @Inject constructor(
             try {
                 if (!save(HOST, host)) return@withLock false
                 accept(result.snapshot)
-                scope.launch { syncAccount.get()() }
                 true
             } catch (_: IOException) {
                 dropAuthorization()
