@@ -12,8 +12,14 @@
          This is intentionally narrow; BookWave does not request QUERY_ALL_PACKAGES. -->
     <queries>
         <package android:name="com.garmin.android.apps.connectmobile" />
+        <package android:name="org.homebord.bookwave" />
+        <package android:name="org.homebord.bookwave.debug" />
+        <package android:name="org.homebord.bookwave.companion" />
     </queries>
 
+    <permission android:name="${applicationId}.permission.COMPANION_LINK" android:protectionLevel="signature" />
+    <uses-permission android:name="org.homebord.bookwave.permission.COMPANION_LINK" />
+    <uses-permission android:name="org.homebord.bookwave.debug.permission.COMPANION_LINK" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Optional, requested only from the phone output chooser; no scanning or location access. -->
@@ -66,11 +72,11 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
-        android:icon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
+        android:icon="${bookwaveInstallIcon}"
+        android:label="${bookwaveInstallLabel}"
         android:localeConfig="@xml/locales_config"
         android:networkSecurityConfig="@xml/network_security_config"
-        android:roundIcon="@mipmap/ic_launcher_round"
+        android:roundIcon="${bookwaveRoundIcon}"
         android:supportsRtl="true"
         android:theme="@style/Theme.ShelfPlayer"
         tools:targetApi="33">
@@ -90,6 +96,22 @@
         <meta-data
             android:name="com.google.android.gms.car.application"
             android:resource="@xml/automotive_app_desc" />
+
+        <service
+            android:name="com.example.shelfplayer.playback.PlaybackService"
+            android:icon="${bookwaveInstallIcon}" />
+
+        <activity
+            android:name=".companion.CompanionApprovalActivity"
+            android:exported="true"
+            android:permission="${applicationId}.permission.COMPANION_LINK" />
+
+        <provider
+            android:name=".companion.CompanionLinkProvider"
+            android:authorities="${applicationId}.companion-link"
+            android:exported="true"
+            android:permission="${applicationId}.permission.COMPANION_LINK"
+            android:grantUriPermissions="false" />
 
 
         <!--
@@ -200,8 +222,8 @@
             android:targetActivity=".MainActivity"
             android:enabled="true"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_bookwave"
-            android:roundIcon="@mipmap/ic_launcher_bookwave_round">
+            android:icon="${bookwaveDefaultShortcutIcon}"
+            android:roundIcon="${bookwaveDefaultShortcutRoundIcon}">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

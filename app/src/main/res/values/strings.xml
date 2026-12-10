@@ -30,6 +30,19 @@
       translator has to decide.
     -->
     <string name="app_name" translatable="false">BookWave</string>
+    <string name="companion_app_name" translatable="false">BookWave Companion</string>
+    <string name="companion_source_debug" translatable="false">BookWave Debug</string>
+    <string name="companion_import">Import from BookWave</string>
+    <string name="companion_import_summary">Choose a Child mode profile in BookWave to use its library here and in Android Auto.</string>
+    <string name="companion_import_missing">Install or update BookWave on this phone, then try again.</string>
+    <string name="companion_import_failed">The profile could not be imported. Open BookWave and try again.</string>
+    <string name="companion_approve_title">Choose a profile for Companion</string>
+    <string name="companion_approve_summary">Companion can play and save progress for the profile you select. You can revoke access from Settings → About.</string>
+    <string name="companion_approve_empty">Set up an unlocked Child mode listener profile on an HTTPS server in BookWave, then try again. Profiles protected by a passcode stay in BookWave.</string>
+    <string name="companion_cancel">Cancel</string>
+    <string name="companion_unlink">Unlink BookWave Companion</string>
+    <string name="companion_profile_managed">Manage the linked profile in BookWave.</string>
+    <string name="companion_back">Back</string>
 
     <string name="home_title">All libraries</string>
     <string name="home_account">%1$s, %2$s logged in</string>

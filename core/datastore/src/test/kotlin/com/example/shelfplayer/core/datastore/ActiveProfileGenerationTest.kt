@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
+import java.util.Optional
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -80,14 +81,32 @@ class ActiveProfileGenerationTest {
         assertTrue(source.activeProfileGeneration > 0)
     }
 
+    @Test
+    fun `a companion cached selection stays hidden until approved and disappears on revocation`() = runTest {
+        val initial = AppSettings.newBuilder().setActiveProfileId(A.value).build()
+        val access = LinkedProfileAccess()
+        val source = source(initial, access = access)
+        assertNull(source.activeProfileId.first())
+        access.authorize(B)
+        assertNull(source.activeProfileId.first())
+        access.authorize(A)
+        assertEquals(A, source.activeProfileId.first())
+        val authorized = requireNotNull(source.stableActiveProfileGeneration)
+        access.authorize(null)
+        assertNull(source.activeProfileId.first())
+        assertTrue(requireNotNull(source.stableActiveProfileGeneration) > authorized)
+    }
+
     private fun source(
         initial: AppSettings = AppSettings.getDefaultInstance(),
         store: DataStore<AppSettings> = MemoryStore(initial),
+        access: LinkedProfileAccess? = null,
     ) = AppSettingsDataSource(
         dataStore = store,
         logger = object : Logger {
             override fun log(event: LogEvent) = Unit
         },
+        linkedProfile = Optional.ofNullable(access),
     )
 
     private class MemoryStore(initial: AppSettings, private val beforePublish: suspend () -> Unit = {}) :

@@ -9,11 +9,13 @@ import com.example.shelfplayer.core.common.dispatcher.Dispatcher
 import com.example.shelfplayer.core.common.dispatcher.ShelfDispatcher
 import com.example.shelfplayer.core.datastore.AppSettings
 import com.example.shelfplayer.core.datastore.AppSettingsSerializer
+import com.example.shelfplayer.core.datastore.LinkedProfileAccess
 import com.example.shelfplayer.core.datastore.security.KeystoreLockCipher
 import com.example.shelfplayer.core.datastore.security.KeystoreTokenCipher
 import com.example.shelfplayer.core.datastore.security.LockCipher
 import com.example.shelfplayer.core.datastore.security.TokenCipher
 import dagger.Binds
+import dagger.BindsOptionalOf
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -34,6 +36,9 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 interface SecurityModule {
+    @BindsOptionalOf
+    fun linkedProfileAccess(): LinkedProfileAccess
+
     @Binds
     @Singleton
     fun bindsTokenCipher(impl: KeystoreTokenCipher): TokenCipher

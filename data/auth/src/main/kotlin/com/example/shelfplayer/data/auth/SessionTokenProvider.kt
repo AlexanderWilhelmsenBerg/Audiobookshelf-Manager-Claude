@@ -7,6 +7,7 @@ import com.example.shelfplayer.core.model.auth.AuthSession
 import com.example.shelfplayer.core.model.auth.AuthToken
 import com.example.shelfplayer.core.network.http.ActiveCredential
 import com.example.shelfplayer.core.network.http.TokenProvider
+import java.util.Optional
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -51,12 +52,17 @@ import javax.inject.Singleton
  * silently inheriting whichever origin happened to be cached last.
  */
 @Singleton
-class SessionTokenProvider @Inject constructor(private val store: SessionTokenStore) : TokenProvider {
+class SessionTokenProvider @Inject constructor(
+    private val store: SessionTokenStore,
+    linked: Optional<LinkedAccountCredentials> = Optional.empty(),
+) : TokenProvider {
+    internal val linkedCredentials: LinkedAccountCredentials? = linked.orElse(null)
 
     private val cached = AtomicReference<CachedToken?>(null)
 
     override fun current(): ActiveCredential? = cached.get()?.let { held ->
-        ActiveCredential(token = held.token, serverBaseUrl = held.serverBaseUrl, profileId = held.profileId)
+        val token = if (linkedCredentials == null) held.token else linkedCredentials.accessFor(held.profileId)?.value
+        token?.let { ActiveCredential(token = it, serverBaseUrl = held.serverBaseUrl, profileId = held.profileId) }
     }
 
     /** The profile whose credential is currently attached to outgoing requests, if any. */
@@ -76,8 +82,8 @@ class SessionTokenProvider @Inject constructor(private val store: SessionTokenSt
      */
     suspend fun activate(profileId: ProfileId, serverBaseUrl: String): Boolean {
         cached.set(null)
-        val token = store.load(profileId.value, SessionTokenKind.Access) ?: return false
-        cached.set(CachedToken(profileId, token, serverBaseUrl))
+        val token = accessTokenFor(profileId)?.value ?: return false
+        cached.set(CachedToken(profileId, token.takeIf { linkedCredentials == null }, serverBaseUrl))
         return true
     }
 
@@ -168,8 +174,11 @@ class SessionTokenProvider @Inject constructor(private val store: SessionTokenSt
      * a background profile, or syncing one while another is on screen — and such a call must carry
      * *that* profile's credential (PRODUCT_SPEC 5.2).
      */
-    suspend fun accessTokenFor(profileId: ProfileId): AuthToken? =
+    suspend fun accessTokenFor(profileId: ProfileId): AuthToken? = if (linkedCredentials != null) {
+        linkedCredentials.accessFor(profileId)
+    } else {
         store.load(profileId.value, SessionTokenKind.Access)?.let(::AuthToken)
+    }
 
     /**
      * Forgets [profileId]'s tokens in memory and on disk.
@@ -184,7 +193,7 @@ class SessionTokenProvider @Inject constructor(private val store: SessionTokenSt
         store.clear(profileId.value)
     }
 
-    private data class CachedToken(val profileId: ProfileId, val token: String, val serverBaseUrl: String)
+    private data class CachedToken(val profileId: ProfileId, val token: String?, val serverBaseUrl: String)
 
     private companion object {
         /**

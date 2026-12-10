@@ -17,6 +17,17 @@
   English does.
 -->
 <resources>
+    <string name="companion_import">Importer fra BookWave</string>
+    <string name="companion_import_summary">Velg en barneprofil i BookWave for å bruke biblioteket her og i Android Auto.</string>
+    <string name="companion_import_missing">Installer eller oppdater BookWave på denne telefonen, og prøv på nytt.</string>
+    <string name="companion_import_failed">Profilen kunne ikke importeres. Åpne BookWave og prøv på nytt.</string>
+    <string name="companion_approve_title">Velg en profil for Companion</string>
+    <string name="companion_approve_summary">Companion kan spille av og lagre lyttefremdrift for profilen du velger. Du kan trekke tilbake tilgangen under Innstillinger → Om.</string>
+    <string name="companion_approve_empty">Aktiver barnemodus for en ulåst lytterprofil på en HTTPS-server i BookWave, og prøv på nytt. Profiler med kode forblir i BookWave.</string>
+    <string name="companion_cancel">Avbryt</string>
+    <string name="companion_unlink">Koble fra BookWave Companion</string>
+    <string name="companion_profile_managed">Administrer den tilkoblede profilen i BookWave.</string>
+    <string name="companion_back">Tilbake</string>
     <string name="tile_bookwave_action">BookWave, %1$s</string>
     <string name="tile_action_progress">%1$s · %2$s</string>
     <string name="tile_locked">Lås opp BookWave</string>
