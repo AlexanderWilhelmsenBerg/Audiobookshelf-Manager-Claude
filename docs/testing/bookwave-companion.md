@@ -4,7 +4,8 @@ Build APK accepts `companion-test` delivery with the debug variant. Install the 
 the signed Companion APK from the same run. The normal stable and debug update feeds carry their usual package IDs.
 
 1. Open Companion before pairing. Verify it offers **Import from BookWave** with no sign-in fields and that its
-   Android Auto media library contains no books. A compatible BookWave install must be present on the same Android user.
+   heading and instructions are readable in the light and dark themes. Verify its Android Auto media library
+   contains no books. A compatible BookWave install must be present on the same Android user.
 2. In BookWave, sign in to an Audiobookshelf listener account over HTTPS and turn on Child mode in Profiles.
    The first version pairs regular listener accounts without management permissions or a BookWave passcode.
    It respects the Audiobookshelf account's library permissions. Child mode changes presentation.
