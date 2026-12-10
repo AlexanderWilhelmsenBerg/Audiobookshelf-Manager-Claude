@@ -468,6 +468,7 @@
 
     <!-- PRODUCT_SPEC PLAY-008 — the sleep timer. -->
     <string name="sleep_timer_title">Sleep timer</string>
+    <string name="sleep_timer_close">Close</string>
     <string name="sleep_timer_open">Set a sleep timer</string>
     <!-- %1$s is the remaining time, such as "12 min". -->
     <string name="sleep_timer_active">Sleep timer: %1$s left</string>

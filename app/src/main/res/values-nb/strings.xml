@@ -365,6 +365,7 @@
 
     <!-- PRODUCT_SPEC PLAY-008 — sovetidsuret. -->
     <string name="sleep_timer_title">Sovetid</string>
+    <string name="sleep_timer_close">Lukk</string>
     <string name="sleep_timer_open">Still inn sovetid</string>
     <string name="sleep_timer_active">Sovetid: %1$s igjen</string>
     <string name="sleep_timer_off">Av</string>

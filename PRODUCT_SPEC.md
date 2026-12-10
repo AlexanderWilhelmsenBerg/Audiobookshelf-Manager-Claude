@@ -673,6 +673,7 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - Optional fade-out occurs over 5–30 seconds.
 - Timer survives activity recreation and displays remaining time in the full player and media notification.
 - The full player's ordinary Sleep action is replaced in place by the active remaining time; both states open the same sleep-timer interaction.
+- The Home-screen widget's Sleep action opens the timer choices in a pop-up over the launcher and returns to the launcher after selection or dismissal.
 - The active remaining timer is projected from the playback-owned timer into both expanded and compact media-notification layouts.
 - Compact/background Android system media controls must communicate the remaining timer as visible text, not only as a timer icon. On Android 13+ this is session metadata because System UI owns the media card.
 - A notification action extends the same timer by the configured amount.

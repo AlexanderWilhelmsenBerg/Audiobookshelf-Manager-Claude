@@ -17,7 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -64,10 +64,6 @@ fun SleepTimerSheet(
         sheetState = rememberModalBottomSheetState(),
         modifier = modifier,
     ) {
-        var isCustom by remember { mutableStateOf(state.isCustomLength()) }
-        var customMinutes by remember {
-            mutableIntStateOf(state.customMinutes() ?: DEFAULT_CUSTOM_MINUTES)
-        }
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -76,67 +72,82 @@ fun SleepTimerSheet(
                 text = stringResource(R.string.sleep_timer_title),
                 style = MaterialTheme.typography.titleMedium,
             )
-            if (!canStart) {
-                Text(
-                    text = stringResource(R.string.sleep_timer_requires_playing),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SleepTimerOptions(state, canStart, onSelect)
+        }
+    }
+}
+
+/** PLAY-008. Shared timer choices for the player sheet and the home-screen widget pop-up. */
+@Composable
+internal fun SleepTimerOptions(
+    state: SleepTimerState,
+    canStart: Boolean,
+    onSelect: (SleepTimerMode?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var isCustom by rememberSaveable { mutableStateOf(state.isCustomLength()) }
+    var customMinutes by rememberSaveable { mutableIntStateOf(state.customMinutes() ?: DEFAULT_CUSTOM_MINUTES) }
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (!canStart) {
+            Text(
+                text = stringResource(R.string.sleep_timer_requires_playing),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = !state.isActive,
+                onClick = { onSelect(null) },
+                label = { Text(text = stringResource(R.string.sleep_timer_off)) },
+            )
+            SleepTimerSettings.Presets.forEach { preset ->
+                val mode = SleepTimerMode.Fixed(preset)
                 FilterChip(
-                    selected = !state.isActive,
-                    onClick = { onSelect(null) },
-                    label = { Text(text = stringResource(R.string.sleep_timer_off)) },
-                )
-                SleepTimerSettings.Presets.forEach { preset ->
-                    val mode = SleepTimerMode.Fixed(preset)
-                    FilterChip(
-                        selected = state.mode == mode,
-                        enabled = canStart,
-                        onClick = { onSelect(mode) },
-                        label = {
-                            Text(
-                                text = stringResource(
-                                    R.string.sleep_timer_minutes,
-                                    preset.inWholeMinutes.toInt(),
-                                ),
-                            )
-                        },
-                    )
-                }
-                FilterChip(
-                    selected = state.mode == SleepTimerMode.EndOfChapter,
+                    selected = state.mode == mode,
                     enabled = canStart,
-                    onClick = { onSelect(SleepTimerMode.EndOfChapter) },
-                    label = { Text(text = stringResource(R.string.sleep_timer_end_of_chapter)) },
-                )
-                // PRODUCT_SPEC PLAY-008 — "custom". Selected when a running fixed timer is not one of the
-                // presets, so reopening the sheet shows the custom length as the chosen option rather than
-                // showing nothing selected.
-                FilterChip(
-                    selected = isCustom || state.isCustomLength(),
-                    enabled = canStart,
-                    onClick = { isCustom = !isCustom },
-                    label = { Text(text = stringResource(R.string.sleep_timer_custom)) },
+                    onClick = { onSelect(mode) },
+                    label = {
+                        Text(
+                            text = stringResource(
+                                R.string.sleep_timer_minutes,
+                                preset.inWholeMinutes.toInt(),
+                            ),
+                        )
+                    },
                 )
             }
-            if (isCustom) {
-                CustomLength(
-                    minutes = customMinutes,
-                    onMinutesChanged = { customMinutes = it },
-                    onStart = { onSelect(SleepTimerMode.Fixed(customMinutes.minutes)) },
-                    canStart = canStart,
-                )
-            }
-            if (state.isActive) {
-                Text(
-                    text = stringResource(R.string.sleep_timer_active, state.remaining.asShortLabel()),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                TextButton(onClick = { onSelect(state.mode) }, enabled = canStart) {
-                    Text(text = stringResource(R.string.sleep_timer_restart))
-                }
+            FilterChip(
+                selected = state.mode == SleepTimerMode.EndOfChapter,
+                enabled = canStart,
+                onClick = { onSelect(SleepTimerMode.EndOfChapter) },
+                label = { Text(text = stringResource(R.string.sleep_timer_end_of_chapter)) },
+            )
+            // PRODUCT_SPEC PLAY-008 — "custom". Selected when a running fixed timer is not one of the
+            // presets, so reopening the sheet shows the custom length as the chosen option rather than
+            // showing nothing selected.
+            FilterChip(
+                selected = isCustom || state.isCustomLength(),
+                enabled = canStart,
+                onClick = { isCustom = !isCustom },
+                label = { Text(text = stringResource(R.string.sleep_timer_custom)) },
+            )
+        }
+        if (isCustom) {
+            CustomLength(
+                minutes = customMinutes,
+                onMinutesChanged = { customMinutes = it },
+                onStart = { onSelect(SleepTimerMode.Fixed(customMinutes.minutes)) },
+                canStart = canStart,
+            )
+        }
+        if (state.isActive) {
+            Text(
+                text = stringResource(R.string.sleep_timer_active, state.remaining.asShortLabel()),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(onClick = { onSelect(state.mode) }, enabled = canStart) {
+                Text(text = stringResource(R.string.sleep_timer_restart))
             }
         }
     }

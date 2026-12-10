@@ -326,7 +326,8 @@ book through the normal playback path when that is the only item held by the ses
 BW-WIDGET-01 renders a responsive Home-screen widget from the authorized current or remembered
 book. The full layout places the cover beside title, author and series, then shows the stored checkpoint
 as a bar with elapsed time, percentage and remaining time. Its three icons open BookWave, control the
-book's playback and open the existing sleep timer sheet. The launcher retains rendered widgets after
+book's playback and open a sleep timer pop-up over the launcher. The pop-up shares the player's timer
+choices and rechecks the requesting profile before a change. The launcher retains rendered widgets after
 a process dies, so passcode-protected profiles show the generic app entry point. Book actions recheck
 authorization when invoked.
 

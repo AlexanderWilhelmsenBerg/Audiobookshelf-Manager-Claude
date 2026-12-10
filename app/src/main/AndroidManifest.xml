@@ -153,6 +153,13 @@
         </receiver>
 
         <activity
+            android:name=".widget.WidgetSleepTimerActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.ShelfPlayer.SystemAction" />
+
+        <activity
             android:name=".systemactions.ExternalBookWaveActionActivity"
             android:exported="true"
             android:excludeFromRecents="true"
