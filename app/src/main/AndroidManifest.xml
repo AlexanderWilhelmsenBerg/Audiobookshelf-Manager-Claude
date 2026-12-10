@@ -97,9 +97,12 @@
             android:name="com.google.android.gms.car.application"
             android:resource="@xml/automotive_app_desc" />
 
+        <!-- This resource override merges into :playback's MediaLibraryService. App lint cannot see
+             the transitive Media3 superclass from here. The declaration in :playback checks it. -->
         <service
             android:name="com.example.shelfplayer.playback.PlaybackService"
-            android:icon="${bookwaveInstallIcon}" />
+            android:icon="${bookwaveInstallIcon}"
+            tools:ignore="Instantiatable" />
 
         <activity
             android:name=".companion.CompanionApprovalActivity"

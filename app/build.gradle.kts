@@ -34,7 +34,12 @@ android {
 
     // Only GitHub-distributed APKs include the installer.
     sourceSets {
-        if (companion) named("main") { java.srcDir("src/companion/kotlin") }
+        if (companion) {
+            named("main") {
+                java.srcDir("src/companion/kotlin")
+                res.srcDir("src/companion/res")
+            }
+        }
         named("debug") { java.srcDir("src/githubUpdates/kotlin") }
         named("release") {
             if (githubRelease.get()) {

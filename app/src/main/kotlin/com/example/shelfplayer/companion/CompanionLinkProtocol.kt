@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import androidx.core.net.toUri
 import com.example.shelfplayer.core.database.entity.ProfileEntity
 import com.example.shelfplayer.core.database.entity.ServerEntity
 import com.example.shelfplayer.core.model.auth.AuthToken
@@ -25,7 +26,7 @@ internal object CompanionLinkProtocol {
     const val REJECTED_ACCESS = "rejected_access"
     const val RETRY = "retry"
 
-    fun uri(host: String): Uri = Uri.parse("content://$host.companion-link")
+    fun uri(host: String): Uri = "content://$host.companion-link".toUri()
 
     fun approval(host: String): ComponentName = ComponentName(host, CompanionApprovalActivity::class.java.name)
 

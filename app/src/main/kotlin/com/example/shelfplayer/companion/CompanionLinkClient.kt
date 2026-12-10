@@ -1,5 +1,6 @@
 package com.example.shelfplayer.companion
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -130,7 +131,7 @@ internal class CompanionLinkClient @Inject constructor(
             if (host !in hosts()) return@withLock false
             val result = request(host) as? LinkReply.Approved ?: return@withLock false
             try {
-                if (!storage.edit().putString(HOST, host).commit()) return@withLock false
+                if (!save(HOST, host)) return@withLock false
                 accept(result.snapshot)
                 scope.launch { syncAccount.get()() }
                 true
@@ -205,10 +206,12 @@ internal class CompanionLinkClient @Inject constructor(
     @Synchronized
     private fun installation(): String? {
         val existing = CompanionLinkProtocol.installation(storage.getString(CompanionLinkProtocol.INSTALLATION, null))
-        return existing ?: UUID.randomUUID().toString().takeIf {
-            storage.edit().putString(CompanionLinkProtocol.INSTALLATION, it).commit()
-        }
+        return existing ?: UUID.randomUUID().toString().takeIf { save(CompanionLinkProtocol.INSTALLATION, it) }
     }
+
+    // The handshake must report a failed write. The KTX edit extension discards commit's result.
+    @SuppressLint("UseKtx")
+    private fun save(key: String, value: String): Boolean = storage.edit().putString(key, value).commit()
 
     private fun savedHost(): String? = storage.getString(HOST, null)?.takeIf { it in CompanionLinkProtocol.hosts }
 
