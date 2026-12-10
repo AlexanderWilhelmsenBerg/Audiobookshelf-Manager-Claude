@@ -24,3 +24,9 @@
 
 # Room's generated implementations are looked up by name.
 -keep class * extends androidx.room.RoomDatabase { <init>(); }
+
+# Garmin Connect sends these Parcelable objects from its own APK. Android resolves their original
+# class names and CREATOR fields when unpacking the broadcast in our minified release.
+-keep,allowoptimization class com.garmin.android.connectiq.* implements android.os.Parcelable {
+    public static final android.os.Parcelable$Creator CREATOR;
+}

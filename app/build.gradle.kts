@@ -1,3 +1,5 @@
+import com.android.build.api.artifact.SingleArtifact
+
 plugins {
     id("shelfplayer.android.application.compose")
     id("shelfplayer.hilt")
@@ -154,6 +156,24 @@ dependencies {
  */
 tasks.named("verifyDebug") {
     dependsOn("compileReleaseKotlin", "compileBenchmarkKotlin")
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    val mapping = variant.artifacts.get(SingleArtifact.OBFUSCATION_MAPPING_FILE)
+    val garminParcelables = setOf("IQApp", "IQDevice", "IQMessage").map { "com.garmin.android.connectiq.$it" }
+    val verify = tasks.register("verifyGarminReleaseParcelables") {
+        group = "verification"
+        description = "Verify that R8 preserved the class names used by Garmin Connect broadcasts."
+        inputs.file(mapping)
+        doLast {
+            val missing = mapping.get().asFile.useLines { lines ->
+                val declarations = lines.filter { it.startsWith("com.garmin.android.connectiq.") }.toSet()
+                garminParcelables.filter { "$it -> $it:" !in declarations }
+            }
+            check(missing.isEmpty()) { "R8 changed Garmin Connect parcelable names: ${missing.joinToString()}" }
+        }
+    }
+    tasks.matching { it.name == "assembleRelease" }.configureEach { dependsOn(verify) }
 }
 
 /*
