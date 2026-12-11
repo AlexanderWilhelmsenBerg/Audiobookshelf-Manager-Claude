@@ -1,12 +1,14 @@
 package com.example.shelfplayer.feature.loopbound
 
 import android.content.Context
-import android.util.AtomicFile
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
@@ -26,12 +28,12 @@ internal fun File.isDownloadedPrBuild(): Boolean = name.startsWith("pr-")
 internal class LoopboundPackages(private val root: File) {
     constructor(context: Context) : this(File(context.noBackupFilesDir, "loopbound-packages"))
 
-    private val pointer = AtomicFile(File(root, "active"))
+    private val pointer = File(root, "active")
 
     fun active(): File? = synchronized(selectionLock) { readActive() }
 
     private fun readActive(): File? = runCatching {
-        val slot = pointer.readFully().decodeToString()
+        val slot = pointer.readText()
         if (!SLOTS.matches(slot)) return null
         File(root, slot).takeIf { it.isDirectory && it.hasRevision(it.downloadedLoopboundRevision()) }
     }.getOrNull()
@@ -69,15 +71,16 @@ internal class LoopboundPackages(private val root: File) {
     }
 
     private fun select(slot: String) {
-        val output = pointer.startWrite()
+        val pending = Files.createTempFile(root.toPath(), "active-", ".tmp")
         try {
-            output.write(slot.encodeToByteArray())
-        } catch (error: IOException) {
-            pointer.failWrite(output)
-            throw error
+            FileOutputStream(pending.toFile()).use { output ->
+                output.write(slot.encodeToByteArray())
+                output.fd.sync()
+            }
+            Files.move(pending, pointer.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(pending)
         }
-        pointer.finishWrite(output)
-        if (readActive()?.name != slot) throw IOException()
     }
 
     private companion object {
