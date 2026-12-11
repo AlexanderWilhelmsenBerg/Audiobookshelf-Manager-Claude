@@ -30,7 +30,10 @@ installations without an updater need the signed APK installed over them once.
 
 In **Companion → Settings → About → Advanced & diagnostics → Playback diagnostics**, start recording before
 playing a book from the car. Leave the adult book playing in the headset. After the test, stop the Companion
-capture and export JSON. The `audio-startup` events contain Media3 load stages, transport and position changes,
+capture and export `bookwave-companion-diagnostics-*.json`. On this screen, **Car detected** means the dashboard
+controller has appeared. **Car connection confirmed** comes from the platform projection signal. The recording
+label shows whether this app is collecting evidence. Start recording in each app whose events you need.
+The `audio-startup` events contain Media3 load stages, transport and position changes,
 and caller stacks for sink flushes, output flushes and releases. Match `monotonicNs` to the phone trace and
 `trackEpoch` to the other Companion audio events. Use the mapping for the exact Companion APK to retrace
 release stacks. The capture records timing, code locations and error types without URLs or error messages.

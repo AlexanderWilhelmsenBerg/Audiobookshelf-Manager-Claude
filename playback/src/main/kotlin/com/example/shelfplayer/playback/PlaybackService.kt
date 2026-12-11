@@ -1335,6 +1335,7 @@ class PlaybackService : MediaLibraryService() {
         sleepTimer.attach(null)
         unregisterReceiver(wallClockChanges)
         carProjection.stop()
+        carLifecycle.onMonitorStopped()
         carBluetoothMonitor?.stop()
         earlyStreamReceiver?.watch(false)
         earlyStreamReceiver = null
