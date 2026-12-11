@@ -95,13 +95,20 @@ It stages bounded, local-only web assets before changing the active
 bundle. A failed download leaves the existing game selected. Both the
 downloaded and APK-bundled game use the same WebView address, a local-only
 content policy, and no native JavaScript bridge. Open Loopbound again
-after installing to load the selected revision.
+after installing to load the selected revision. The package selection changes
+only after BookWave checks the last saved state through a local checkpoint page
+at the game origin. If the checkpoint fails, the current package stays active.
 
 ## Saves across game updates
 
 Inside BookWave, Loopbound is not running in Capacitor, so its existing save abstraction selects IndexedDB. The fixed `appassets.androidplatform.net` origin remains the same between BookWave releases, allowing the WebView's origin storage to survive an ordinary app update. Loopbound remains responsible for versioned serialization and save migrations.
 
-Uninstalling BookWave or clearing its app data can remove the embedded WebView's IndexedDB. Loopbound's existing export/import remains the portable backup path. Moving the save into a native BookWave-owned store would require a separate, deliberately versioned bridge and is not part of this integration slice.
+Uninstalling BookWave or clearing its app data can remove the embedded WebView's IndexedDB. Before switching builds, BookWave keeps the most recent eight save checkpoints in
+private app storage. Export any of them from **Settings → About → Loopbound
+updates → Save backups**. The exported file is readable by Loopbound's
+existing import control. BookWave's checkpoint reader leaves a fresh install's
+IndexedDB schema creation to the game and does not expose a native JavaScript
+interface to game pages. Moving the save into a native BookWave-owned store would require a separate, deliberately versioned bridge and is not part of this integration slice.
 
 ## Verification
 

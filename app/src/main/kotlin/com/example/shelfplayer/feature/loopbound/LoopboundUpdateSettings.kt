@@ -1,5 +1,8 @@
 package com.example.shelfplayer.feature.loopbound
 
+import android.text.format.DateFormat
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -27,6 +30,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.shelfplayer.BuildConfig
 import com.example.shelfplayer.R
+import java.util.Date
 
 @Composable
 internal fun LoopboundUpdateSettings(viewModel: LoopboundUpdateViewModel = hiltViewModel()) {
@@ -60,6 +64,7 @@ internal fun LoopboundUpdateSettings(viewModel: LoopboundUpdateViewModel = hiltV
             Text(stringResource(if (expanded) R.string.loopbound_updates_hide else R.string.loopbound_updates_show))
         }
         if (expanded) {
+            BackupExports(viewModel)
             TokenEntry(token, busy) {
                 token = it.trim()
                 viewModel.clearResult()
@@ -85,6 +90,36 @@ internal fun LoopboundUpdateSettings(viewModel: LoopboundUpdateViewModel = hiltV
                 },
             )
         }
+    }
+}
+
+@Composable
+private fun BackupExports(viewModel: LoopboundUpdateViewModel) {
+    val context = LocalContext.current
+    val backups by viewModel.backups.collectAsStateWithLifecycle()
+    val exported by viewModel.exportResult.collectAsStateWithLifecycle()
+    var pendingId by rememberSaveable { mutableStateOf<String?>(null) }
+    val createDocument =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+            val id = pendingId
+            pendingId = null
+            if (id != null && uri != null) viewModel.exportBackup(id, uri)
+        }
+    if (backups.isEmpty()) return
+    Text(stringResource(R.string.loopbound_backups_title), style = MaterialTheme.typography.titleSmall)
+    backups.forEach { backup ->
+        val date = remember(context, backup.timestampMillis) {
+            val instant = Date(backup.timestampMillis)
+            DateFormat.getDateFormat(context).format(instant) + " " + DateFormat.getTimeFormat(context).format(instant)
+        }
+        val revision = backup.revision?.take(8) ?: stringResource(R.string.loopbound_backup_unknown_revision)
+        TextButton(onClick = {
+            pendingId = backup.id
+            createDocument.launch(backup.exportName)
+        }) { Text(stringResource(R.string.loopbound_backup_export, revision, date)) }
+    }
+    exported?.let {
+        Text(stringResource(if (it) R.string.loopbound_backup_exported else R.string.loopbound_backup_export_failed))
     }
 }
 
@@ -134,6 +169,8 @@ private fun LoopboundUpdateResult(
         LoopboundUpdateState.Busy -> CircularProgressIndicator(Modifier.padding(8.dp))
 
         LoopboundUpdateState.Requested -> Text(stringResource(R.string.loopbound_updates_requested))
+
+        LoopboundUpdateState.CheckpointFailed -> Text(stringResource(R.string.loopbound_backup_failed))
 
         LoopboundUpdateState.AccessDenied -> Text(stringResource(R.string.loopbound_updates_access))
 

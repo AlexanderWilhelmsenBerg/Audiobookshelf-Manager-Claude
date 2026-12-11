@@ -3,6 +3,7 @@ package com.example.shelfplayer.feature.loopbound
 import android.content.Context
 import androidx.core.net.toUri
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -12,6 +13,7 @@ import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.Base64
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.test.assertEquals
@@ -25,15 +27,15 @@ class LoopboundPackagesTest {
     @get:Rule val folder = TemporaryFolder()
 
     @Test
-    fun gameUsesTheSameLocalAddressAcrossVerifiedUpdates() {
+    fun gameUsesTheSameLocalAddressAcrossVerifiedUpdates() = runBlocking {
         val packages = LoopboundPackages(folder.newFolder())
         val context = ApplicationProvider.getApplicationContext<Context>()
         val entryUrl = "https://appassets.androidplatform.net/assets/loopbound/index.html".toUri()
         val first = packageBytes(FIRST, "first")
         val next = packageBytes(SECOND, "second")
-        packages.install(build(FIRST, 1, first)) { it(first.inputStream()) }
+        packages.install(build(FIRST, 1, first), checkpoint = {}) { it(first.inputStream()) }
         val initial = packages.active()
-        packages.install(build(SECOND, 2, next)) { it(next.inputStream()) }
+        packages.install(build(SECOND, 2, next), checkpoint = {}) { it(next.inputStream()) }
 
         val oldWebView = context.loadLoopboundAsset(entryUrl, initial)
         val newWebView = context.loadLoopboundAsset(entryUrl, packages.active())
@@ -55,27 +57,61 @@ class LoopboundPackagesTest {
     }
 
     @Test
-    fun invalidArchiveOrDigestLeavesTheCurrentBundleSelected() {
+    fun invalidArchiveOrDigestLeavesTheCurrentBundleSelected() = runBlocking {
         val root = folder.newFolder()
         val packages = LoopboundPackages(root)
         val first = packageBytes(FIRST, "first")
-        packages.install(build(FIRST, 1, first)) { it(first.inputStream()) }
+        packages.install(build(FIRST, 1, first), checkpoint = {}) { it(first.inputStream()) }
         val before = packages.active()
         val other = packageBytes(SECOND, "other")
         assertFailsWith<IOException> {
-            packages.install(build(SECOND, 2, first)) { it(other.inputStream()) }
+            packages.install(build(SECOND, 2, first), checkpoint = {}) { it(other.inputStream()) }
         }
 
         val traversal = packageBytes(SECOND, "other", "../../outside")
         assertFailsWith<IOException> {
-            packages.install(build(SECOND, 3, traversal)) { it(traversal.inputStream()) }
+            packages.install(build(SECOND, 3, traversal), checkpoint = {}) { it(traversal.inputStream()) }
         }
         val directoryPayload = packageBytes(SECOND, "other", "assets/")
         assertFailsWith<IOException> {
-            packages.install(build(SECOND, 4, directoryPayload)) { it(directoryPayload.inputStream()) }
+            packages.install(build(SECOND, 4, directoryPayload), checkpoint = {}) { it(directoryPayload.inputStream()) }
         }
         assertEquals(before, packages.active())
         assertFalse(root.resolve("outside").exists())
+    }
+
+    @Test
+    fun checkpointsAreExportableAndFailedCheckpointLeavesThePreviousPackageActive() = runBlocking {
+        val packages = LoopboundPackages(folder.newFolder())
+        val backups = LoopboundSaveBackups(folder.newFolder())
+        val rawBeforePr = """{"persistent":{"marker":"Bærglød🌿"},"loop":{"loopNumber":2}}"""
+        val rawBeforeMain = """{"persistent":{"marker":"Serah🌿"},"loop":{"loopNumber":2}}"""
+        val main = packageBytes(FIRST, "main")
+        val pr = packageBytes(SECOND, "pr")
+        packages.install(build(FIRST, 1, main), checkpoint = { assertEquals(null, it) }) { it(main.inputStream()) }
+        val activeMain = packages.active()
+
+        assertFailsWith<IOException> {
+            packages.install(build(SECOND, 2, pr), checkpoint = { throw IOException() }) { it(pr.inputStream()) }
+        }
+        assertEquals(activeMain, packages.active())
+
+        packages.install(build(SECOND, 2, pr), checkpoint = { source ->
+            assertEquals(activeMain, source)
+            backups.save(rawBeforePr, source?.downloadedLoopboundRevision(), 100L)
+        }) { it(pr.inputStream()) }
+        val activePr = packages.active()
+        packages.install(build(FIRST, 1, main), checkpoint = { source ->
+            assertEquals(activePr, source)
+            backups.save(rawBeforeMain, source?.downloadedLoopboundRevision(), 200L)
+        }) { it(main.inputStream()) }
+
+        assertEquals(activeMain, packages.active())
+        val saved = backups.list()
+        assertEquals(listOf(SECOND, FIRST), saved.map { it.revision })
+        val exported = ByteArrayOutputStream()
+        backups.export(saved.last().id, exported)
+        assertEquals(rawBeforePr, Base64.getDecoder().decode(exported.toByteArray()).decodeToString())
     }
 
     private fun packageBytes(revision: String, page: String, extra: String? = null): ByteArray {

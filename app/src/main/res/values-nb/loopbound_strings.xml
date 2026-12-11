@@ -26,4 +26,10 @@
     <string name="loopbound_updates_installed">Loopbound er oppdatert. Åpne spillet for å fortsette med lagringen din.</string>
     <string name="loopbound_updates_access">Sjekk tillatelsene til Loopbound-tokenet. For å bestille et PR-bygg kreves skrivetilgang til Actions.</string>
     <string name="loopbound_updates_failed">BookWave kunne ikke laste ned eller verifisere spilloppdateringen. Det installerte spillet er fortsatt tilgjengelig.</string>
+    <string name="loopbound_backups_title">Sikkerhetskopier av lagringer</string>
+    <string name="loopbound_backup_unknown_revision">ukjent bygg</string>
+    <string name="loopbound_backup_export">Eksporter sikkerhetskopi fra %1$s · %2$s</string>
+    <string name="loopbound_backup_exported">Sikkerhetskopien er eksportert.</string>
+    <string name="loopbound_backup_export_failed">Kunne ikke eksportere sikkerhetskopien.</string>
+    <string name="loopbound_backup_failed">Kunne ikke sikkerhetskopiere lagringen. Det gjeldende spillbygget er fortsatt valgt.</string>
 </resources>

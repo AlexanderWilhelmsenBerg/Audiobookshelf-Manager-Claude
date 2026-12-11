@@ -1,6 +1,8 @@
 package com.example.shelfplayer.feature.loopbound
 
 import android.content.Context
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -38,7 +40,11 @@ internal class LoopboundPackages(private val root: File) {
         File(root, slot).takeIf { it.isDirectory && it.hasRevision(it.downloadedLoopboundRevision()) }
     }.getOrNull()
 
-    fun install(build: LoopboundBuild, receive: ((InputStream) -> Unit) -> Unit): String {
+    suspend fun install(
+        build: LoopboundBuild,
+        checkpoint: suspend (File?) -> Unit,
+        receive: ((InputStream) -> Unit) -> Unit,
+    ): String {
         val source = if (build.isPr) "pr" else "main"
         val slot = "$source-${build.revision}-${build.artifactId}"
         require(SLOTS.matches(slot))
@@ -47,11 +53,15 @@ internal class LoopboundPackages(private val root: File) {
         try {
             val archive = File(staging, "game.zip")
             receive { input -> verifyAndCopy(input, archive, build.digest) }
-            val content = File(staging, "game")
-            if (!content.mkdir()) throw IOException()
+            val content = Files.createDirectory(staging.toPath().resolve("game")).toFile()
             extractLoopbound(archive, content)
             if (!content.hasRevision(build.revision)) throw IOException()
+            val sourcePackage = active()
+            checkpoint(sourcePackage)
+            val coroutine = currentCoroutineContext()
             synchronized(selectionLock) {
+                coroutine.ensureActive()
+                if (sourcePackage != readActive()) throw IOException("Loopbound changed during the save checkpoint.")
                 activate(content, slot, build.revision)
             }
             return build.revision

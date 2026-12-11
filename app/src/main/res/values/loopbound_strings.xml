@@ -26,4 +26,10 @@
     <string name="loopbound_updates_installed">Loopbound is updated. Open the game to play with your existing save.</string>
     <string name="loopbound_updates_access">Check your Loopbound token permissions. Requesting a PR build needs Actions write access.</string>
     <string name="loopbound_updates_failed">BookWave couldn’t download or verify the game update. The installed game is still available.</string>
+    <string name="loopbound_backups_title">Save backups</string>
+    <string name="loopbound_backup_unknown_revision">unknown build</string>
+    <string name="loopbound_backup_export">Export backup from %1$s · %2$s</string>
+    <string name="loopbound_backup_exported">Save backup exported.</string>
+    <string name="loopbound_backup_export_failed">The save backup could not be exported.</string>
+    <string name="loopbound_backup_failed">The save could not be backed up. The current game build is still selected.</string>
 </resources>
