@@ -164,6 +164,27 @@ class ApkWorkflowTest(unittest.TestCase):
         self.assertIn("BookWave source moved after the handoff", result.stdout)
         self.assertEqual({}, settings)
 
+    def test_companion_test_builds_an_artifact_with_the_debug_host(self):
+        result, settings = resolve_apk(MANUAL_DELIVERY="companion-test")
+        self.assertEqual(0, result.returncode, result.stderr or result.stdout)
+        self.assertEqual("true", settings["build_companion"])
+        self.assertEqual("false", settings["publish_update"])
+        self.assertEqual("true", settings["include_loopbound"])
+        self.assertEqual("false", settings["queue_loopbound_test"])
+
+    def test_companion_test_rejects_a_release_host(self):
+        result, settings = resolve_apk(MANUAL_DELIVERY="companion-test", MANUAL_VARIANT="release")
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("use a debug BookWave host", result.stdout)
+        self.assertEqual({}, settings)
+
+    def test_companion_test_can_build_without_the_optional_web_bundle(self):
+        result, settings = resolve_apk(MANUAL_DELIVERY="companion-test", MANUAL_BUILD_LOOPBOUND_TEST="false")
+        self.assertEqual(0, result.returncode, result.stderr or result.stdout)
+        self.assertEqual("true", settings["build_companion"])
+        self.assertEqual("false", settings["include_loopbound"])
+        self.assertEqual("false", settings["publish_update"])
+
     def test_stable_public_updates_require_main(self):
         result, _ = resolve_apk(MANUAL_VARIANT="release", MANUAL_SOURCE_BRANCH="feature")
         self.assertNotEqual(0, result.returncode)

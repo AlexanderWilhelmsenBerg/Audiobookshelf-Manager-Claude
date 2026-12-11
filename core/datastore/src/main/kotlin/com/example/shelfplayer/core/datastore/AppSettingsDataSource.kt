@@ -38,6 +38,7 @@ import com.example.shelfplayer.core.model.settings.TextContrast
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -47,6 +48,7 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.Instant
 import java.time.LocalTime
+import java.util.Optional
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -80,6 +82,7 @@ import com.example.shelfplayer.core.datastore.StartupMode as StoredStartupMode
 class AppSettingsDataSource @Inject constructor(
     private val dataStore: DataStore<AppSettings>,
     private val logger: Logger,
+    private val linkedProfile: Optional<LinkedProfileAccess> = Optional.empty(),
 ) {
     private val profileGeneration = AtomicLong()
     private val profileSelection = Mutex()
@@ -104,15 +107,25 @@ class AppSettingsDataSource @Inject constructor(
             }
         }
 
-    val activeProfileId: Flow<ProfileId?> = settings.map { stored ->
+    private val savedProfileId: Flow<ProfileId?> = settings.map { stored ->
         stored.activeProfileId.takeIf(String::isNotBlank)?.let(::ProfileId)
     }
 
+    val activeProfileId: Flow<ProfileId?> = linkedProfile.orElse(null)?.let { link ->
+        combine(savedProfileId, link.profile) { saved, allowed -> saved?.takeIf { it == allowed } }
+            .distinctUntilChanged()
+    } ?: savedProfileId
+
     /** AUTH-002 — process-local invalidation token for suspended operations, not another selection owner. */
-    val activeProfileGeneration: Long get() = profileGeneration.get()
+    val activeProfileGeneration: Long get() = profileGeneration.get() + (linkedProfile.orElse(null)?.generation ?: 0L)
 
     /** A profile-scoped request cannot start or finish while the new ID is being published. */
-    val stableActiveProfileGeneration: Long? get() = activeProfileGeneration.takeIf { it % 2L == 0L }
+    val stableActiveProfileGeneration: Long?
+        get() {
+            val stored = profileGeneration.get()
+            val linked = linkedProfile.orElse(null)?.generation ?: 0L
+            return (stored + linked).takeIf { stored % 2L == 0L && linked % 2L == 0L }
+        }
 
     suspend fun setActiveProfile(profileId: ProfileId) {
         changeActiveProfile(profileId.value)

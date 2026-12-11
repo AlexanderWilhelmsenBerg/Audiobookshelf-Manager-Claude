@@ -16,6 +16,32 @@ import kotlin.time.Duration.Companion.seconds
 @androidx.annotation.OptIn(UnstableApi::class)
 class AudioOutputWriteTraceTest {
     @Test
+    fun `startup capture includes every reset with a caller and survives stop without a route marker`() {
+        val clock = TestAppClock()
+        val trace = AudioOutputWriteTrace(clock)
+        val output = output(trace, pcm, ::consume)
+        output.flush()
+        trace.start()
+
+        repeat(14) {
+            trace.startupEvent("load-started") { "task=$it" }
+            output.flush()
+            clock.advanceBy(200.milliseconds)
+        }
+        trace.stop()
+        output.release()
+
+        val rows = trace.entries()
+        assertEquals(14, rows.count { "event=load-started" in it })
+        val flushes = rows.filter { "event=output-flush" in it }
+        assertEquals(14, flushes.size)
+        assertTrue(flushes.all { "trackEpoch=7" in it && "DiagnosticAudioOutput.flush" in it })
+        assertTrue(rows.none { "event=output-release" in it })
+        trace.clear(keepRecording = false)
+        assertTrue(trace.entries().isEmpty())
+    }
+
+    @Test
     fun `partial writes preserve the result and count only accepted frames`() {
         val clock = TestAppClock()
         val trace = AudioOutputWriteTrace(clock)

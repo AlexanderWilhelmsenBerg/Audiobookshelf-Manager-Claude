@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_update_check">Check for updates</string>
+    <string name="app_update_checking">Checking for updates…</string>
+    <string name="app_update_current">No newer build is available.</string>
+    <string name="app_update_available">Build %1$d is available.</string>
+    <string name="app_update_download">Download update</string>
+    <string name="app_update_downloading">Downloading update…</string>
+    <string name="app_update_install">Install update</string>
+    <string name="app_update_install_help">Android will ask you to confirm. If it asks you to allow installs from BookWave, allow it, return here, and tap Install update again.</string>
+    <string name="app_update_error">BookWave couldn’t check for or open the update. Try again.</string>
+    <string name="app_update_invalid">The downloaded update couldn’t be verified for this installation.</string>
+</resources>

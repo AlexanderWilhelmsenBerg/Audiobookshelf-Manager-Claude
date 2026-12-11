@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.shelfplayer.R
+import com.example.shelfplayer.companion.CompanionLinkSetting
 import com.example.shelfplayer.core.designsystem.layout.READING_WIDTH
 import com.example.shelfplayer.core.designsystem.layout.hasRoomForTwoPanes
 import com.example.shelfplayer.core.designsystem.layout.windowSize
@@ -203,7 +204,10 @@ fun SettingsRoute(
         ),
         onNavigateUp = onNavigateUp,
         modifier = modifier,
-        appUpdate = { AppUpdateRow() },
+        appUpdate = {
+            AppUpdateRow()
+            CompanionLinkSetting()
+        },
         externalActions = { ExternalPlaybackActionsSetting() },
         openPlayback = openPlayback,
         onOpenPlaybackHandled = onOpenPlaybackHandled,

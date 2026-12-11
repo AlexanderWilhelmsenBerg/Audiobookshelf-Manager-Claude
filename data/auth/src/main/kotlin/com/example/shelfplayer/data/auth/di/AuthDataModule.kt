@@ -9,6 +9,7 @@ import com.example.shelfplayer.data.auth.DefaultProfileConnectionResolver
 import com.example.shelfplayer.data.auth.DefaultProfileLockRepository
 import com.example.shelfplayer.data.auth.DefaultServerUserRepository
 import com.example.shelfplayer.data.auth.DefaultSessionRecoveryTestHook
+import com.example.shelfplayer.data.auth.LinkedAccountCredentials
 import com.example.shelfplayer.data.auth.SessionTokenProvider
 import com.example.shelfplayer.domain.lock.LockedProfileRecovery
 import com.example.shelfplayer.domain.lock.ProfileActivationGuard
@@ -19,6 +20,7 @@ import com.example.shelfplayer.domain.repository.ProfileLockRepository
 import com.example.shelfplayer.domain.repository.ServerUserRepository
 import com.example.shelfplayer.domain.repository.SessionRecoveryTestHook
 import dagger.Binds
+import dagger.BindsOptionalOf
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -39,6 +41,9 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 interface AuthDataModule {
+    @BindsOptionalOf
+    fun linkedAccountCredentials(): LinkedAccountCredentials
+
     @Binds
     @Singleton
     fun bindsCapabilityRepository(impl: DefaultCapabilityRepository): CapabilityRepository

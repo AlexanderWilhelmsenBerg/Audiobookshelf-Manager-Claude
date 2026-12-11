@@ -30,14 +30,15 @@ on:
           - debug
           - release
       delivery:
-        description: 'Publish an in-app update or build a Loopbound test artifact for manual installation'
+        description: 'Publish an update, build a Loopbound test APK, or build a Companion test pair'
         type: choice
         default: update
         options:
           - update
           - loopbound-test
+          - companion-test
       build_loopbound_test:
-        description: 'Also queue a separate signed Loopbound test APK when publishing an update'
+        description: 'Queue a Loopbound APK for updates or bundle it in the Companion test host'
         type: boolean
         default: true
       loopbound_ref:
@@ -71,6 +72,7 @@ jobs:
       loopbound_ref: ${{ steps.source.outputs.loopbound_ref }}
       publish_update: ${{ steps.source.outputs.publish_update }}
       queue_loopbound_test: ${{ steps.source.outputs.queue_loopbound_test }}
+      build_companion: ${{ steps.source.outputs.build_companion }}
     steps:
       - name: Resolve and validate source
         id: source
@@ -137,9 +139,19 @@ jobs:
           fi
 
           case "$VARIANT" in debug|release) ;; *) echo "::error::Unsupported APK variant: $VARIANT"; exit 1 ;; esac
+          BUILD_COMPANION=false
           case "$DELIVERY" in
             update) PUBLISH_UPDATE=true; INCLUDE_LOOPBOUND=false ;;
             loopbound-test) PUBLISH_UPDATE=false; INCLUDE_LOOPBOUND=true ;;
+            companion-test)
+              if [ "$VARIANT" != "debug" ]; then
+                echo "::error::Companion test builds use a debug BookWave host."
+                exit 1
+              fi
+              PUBLISH_UPDATE=false
+              INCLUDE_LOOPBOUND="${MANUAL_BUILD_LOOPBOUND_TEST:-true}"
+              BUILD_COMPANION=true
+              ;;
             *) echo "::error::Unsupported APK delivery: $DELIVERY"; exit 1 ;;
           esac
           if [ "$PUBLISH_UPDATE" = "true" ]; then
@@ -179,6 +191,7 @@ jobs:
             echo "loopbound_ref=$LOOPBOUND_REF"
             echo "publish_update=$PUBLISH_UPDATE"
             echo "queue_loopbound_test=$QUEUE_LOOPBOUND_TEST"
+            echo "build_companion=$BUILD_COMPANION"
           } >> "$GITHUB_OUTPUT"
 
   queue-loopbound-test:
@@ -288,17 +301,19 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: loopbound-web-${{ github.run_id }}
-          path: app/src/main/assets/loopbound
+          path: app/src/${{ needs.source.outputs.variant }}/assets/loopbound
 
       - name: Verify staged Loopbound bundle
         if: ${{ needs.source.outputs.include_loopbound == 'true' }}
         env:
           EXPECTED_LOOPBOUND_SHA: ${{ needs.loopbound.outputs.sha }}
+          VARIANT: ${{ needs.source.outputs.variant }}
         run: |
           set -euo pipefail
-          test -f app/src/main/assets/loopbound/index.html
-          test -f app/src/main/assets/loopbound/BOOKWAVE_LOOPBOUND_VERSION
-          ACTUAL_LOOPBOUND_SHA=$(tr -d '\r\n' < app/src/main/assets/loopbound/BOOKWAVE_LOOPBOUND_VERSION)
+          BUNDLE="app/src/$VARIANT/assets/loopbound"
+          test -f "$BUNDLE/index.html"
+          test -f "$BUNDLE/BOOKWAVE_LOOPBOUND_VERSION"
+          ACTUAL_LOOPBOUND_SHA=$(tr -d '\r\n' < "$BUNDLE/BOOKWAVE_LOOPBOUND_VERSION")
           if [ "$ACTUAL_LOOPBOUND_SHA" != "$EXPECTED_LOOPBOUND_SHA" ]; then
             echo "::error::Loopbound bundle version marker does not match the build job."
             exit 1
@@ -506,6 +521,56 @@ jobs:
           if-no-files-found: error
           # Long enough to still be there when a device test is remembered a fortnight later, short enough
           # not to accumulate 27 MB per curious run forever.
+          retention-days: 30
+
+      - name: Assemble and verify the Companion APK
+        if: ${{ needs.source.outputs.build_companion == 'true' }}
+        env:
+          BOOKWAVE_PR: ${{ needs.source.outputs.pr }}
+          BOOKWAVE_COMMIT: ${{ needs.source.outputs.sha }}
+          BOOKWAVE_BRANCH: ${{ needs.source.outputs.branch }}
+          BOOKWAVE_RUN_NUMBER: ${{ github.run_number }}
+          BOOKWAVE_SIGNING_STORE_FILE: ${{ steps.keystore.outputs.path }}
+          BOOKWAVE_SIGNING_STORE_PASSWORD: ${{ secrets.BOOKWAVE_SIGNING_STORE_PASSWORD }}
+          BOOKWAVE_SIGNING_KEY_ALIAS: ${{ secrets.BOOKWAVE_SIGNING_KEY_ALIAS }}
+          BOOKWAVE_SIGNING_KEY_PASSWORD: ${{ secrets.BOOKWAVE_SIGNING_KEY_PASSWORD }}
+          EXPECTED_SIGNER: ${{ steps.keystore.outputs.signer }}
+          LABEL: ${{ steps.version.outputs.label }}
+          HOST_VERSION: ${{ steps.version.outputs.code }}
+        run: |
+          set -euo pipefail
+          ./gradlew :app:lintRelease :app:assembleRelease -Pbookwave.companion=true -Pshelfplayer.warningsAsErrors=true
+          APK=app/build/outputs/apk/release/app-release.apk
+          TOOLS="$ANDROID_HOME/build-tools/$BOOKWAVE_APK_BUILD_TOOLS"
+          BADGING=$("$TOOLS/aapt2" dump badging "$APK")
+          grep -q "^package: name='org.homebord.bookwave.companion' versionCode='$HOST_VERSION'" <<< "$BADGING"
+          grep -q "^application-label:'BookWave Companion'$" <<< "$BADGING"
+          FILES=$(unzip -Z1 "$APK")
+          if grep -q '^assets/loopbound/' <<< "$FILES"; then
+            echo "::error::The Companion update cannot contain the Loopbound test bundle."
+            exit 1
+          fi
+          CERTS=$("$TOOLS/apksigner" verify --print-certs "$APK")
+          SIGNER=$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([[:xdigit:]]{64})[[:space:]]*$/\1/p' <<<"$CERTS")
+          test "$SIGNER" = "$EXPECTED_SIGNER"
+          cp "$APK" "bookwave-companion-$LABEL.apk"
+
+      - name: Upload the Companion APK
+        if: ${{ needs.source.outputs.build_companion == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: bookwave-companion-${{ steps.version.outputs.label }}.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Companion R8 mapping
+        if: ${{ needs.source.outputs.build_companion == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: bookwave-companion-mapping-${{ steps.version.outputs.label }}
+          path: app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
           retention-days: 30
 
       - name: Upload the release APK

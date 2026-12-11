@@ -27,6 +27,8 @@ internal class CarLifecycleAuthority(private val connections: CarConnections) {
     var sessionEstablished = false
         private set
 
+    private var monitorStopped = false
+
     val connectedForSleepTimer: Boolean
         get() = connections.isConnected() || projectionOwnsCarLifecycle
 
@@ -38,11 +40,13 @@ internal class CarLifecycleAuthority(private val connections: CarConnections) {
     fun onControllerConnected() {
         connections.onConnected()
         sessionEstablished = true
+        publishStatus()
     }
 
     /** Only the final controller matters, and even that is weaker than positive projection. */
     fun onControllerDisconnected() {
         connections.onDisconnected()
+        publishStatus()
     }
 
     /** Called only for a true final controller departure with no positive projection latch. */
@@ -62,21 +66,45 @@ internal class CarLifecycleAuthority(private val connections: CarConnections) {
     /** Applies the real boundary; neither Unknown nor a repeated positive signal is a new edge. */
     fun onProjectionBoundary(update: AndroidAutoProjectionMonitor.Update): ProjectionEdge {
         check(projectionState == update.current) { "Projection observation must precede its boundary" }
-        if (update.initial) {
-            projectionOwnsCarLifecycle = update.current.carConnected
-            if (projectionOwnsCarLifecycle && connections.isConnected()) sessionEstablished = true
-            return ProjectionEdge.None
+        val edge = when {
+            update.initial -> {
+                projectionOwnsCarLifecycle = update.current.carConnected
+                if (projectionOwnsCarLifecycle && connections.isConnected()) sessionEstablished = true
+                ProjectionEdge.None
+            }
+
+            !projectionOwnsCarLifecycle && update.current.carConnected -> {
+                projectionOwnsCarLifecycle = true
+                ProjectionEdge.Arrival
+            }
+
+            projectionOwnsCarLifecycle && update.current == AndroidAutoProjectionMonitor.State.NotConnected -> {
+                sessionEstablished = false
+                connections.onProjectionDisconnected()
+                projectionOwnsCarLifecycle = false
+                ProjectionEdge.PhysicalDeparture
+            }
+
+            else -> ProjectionEdge.None
         }
-        if (!projectionOwnsCarLifecycle && update.current.carConnected) {
-            projectionOwnsCarLifecycle = true
-            return ProjectionEdge.Arrival
-        }
-        if (projectionOwnsCarLifecycle && update.current == AndroidAutoProjectionMonitor.State.NotConnected) {
-            sessionEstablished = false
-            connections.onProjectionDisconnected()
-            projectionOwnsCarLifecycle = false
-            return ProjectionEdge.PhysicalDeparture
-        }
-        return ProjectionEdge.None
+        publishStatus()
+        return edge
+    }
+
+    fun onMonitorStopped() {
+        monitorStopped = true
+        connections.publishStatus(CarConnectionStatus.Unknown)
+    }
+
+    private fun publishStatus() {
+        if (monitorStopped) return
+        connections.publishStatus(
+            when {
+                projectionOwnsCarLifecycle -> CarConnectionStatus.Connected
+                connections.isConnected() -> CarConnectionStatus.ControllerBound
+                definitelyAbsent -> CarConnectionStatus.Disconnected
+                else -> CarConnectionStatus.Unknown
+            },
+        )
     }
 }

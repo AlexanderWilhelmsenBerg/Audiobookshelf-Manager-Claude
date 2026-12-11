@@ -6,7 +6,10 @@
   The foreground bitmaps are the artwork trimmed to its alpha bounding box and fitted into the inner
   66dp of the 108dp layer — the only region a circular mask is guaranteed to keep.
 -->
-<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+<!-- The manifest uses this icon on the host and a separate icon on Companion. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:ignore="UnusedResources">
     <background android:drawable="@color/ic_launcher_background_bookwave" />
     <foreground android:drawable="@mipmap/ic_launcher_bookwave_foreground" />
     <monochrome android:drawable="@mipmap/ic_launcher_bookwave_themed" />

@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit
 internal enum class UpdateChannel(val id: String, val prerelease: Boolean) {
     Debug("debug", true),
     Release("release", false),
+    Companion("companion", true),
 }
 
 internal data class PublishedUpdate(val versionCode: Long, val size: Long, val sha256: String, val url: HttpUrl)

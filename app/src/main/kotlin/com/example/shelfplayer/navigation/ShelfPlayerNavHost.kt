@@ -19,6 +19,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.shelfplayer.BuildConfig
+import com.example.shelfplayer.companion.CompanionLinkedProfile
 import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.feature.author.AuthorRoute
@@ -95,17 +97,21 @@ private fun SharedTransitionScope.ShelfNavigationGraph(
                 },
             ),
         ) {
-            SignInRoute(
-                onNavigateUp = navController.signInBackAction(),
-                onSignedIn = {
-                    // The sign-in screen is popped, not stacked under home: pressing back from a freshly
-                    // signed-in home must not return to a password field. `popUpTo` names the route
-                    // pattern, which matches the entry whatever arguments it carries.
-                    navController.navigate(ShelfDestinations.HOME) {
-                        popUpTo(ShelfDestinations.SIGN_IN) { inclusive = true }
-                    }
-                },
-            )
+            if (BuildConfig.BOOKWAVE_COMPANION) {
+                LaunchedEffect(Unit) { navController.navigateUp() }
+            } else {
+                SignInRoute(
+                    onNavigateUp = navController.signInBackAction(),
+                    onSignedIn = {
+                        // The sign-in screen is popped, not stacked under home: pressing back from a freshly
+                        // signed-in home must not return to a password field. `popUpTo` names the route
+                        // pattern, which matches the entry whatever arguments it carries.
+                        navController.navigate(ShelfDestinations.HOME) {
+                            popUpTo(ShelfDestinations.SIGN_IN) { inclusive = true }
+                        }
+                    },
+                )
+            }
         }
         composable(ShelfDestinations.HOME) { entry ->
             val openSearch by entry.savedStateHandle.getStateFlow(OPEN_SEARCH, false).collectAsStateWithLifecycle()
@@ -140,15 +146,19 @@ private fun SharedTransitionScope.ShelfNavigationGraph(
             }
         }
         composable(ShelfDestinations.PROFILES) {
-            ProfileSwitcherRoute(
-                onNavigateUp = navController::navigateUp,
-                onAddProfile = { navController.navigate(ShelfDestinations.signIn()) },
-                // PRODUCT_SPEC AUTH-004 — reauthenticating carries the address and username the app
-                // already has, so only the password is asked for again.
-                onSignInAgain = { serverUrl, username ->
-                    navController.navigate(ShelfDestinations.signIn(serverUrl, username))
-                },
-            )
+            if (BuildConfig.BOOKWAVE_COMPANION) {
+                CompanionLinkedProfile(onBack = { navController.navigateUp() })
+            } else {
+                ProfileSwitcherRoute(
+                    onNavigateUp = navController::navigateUp,
+                    onAddProfile = { navController.navigate(ShelfDestinations.signIn()) },
+                    // PRODUCT_SPEC AUTH-004 — reauthenticating carries the address and username the app
+                    // already has, so only the password is asked for again.
+                    onSignInAgain = { serverUrl, username ->
+                        navController.navigate(ShelfDestinations.signIn(serverUrl, username))
+                    },
+                )
+            }
         }
         composable(ShelfDestinations.SETTINGS) { entry ->
             // PRODUCT_SPEC SET-002 / 6.1 step 9 — Settings *scopes* the shelf; it is not a second place

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_update_check">Se etter oppdateringer</string>
+    <string name="app_update_checking">Ser etter oppdateringer …</string>
+    <string name="app_update_current">Ingen nyere bygg er tilgjengelige.</string>
+    <string name="app_update_available">Bygg %1$d er tilgjengelig.</string>
+    <string name="app_update_download">Last ned oppdatering</string>
+    <string name="app_update_downloading">Laster ned oppdatering …</string>
+    <string name="app_update_install">Installer oppdatering</string>
+    <string name="app_update_install_help">Android ber deg bekrefte. Hvis du blir bedt om å tillate installasjoner fra BookWave, gi tillatelse, gå tilbake hit og trykk på Installer oppdatering igjen.</string>
+    <string name="app_update_error">BookWave kunne ikke se etter eller åpne oppdateringen. Prøv igjen.</string>
+    <string name="app_update_invalid">Den nedlastede oppdateringen kunne ikke verifiseres for denne installasjonen.</string>
+</resources>
