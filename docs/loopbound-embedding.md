@@ -87,6 +87,25 @@ For a local build:
 
 For a manually dispatched GitHub APK, select the desired `loopbound_ref`; the workflow performs the same validate/test/build/stage process and records the exact resolved commit automatically.
 
+### Builds in Settings → About
+
+In the GitHub debug APK and any GitHub APK that includes the game, open
+**Settings → About → Loopbound builds**. BookWave shows the embedded game revision
+and opens the branch list or **Build Loopbound test APK** workflow in the phone's
+browser. GitHub handles sign-in and repository access. Run the workflow from
+`main` with the desired Loopbound branch or commit and the installed variant.
+It dispatches the existing APK workflow in test-only mode. Follow the link in
+the request's summary and download the completed APK. The debug artifact is a
+direct APK download. For the release artifact, extract the APK from the ZIP.
+
+Return to About and choose **Choose downloaded Loopbound APK**. Pick the APK for
+your installed variant. BookWave checks the embedded game, package, version code
+and signing identity before asking Android to install it. Android applies the
+update over the current installation. The normal BookWave update feed remains
+separate and its public APKs omit the game. For an older Loopbound branch, build a
+new test APK from that branch and export the game save first in case it references
+content from a later revision.
+
 The version marker makes a built APK traceable to a precise game commit even though the generated bundle itself is not tracked by BookWave Git.
 
 ### Why updates are coupled to a BookWave release

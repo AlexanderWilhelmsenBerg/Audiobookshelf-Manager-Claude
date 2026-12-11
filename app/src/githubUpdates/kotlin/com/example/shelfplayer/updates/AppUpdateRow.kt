@@ -21,6 +21,7 @@ import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.shelfplayer.R
+import java.io.File
 
 @Composable
 internal fun AppUpdateRow(viewModel: AppUpdateViewModel = hiltViewModel()) {
@@ -51,7 +52,7 @@ internal fun AppUpdateRow(viewModel: AppUpdateViewModel = hiltViewModel()) {
                 UpdateMessage(R.string.app_update_install_help)
                 TextButton(
                     onClick = {
-                        openInstaller(context, current, viewModel)
+                        openInstaller(context, current.apk, viewModel)
                     },
                 ) { Text(stringResource(R.string.app_update_install)) }
             }
@@ -69,6 +70,7 @@ internal fun AppUpdateRow(viewModel: AppUpdateViewModel = hiltViewModel()) {
             }
         }
     }
+    LoopboundBuildsSettings(viewModel)
 }
 
 @Composable
@@ -77,31 +79,39 @@ private fun CheckButton(onCheck: () -> Unit) {
 }
 
 @Composable
-private fun UpdateProgress(message: Int) {
+internal fun UpdateProgress(message: Int) {
     CircularProgressIndicator(Modifier.padding(8.dp))
     UpdateMessage(message)
 }
 
 @Composable
-private fun UpdateMessage(message: Int) {
-    Text(stringResource(message), style = MaterialTheme.typography.bodyMedium)
+internal fun UpdateMessage(message: Int) = UpdateMessage(stringResource(message))
+
+@Composable
+internal fun UpdateMessage(message: String) {
+    Text(message, style = MaterialTheme.typography.bodyMedium)
 }
 
-private fun openInstaller(context: Context, ready: UpdateState.Ready, viewModel: AppUpdateViewModel) {
-    if (!ready.apk.isFile) {
-        viewModel.installUnavailable()
+internal fun openInstaller(
+    context: Context,
+    apk: File,
+    viewModel: AppUpdateViewModel,
+    onUnavailable: () -> Unit = viewModel::installUnavailable,
+) {
+    if (!apk.isFile) {
+        onUnavailable()
         return
     }
     try {
         val intent = if (context.packageManager.canRequestPackageInstalls()) {
-            viewModel.installIntent(ready.apk)
+            viewModel.installIntent(apk)
         } else {
             Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri())
         }
         context.startActivity(intent)
     } catch (_: ActivityNotFoundException) {
-        viewModel.installUnavailable()
+        onUnavailable()
     } catch (_: SecurityException) {
-        viewModel.installUnavailable()
+        onUnavailable()
     }
 }

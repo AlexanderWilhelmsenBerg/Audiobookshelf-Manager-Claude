@@ -269,7 +269,7 @@ private fun Uri.isLoopboundAssetUrl(): Boolean =
 
 private fun Context.bookWaveLoggerOrNull(): Logger? = (applicationContext as? ShelfPlayerApplication)?.logger
 
-private fun Context.loopboundBundleVersion(): String = runCatching {
+internal fun Context.loopboundBundleVersion(): String = runCatching {
     assets.open(LOOPBOUND_VERSION_PATH).bufferedReader().use { reader ->
         reader.readLine().orEmpty().trim().ifEmpty { "empty" }
     }
@@ -281,7 +281,7 @@ private fun String?.loopboundDiagnosticLocation(): String {
     return if (uri.isLoopboundAssetUrl()) uri.path.orEmpty() else "non-loopbound"
 }
 
-private fun Context.hasLoopboundBundle(): Boolean = runCatching {
+internal fun Context.hasLoopboundBundle(): Boolean = runCatching {
     assets.open(LOOPBOUND_ENTRY_PATH).use { Unit }
 }.isSuccess
 
