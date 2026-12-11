@@ -1363,18 +1363,4 @@
     <string name="app_update_install_help">Android will ask you to confirm. If it asks you to allow installs from BookWave, allow it, return here, and tap Install update again.</string>
     <string name="app_update_error">BookWave couldn’t check for or open the update. Try again.</string>
     <string name="app_update_invalid">The downloaded update couldn’t be verified for this installation.</string>
-    <string name="loopbound_builds_title">Loopbound builds</string>
-    <string name="loopbound_builds_not_installed">This BookWave build has no Loopbound game.</string>
-    <string name="loopbound_builds_unknown_revision">Loopbound is installed. Its revision is unavailable.</string>
-    <string name="loopbound_builds_revision">Installed Loopbound revision %1$s</string>
-    <string name="loopbound_builds_browse">Browse branches on GitHub</string>
-    <string name="loopbound_builds_workflow">Build or download a test APK on GitHub</string>
-    <string name="loopbound_builds_workflow_help">Run the test workflow from main with a Loopbound branch or commit and the %1$s variant. Follow the link in its summary to download the finished APK.</string>
-    <string name="loopbound_builds_browser_error">Couldn’t open GitHub in your browser.</string>
-    <string name="loopbound_builds_choose_apk">Choose downloaded Loopbound APK</string>
-    <string name="loopbound_builds_verifying">Verifying the APK…</string>
-    <string name="loopbound_builds_invalid">Choose a newer Loopbound test APK signed for this BookWave installation.</string>
-    <string name="loopbound_builds_unavailable">BookWave couldn’t open this APK. Choose it again.</string>
-    <string name="loopbound_builds_install">Install Loopbound test build</string>
-    <string name="loopbound_builds_install_help">Install over this copy of BookWave to keep the game save. Before switching to older game content, export a save in Loopbound settings. If Android asks to allow installs from BookWave, allow it and tap Install Loopbound test build again.</string>
 </resources>

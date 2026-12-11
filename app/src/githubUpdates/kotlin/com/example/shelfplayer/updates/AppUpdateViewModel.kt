@@ -1,7 +1,6 @@
 package com.example.shelfplayer.updates
 
 import android.content.Context
-import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.shelfplayer.BuildConfig
@@ -32,8 +31,6 @@ internal class AppUpdateViewModel @Inject constructor(
     private val channel = if (BuildConfig.DEBUG) UpdateChannel.Debug else UpdateChannel.Release
     private val mutableState = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state = mutableState.asStateFlow()
-    private val mutableLoopbound = MutableStateFlow<UpdateState>(UpdateState.Idle)
-    val loopbound = mutableLoopbound.asStateFlow()
 
     fun check() {
         if (state.value == UpdateState.Checking || state.value == UpdateState.Downloading) return
@@ -62,24 +59,6 @@ internal class AppUpdateViewModel @Inject constructor(
                 UpdateState.Unavailable
             }
         }
-    }
-
-    fun prepareLoopbound(uri: Uri) {
-        if (mutableLoopbound.value == UpdateState.Checking) return
-        mutableLoopbound.value = UpdateState.Checking
-        viewModelScope.launch {
-            mutableLoopbound.value = try {
-                UpdateState.Ready(withContext(io) { installer.prepareLoopboundApk(uri) })
-            } catch (_: IOException) {
-                UpdateState.Invalid
-            } catch (_: SecurityException) {
-                UpdateState.Unavailable
-            }
-        }
-    }
-
-    fun loopboundInstallUnavailable() {
-        mutableLoopbound.value = UpdateState.Unavailable
     }
 
     fun installIntent(file: File) = installer.installIntent(file)

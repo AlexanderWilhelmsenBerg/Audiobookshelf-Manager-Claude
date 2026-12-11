@@ -82,5 +82,5 @@ private val UPDATE_HOSTS = setOf(
 private val SHA256 = Regex("sha256:([a-f0-9]{64})")
 private const val MAX_PAGES = 10
 private const val MAX_FEED_BYTES = 4L * 1024 * 1024
-internal const val MAX_APK_BYTES = 256L * 1024 * 1024
+private const val MAX_APK_BYTES = 256L * 1024 * 1024
 private const val CALL_TIMEOUT_MINUTES = 5L

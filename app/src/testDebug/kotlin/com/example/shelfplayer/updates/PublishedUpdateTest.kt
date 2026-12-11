@@ -6,15 +6,11 @@ import android.content.pm.Signature
 import android.content.pm.SigningInfo
 import org.json.JSONArray
 import org.json.JSONObject
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -23,34 +19,6 @@ import kotlin.test.assertTrue
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class PublishedUpdateTest {
-    @get:Rule val temporaryFolder = TemporaryFolder()
-
-    @Test
-    fun onlyAnInPlaceUpdateWithTheEmbeddedGameCanBeSelected() {
-        val installed = apk("org.homebord.bookwave.debug", INSTALLED, "aa")
-        assertTrue(matchesInstalledApp(installed, apk(installed.packageName, LATEST_DEBUG, "aa"), null))
-        assertFalse(matchesInstalledApp(installed, apk(installed.packageName, INSTALLED, "aa"), null))
-        assertFalse(matchesInstalledApp(installed, apk(installed.packageName, LATEST_DEBUG, "bb"), null))
-        assertFalse(matchesInstalledApp(installed, apk("org.homebord.bookwave", LATEST_DEBUG, "aa"), null))
-
-        val testApk = archive("test.apk", "assets/loopbound/index.html", "assets/loopbound/BOOKWAVE_LOOPBOUND_VERSION")
-        val normalApk = archive("normal.apk", "AndroidManifest.xml")
-        val incompleteApk = archive("incomplete.apk", "assets/loopbound/index.html")
-        assertTrue(hasEmbeddedLoopbound(testApk))
-        assertFalse(hasEmbeddedLoopbound(normalApk))
-        assertFalse(hasEmbeddedLoopbound(incompleteApk))
-    }
-
-    private fun archive(name: String, vararg entries: String) = temporaryFolder.newFile(name).also { file ->
-        ZipOutputStream(file.outputStream()).use { zip ->
-            entries.forEach { entry ->
-                zip.putNextEntry(ZipEntry(entry))
-                zip.write("test".toByteArray())
-                zip.closeEntry()
-            }
-        }
-    }
-
     @Test
     fun highestVersionCodeWinsWithinTheInstalledChannel() {
         val releases = JSONArray()
