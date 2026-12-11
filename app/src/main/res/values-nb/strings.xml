@@ -1110,4 +1110,18 @@
     <string name="app_update_install_help">Android ber deg bekrefte. Hvis du blir bedt om å tillate installasjoner fra BookWave, gi tillatelse, gå tilbake hit og trykk på Installer oppdatering igjen.</string>
     <string name="app_update_error">BookWave kunne ikke se etter eller åpne oppdateringen. Prøv igjen.</string>
     <string name="app_update_invalid">Den nedlastede oppdateringen kunne ikke verifiseres for denne installasjonen.</string>
+    <string name="loopbound_builds_title">Loopbound-bygg</string>
+    <string name="loopbound_builds_not_installed">Dette BookWave-bygget inneholder ikke Loopbound.</string>
+    <string name="loopbound_builds_unknown_revision">Loopbound er installert. Revisjonen er ukjent.</string>
+    <string name="loopbound_builds_revision">Installert Loopbound-revisjon %1$s</string>
+    <string name="loopbound_builds_browse">Se grener på GitHub</string>
+    <string name="loopbound_builds_workflow">Bygg eller last ned en test-APK på GitHub</string>
+    <string name="loopbound_builds_workflow_help">Kjør testarbeidsflyten fra main med ønsket Loopbound-gren eller revisjon og varianten %1$s. Følg lenken i sammendraget for å laste ned APK-en når den er klar.</string>
+    <string name="loopbound_builds_browser_error">Kunne ikke åpne GitHub i nettleseren.</string>
+    <string name="loopbound_builds_choose_apk">Velg nedlastet Loopbound-APK</string>
+    <string name="loopbound_builds_verifying">Verifiserer APK-en …</string>
+    <string name="loopbound_builds_invalid">Velg en nyere Loopbound-test-APK som er signert for denne BookWave-installasjonen.</string>
+    <string name="loopbound_builds_unavailable">BookWave kunne ikke åpne APK-en. Velg den på nytt.</string>
+    <string name="loopbound_builds_install">Installer Loopbound-testbygget</string>
+    <string name="loopbound_builds_install_help">Installer over denne BookWave-installasjonen for å beholde lagringen. Eksporter lagringen fra innstillingene i Loopbound før du bytter til eldre spillinnhold. Hvis Android ber deg tillate installasjoner fra BookWave, gi tillatelse og trykk på Installer Loopbound-testbygget igjen.</string>
 </resources>
