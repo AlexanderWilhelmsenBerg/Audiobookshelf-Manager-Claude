@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; base-uri 'none'">
+<script>
+(() => {
+  const key = "loopbound-save-v1";
+  const result = { state: "pending", raw: "" };
+  window.bookWaveCheckpoint = result;
+  function accept(value) {
+    if (value == null) {
+      result.state = "empty";
+    } else if (typeof value === "string") {
+      result.raw = value;
+      result.state = "ready";
+    } else {
+      result.state = "failed";
+    }
+  }
+  function useLocalStorage() {
+    try {
+      accept(localStorage.getItem(key));
+    } catch {
+      result.state = "failed";
+    }
+  }
+  if (!window.indexedDB) {
+    useLocalStorage();
+    return;
+  }
+  const open = indexedDB.open("loopbound");
+  let absent = false;
+  open.onupgradeneeded = () => {
+    absent = true;
+    open.transaction.abort();
+  };
+  open.onerror = () => {
+    if (absent) accept(null);
+    else result.state = "failed";
+  };
+  open.onsuccess = () => {
+    const db = open.result;
+    if (!db.objectStoreNames.contains("saves")) {
+      db.close();
+      result.state = "failed";
+      return;
+    }
+    const transaction = db.transaction("saves", "readonly");
+    const request = transaction.objectStore("saves").get(key);
+    transaction.oncomplete = () => {
+      db.close();
+      accept(request.result);
+    };
+    transaction.onabort = () => {
+      db.close();
+      result.state = "failed";
+    };
+  };
+})();
+</script>
+</html>

@@ -44,16 +44,21 @@ import com.example.shelfplayer.core.common.log.info
 import com.example.shelfplayer.core.designsystem.component.ShelfEmptyState
 import com.example.shelfplayer.ui.glass.LocalPlayerChromeBottomInset
 import java.io.ByteArrayInputStream
+import java.io.File
 
 private const val LOOPBOUND_ASSET_DIRECTORY = "loopbound"
 private const val LOOPBOUND_ENTRY_FILE = "index.html"
 private const val LOOPBOUND_ENTRY_PATH = "$LOOPBOUND_ASSET_DIRECTORY/$LOOPBOUND_ENTRY_FILE"
-private const val LOOPBOUND_VERSION_FILE = "BOOKWAVE_LOOPBOUND_VERSION"
 private const val LOOPBOUND_VERSION_PATH = "$LOOPBOUND_ASSET_DIRECTORY/$LOOPBOUND_VERSION_FILE"
 private const val APP_ASSET_HOST = "appassets.androidplatform.net"
-private const val LOOPBOUND_URL = "https://$APP_ASSET_HOST/assets/$LOOPBOUND_ENTRY_PATH"
+internal const val LOOPBOUND_ORIGIN = "https://$APP_ASSET_HOST"
+private const val LOOPBOUND_URL = "$LOOPBOUND_ORIGIN/assets/$LOOPBOUND_ENTRY_PATH"
 private const val LOOPBOUND_URL_PATH_PREFIX = "/assets/$LOOPBOUND_ASSET_DIRECTORY/"
+private const val HTTP_STATUS_OK = 200
 private const val HTTP_STATUS_FORBIDDEN = 403
+private const val LOCAL_GAME_POLICY = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+    "img-src 'self' data:; font-src 'self' data:; media-src 'self'; connect-src 'none'; worker-src 'none'; " +
+    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 private const val HTTP_STATUS_NOT_FOUND = 404
 private val LOOPBOUND_TOP_BAR_HEIGHT = 48.dp
 
@@ -159,18 +164,20 @@ internal fun createLoopboundWebView(context: Context, logger: Logger? = null): W
     WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
     CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
 
+    val downloaded = LoopboundPackages(context).active()
     val provider = WebView.getCurrentWebViewPackage()
     logger?.info(
         LogCategory.App,
         "Loopbound WebView host created",
         LogField.Public("provider", provider?.packageName ?: "unavailable"),
         LogField.Public("providerVersion", provider?.versionName ?: "unavailable"),
-        LogField.Public("loopboundVersion", context.loopboundBundleVersion()),
+        LogField.Public("loopboundVersion", context.loopboundBundleVersion(downloaded)),
         LogField.Public("layerType", layerType),
     )
 
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
+    settings.cacheMode = WebSettings.LOAD_NO_CACHE
     settings.allowFileAccess = false
     settings.allowContentAccess = false
     settings.javaScriptCanOpenWindowsAutomatically = false
@@ -219,7 +226,7 @@ internal fun createLoopboundWebView(context: Context, logger: Logger? = null): W
         }
 
         override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest): WebResourceResponse =
-            context.loadLoopboundAsset(request.url)
+            context.loadLoopboundAsset(request.url, downloaded)
 
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest): Boolean =
             !request.url.isLoopboundAssetUrl()
@@ -240,15 +247,23 @@ internal fun createLoopboundWebView(context: Context, logger: Logger? = null): W
     }
 }
 
-private fun Context.loadLoopboundAsset(uri: Uri): WebResourceResponse {
+internal fun Context.loadLoopboundAsset(uri: Uri, downloaded: File?): WebResourceResponse {
     val assetPath = uri.toLoopboundAssetPath() ?: return blockedResponse()
     return runCatching {
         val extension = assetPath.substringAfterLast('.', missingDelimiterValue = "").lowercase()
         val mimeType = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
+        val input = if (downloaded == null) {
+            assets.open(assetPath)
+        } else {
+            File(downloaded, assetPath.removePrefix("$LOOPBOUND_ASSET_DIRECTORY/")).inputStream()
+        }
         WebResourceResponse(
             mimeType,
             mimeType.responseEncoding(),
-            assets.open(assetPath),
+            HTTP_STATUS_OK,
+            "OK",
+            mapOf("Content-Security-Policy" to LOCAL_GAME_POLICY, "Cache-Control" to "no-store"),
+            input,
         )
     }.getOrElse {
         notFoundResponse()
@@ -258,22 +273,22 @@ private fun Context.loadLoopboundAsset(uri: Uri): WebResourceResponse {
 private fun Uri.toLoopboundAssetPath(): String? {
     if (!isLoopboundAssetUrl()) return null
     val assetPath = path.orEmpty().removePrefix("/assets/")
-    if (assetPath.contains('\\')) return null
-    val pathSegments = assetPath.split('/')
-    if (pathSegments.any { it.isEmpty() || it == "." || it == ".." }) return null
-    return assetPath
+    return assetPath.takeIf(::safeLoopboundPath)
 }
 
 private fun Uri.isLoopboundAssetUrl(): Boolean =
-    scheme == "https" && host == APP_ASSET_HOST && path.orEmpty().startsWith(LOOPBOUND_URL_PATH_PREFIX)
+    scheme == "https" && authority == APP_ASSET_HOST && path.orEmpty().startsWith(LOOPBOUND_URL_PATH_PREFIX)
 
 private fun Context.bookWaveLoggerOrNull(): Logger? = (applicationContext as? ShelfPlayerApplication)?.logger
 
-private fun Context.loopboundBundleVersion(): String = runCatching {
-    assets.open(LOOPBOUND_VERSION_PATH).bufferedReader().use { reader ->
-        reader.readLine().orEmpty().trim().ifEmpty { "empty" }
-    }
-}.getOrElse { "unavailable" }
+internal fun Context.loopboundBundleVersion(downloaded: File? = LoopboundPackages(this).active()): String {
+    if (downloaded != null) return downloaded.downloadedLoopboundRevision()
+    return runCatching {
+        assets.open(LOOPBOUND_VERSION_PATH).bufferedReader().use { reader ->
+            reader.readLine().orEmpty().trim().ifEmpty { "empty" }
+        }
+    }.getOrElse { "unavailable" }
+}
 
 private fun String?.loopboundDiagnosticLocation(): String {
     if (this == null) return "null"
@@ -281,7 +296,7 @@ private fun String?.loopboundDiagnosticLocation(): String {
     return if (uri.isLoopboundAssetUrl()) uri.path.orEmpty() else "non-loopbound"
 }
 
-private fun Context.hasLoopboundBundle(): Boolean = runCatching {
+private fun Context.hasLoopboundBundle(): Boolean = LoopboundPackages(this).active() != null || runCatching {
     assets.open(LOOPBOUND_ENTRY_PATH).use { Unit }
 }.isSuccess
 
