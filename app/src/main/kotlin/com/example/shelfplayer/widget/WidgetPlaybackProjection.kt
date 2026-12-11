@@ -136,7 +136,7 @@ internal class WidgetPlaybackProjection @Inject constructor(
     }
 }
 
-private const val COVER_SIZE_PX = 112
+private const val COVER_SIZE_PX = 224
 
 internal data class LiveBook(val profile: ProfileId?, val id: LibraryItemId?, val isPlaying: Boolean)
 
