@@ -82,6 +82,12 @@ build if the selected revision has no completed package. With no PR
 selected, debug checks main. Release checks main and only offers a newer
 commit from its history.
 
+Main releases and PR prereleases are published in the private Loopbound
+repository. The game ZIP is attached as a release asset and carries the full
+source revision. BookWave checks the published tag, source channel, and asset
+digest. Older builds can still be found through the Actions artifact feed when
+no matching release is available. BookWave continues to back up the active save
+before switching.
 Game builds are created by the private Loopbound Actions workflow
 `bookwave-game.yml` and the separate main-only workflow. Normal successful Loopbound CI queues compatible
 packages. Debug can also dispatch that workflow from About. Copy in a

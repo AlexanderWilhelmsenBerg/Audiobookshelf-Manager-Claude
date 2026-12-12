@@ -22,6 +22,7 @@ internal data class LoopboundBuild(
     val artifactId: Long,
     val digest: String,
     val isPr: Boolean = false,
+    val fromRelease: Boolean = false,
 )
 
 private data class PackagedLoopbound(val build: LoopboundBuild, val runNumber: Long)
@@ -44,26 +45,58 @@ internal class LoopboundGitHub(
     }.toList()
 
     fun find(token: String, pr: Int?, installed: String?, allowMainSwitch: Boolean = false): LoopboundBuild? {
-        val prRevision = pr?.let {
-            json(endpoint("pulls", it.toString()), token).optJSONObject("head")?.optString("sha")
-        }
-        if (pr != null && (prRevision == null || !LOOPBOUND_REVISION.matches(prRevision))) throw IOException()
-        val name = if (prRevision == null) "bookwave-game-main" else "bookwave-game-pr-$prRevision"
-        val feed = endpoint("actions", "artifacts").newBuilder()
-            .addQueryParameter("name", name)
-            .addQueryParameter("per_page", "15")
-            .build()
-        val artifacts = json(feed, token).getJSONArray("artifacts")
-        val candidates = artifacts.objects()
-            .filter { it.optString("name") == name && !it.optBoolean("expired", true) }
-            .mapNotNull { verifiedBuild(it, token, prRevision) }
-            .sortedByDescending { it.runNumber }
-            .map { it.build }
+        val prRevision = pr?.let { pullRequestRevision(token, it) }
+        val release = findRelease(token, pr, prRevision)
+        val candidates = if (release == null) actionArtifacts(token, prRevision) else listOf(release)
         if (pr != null || allowMainSwitch || installed == null) {
             return candidates.firstOrNull()?.takeUnless { it.revision == installed }
         }
         return candidates.firstOrNull { it.revision != installed && isAhead(installed, it.revision, token) }
     }
+
+    private fun pullRequestRevision(token: String, pr: Int): String = json(endpoint("pulls", pr.toString()), token)
+        .optJSONObject("head")?.optString("sha")?.takeIf(LOOPBOUND_REVISION::matches) ?: throw IOException()
+
+    private fun actionArtifacts(token: String, prRevision: String?): List<LoopboundBuild> {
+        val name = if (prRevision == null) "bookwave-game-main" else "bookwave-game-pr-$prRevision"
+        val feed = endpoint("actions", "artifacts").newBuilder()
+            .addQueryParameter("name", name)
+            .addQueryParameter("per_page", "15")
+            .build()
+        return json(feed, token).getJSONArray("artifacts").objects()
+            .filter { it.optString("name") == name && !it.optBoolean("expired", true) }
+            .mapNotNull { verifiedBuild(it, token, prRevision) }
+            .sortedByDescending { it.runNumber }
+            .map { it.build }
+            .toList()
+    }
+
+    private fun findRelease(token: String, pr: Int?, prRevision: String?): LoopboundBuild? {
+        val url = if (pr == null) {
+            endpoint("releases", "latest")
+        } else {
+            endpoint("releases", "tags", "bookwave-pr-$pr-" + requireNotNull(prRevision))
+        }
+        val release = optionalJson(url, token) ?: return null
+        val build = parseLoopboundRelease(release, pr, prRevision) ?: return null
+        val tag = release.getString("tag_name")
+        val commit = optionalJson(endpoint("git", "ref", "tags", tag), token)?.optJSONObject("object")
+        val matchesTag = commit?.optString("type") == "commit" && commit.optString("sha") == build.revision
+        return build.takeIf { matchesTag && (pr != null || isMainRevision(token, build.revision)) }
+    }
+
+    private fun isMainRevision(token: String, revision: String): Boolean {
+        val main = json(endpoint("branches", "main"), token).optJSONObject("commit")?.optString("sha")
+            ?.takeIf(LOOPBOUND_REVISION::matches) ?: return false
+        return main == revision || isAhead(revision, main, token)
+    }
+
+    private fun optionalJson(url: HttpUrl, token: String): JSONObject? =
+        client.newCall(authenticated(url, token).build()).execute().use {
+            if (it.code == HTTP_NOT_FOUND) return@use null
+            it.requireSuccess()
+            JSONObject(it.peekBody(MAX_API_BYTES).string())
+        }
 
     fun requestPrBuild(token: String, pr: Int) {
         require(pr > 0)
@@ -75,8 +108,18 @@ internal class LoopboundGitHub(
     }
 
     fun download(token: String, build: LoopboundBuild, copy: (InputStream) -> Unit) {
-        val request = authenticated(endpoint("actions", "artifacts", build.artifactId.toString(), "zip"), token).build()
+        val id = build.artifactId.toString()
+        val request = if (build.fromRelease) {
+            authenticated(endpoint("releases", "assets", id), token)
+                .header("Accept", "application/octet-stream").build()
+        } else {
+            authenticated(endpoint("actions", "artifacts", id, "zip"), token).build()
+        }
         val assetUrl = client.newCall(request).execute().use { response ->
+            if (build.fromRelease && response.isSuccessful) {
+                response.body.byteStream().use(copy)
+                return
+            }
             if (response.code != HTTP_MOVED_TEMP) {
                 response.requireSuccess()
                 throw IOException()
@@ -132,6 +175,26 @@ internal class LoopboundGitHub(
     private fun endpoint(vararg segments: String): HttpUrl = api.newBuilder().apply {
         segments.forEach { addPathSegment(it) }
     }.build()
+}
+
+internal fun parseLoopboundRelease(release: JSONObject, pr: Int?, prRevision: String?): LoopboundBuild? {
+    val isPr = pr != null
+    val prefix = if (pr == null) "bookwave-main-" else "bookwave-pr-$pr-"
+    val tag = release.optString("tag_name")
+    val revision = tag.removePrefix(prefix)
+    val correctChannel = release.optBoolean("prerelease") == isPr && (!isPr || prRevision == revision)
+    val isPublished =
+        !release.optBoolean("draft", true) &&
+            release.optJSONObject("author")?.optString("login") == "github-actions[bot]"
+    if (!isPublished || !correctChannel || !tag.startsWith(prefix)) return null
+    val asset = release.optJSONArray("assets")?.objects()
+        ?.singleOrNull { it.optString("name") == "loopbound-web.zip" && it.optString("state") == "uploaded" }
+        ?: return null
+    val digest = digestPattern.matchEntire(asset.optString("digest"))?.groupValues?.get(1) ?: return null
+    val id = asset.optLong("id")
+    val validAsset = id > 0 && asset.optLong("size") in 1..MAX_LOOPBOUND_ARCHIVE_BYTES
+    return LoopboundBuild(revision, id, digest, isPr = isPr, fromRelease = true)
+        .takeIf { validAsset && LOOPBOUND_REVISION.matches(revision) }
 }
 
 internal fun trustedPackagingRun(run: JSONObject, isMain: Boolean): Boolean {

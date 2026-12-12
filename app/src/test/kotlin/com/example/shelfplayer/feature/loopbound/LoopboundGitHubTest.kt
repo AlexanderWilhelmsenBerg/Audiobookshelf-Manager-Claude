@@ -137,8 +137,101 @@ class LoopboundGitHubTest {
         }
     }
 
-    private fun github(respond: (Request) -> Response): LoopboundGitHub =
-        LoopboundGitHub(OkHttpClient.Builder().followRedirects(false).addInterceptor { respond(it.request()) }.build())
+    @Test
+    fun stableAndPreviewSelectDifferentVerifiedReleases() {
+        legacyReleaseFixture = false
+        val mainTag = "bookwave-main-$REVISION"
+        val prTag = "bookwave-pr-42-$INSTALLED"
+        val client = github { request ->
+            when (request.url.pathSegments.last()) {
+                "latest" -> response(request, release(mainTag))
+
+                "42" -> response(request, """{"head":{"sha":"$INSTALLED"}}""")
+
+                "main" -> response(request, """{"commit":{"sha":"$REVISION"}}""")
+
+                prTag -> if (request.url.pathSegments.contains("git")) {
+                    response(request, """{"object":{"type":"commit","sha":"$INSTALLED"}}""")
+                } else {
+                    response(request, release(prTag, prerelease = true))
+                }
+
+                mainTag -> response(request, """{"object":{"type":"commit","sha":"$REVISION"}}""")
+
+                "$INSTALLED...$REVISION" -> response(request, """{"status":"ahead"}""")
+
+                else -> error("Unexpected request: ${request.url}")
+            }
+        }
+        assertEquals(LoopboundBuild(REVISION, 7, DIGEST, fromRelease = true), client.find(TOKEN, null, INSTALLED))
+        assertEquals(
+            LoopboundBuild(INSTALLED, 7, DIGEST, isPr = true, fromRelease = true),
+            client.find(TOKEN, 42, REVISION),
+        )
+        assertNull(client.find(TOKEN, null, REVISION))
+        assertEquals(REVISION, client.find(TOKEN, null, INSTALLED, allowMainSwitch = true)?.revision)
+    }
+
+    @Test
+    fun previewRequiresTheCurrentHeadAndAnUploadedDigest() {
+        val tag = "bookwave-pr-42-$REVISION"
+        val candidate = JSONObject(release(tag, prerelease = true))
+        assertNull(parseLoopboundRelease(candidate, 42, INSTALLED))
+        assertNull(parseLoopboundRelease(candidate, null, null))
+        candidate.put("draft", true)
+        assertNull(parseLoopboundRelease(candidate, 42, REVISION))
+        candidate.put("draft", false)
+        candidate.getJSONArray("assets").getJSONObject(0).remove("digest")
+        assertNull(parseLoopboundRelease(candidate, 42, REVISION))
+    }
+
+    @Test
+    fun releaseDownloadAcceptsBinaryOrSignedStorageWithoutForwardingCredentials() {
+        for (redirect in listOf(false, true)) {
+            val client = github { request ->
+                if (request.url.host == "api.github.com") {
+                    assertEquals(listOf("releases", "assets", "7"), request.url.pathSegments.takeLast(3))
+                    assertEquals("Bearer $TOKEN", request.header("Authorization"))
+                    assertEquals("application/octet-stream", request.header("Accept"))
+                    if (redirect) {
+                        response(request, "", 302).newBuilder()
+                            .header("Location", "https://release-assets.githubusercontent.com/loopbound-web.zip")
+                            .build()
+                    } else {
+                        response(request, "archive")
+                    }
+                } else {
+                    assertEquals("release-assets.githubusercontent.com", request.url.host)
+                    assertNull(request.header("Authorization"))
+                    response(request, "archive")
+                }
+            }
+            client.download(TOKEN, LoopboundBuild(REVISION, 7, DIGEST, fromRelease = true)) {
+                assertEquals("archive", it.bufferedReader().use { reader -> reader.readText() })
+            }
+        }
+    }
+
+    private fun release(tag: String, prerelease: Boolean = false) = """
+        {"tag_name":"$tag","draft":false,"prerelease":$prerelease,"author":{"login":"github-actions[bot]"},
+         "assets":[{"name":"loopbound-web.zip","state":"uploaded","id":7,"size":300,"digest":"sha256:$DIGEST"}]}
+    """.trimIndent()
+
+    private fun github(respond: (Request) -> Response): LoopboundGitHub = LoopboundGitHub(
+        OkHttpClient.Builder().followRedirects(false).addInterceptor {
+            val request = it.request()
+            if (request.url.pathSegments.contains("releases") &&
+                request.url.pathSegments.last() in setOf("latest", "bookwave-pr-42-$REVISION") &&
+                legacyReleaseFixture
+            ) {
+                response(request, "", 404)
+            } else {
+                respond(request)
+            }
+        }.build(),
+    )
+
+    private var legacyReleaseFixture = true
 
     private fun response(request: Request, body: String, code: Int = 200): Response = Response.Builder()
         .request(request)
