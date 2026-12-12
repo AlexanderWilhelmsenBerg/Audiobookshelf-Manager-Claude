@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONException
 import java.io.File
 import java.io.IOException
+import java.security.GeneralSecurityException
 import javax.inject.Inject
 
 @HiltViewModel
@@ -27,6 +28,7 @@ internal class LoopboundUpdateViewModel @Inject constructor(
     @param:Dispatcher(ShelfDispatcher.Io) private val io: CoroutineDispatcher,
     @Dispatcher(ShelfDispatcher.MainImmediate) main: CoroutineDispatcher,
     private val clock: AppClock,
+    private val credentials: LoopboundGitHubCredentials,
 ) : ViewModel() {
     private val github = LoopboundGitHub()
     private val packages = LoopboundPackages(context)
@@ -38,38 +40,39 @@ internal class LoopboundUpdateViewModel @Inject constructor(
     val exportResult = mutableExportResult.asStateFlow()
     private val mutableState = MutableStateFlow<LoopboundUpdateState>(LoopboundUpdateState.Idle)
     val state = mutableState.asStateFlow()
+    val signIn = LoopboundGitHubSignIn(credentials, clock, viewModelScope)
 
     init {
         viewModelScope.launch(io) { mutableBackups.value = backupStore.list() }
     }
 
-    fun find(token: String, pr: Int?) = runOperation(token) {
+    fun find(token: String, pr: Int?) = runOperation(token) { access ->
         val source = if (BuildConfig.DEBUG) pr else null
         val downloaded = packages.active()
         val installed = context.loopboundBundleVersion(downloaded).takeIf(LOOPBOUND_REVISION::matches)
         val switchFromPr = BuildConfig.DEBUG && downloaded?.isDownloadedPrBuild() == true
-        github.find(token, source, installed, allowMainSwitch = switchFromPr)?.let(LoopboundUpdateState::Ready)
+        github.find(access, source, installed, allowMainSwitch = switchFromPr)?.let(LoopboundUpdateState::Ready)
             ?: LoopboundUpdateState.NoBuild(source)
     }
 
     fun listPullRequests(token: String) {
-        if (BuildConfig.DEBUG) runOperation(token) { LoopboundUpdateState.PullRequests(github.openPullRequests(token)) }
+        if (BuildConfig.DEBUG) runOperation(token) { LoopboundUpdateState.PullRequests(github.openPullRequests(it)) }
     }
 
     fun requestBuild(token: String, pr: Int) {
-        if (!BuildConfig.DEBUG || pr <= 0) return
+        if (!BuildConfig.DEBUG || pr <= 0 || !validLoopboundToken(token)) return
         runOperation(token) {
-            github.requestPrBuild(token, pr)
+            github.requestPrBuild(it, pr)
             LoopboundUpdateState.Requested
         }
     }
 
     fun install(token: String) {
         val candidate = (state.value as? LoopboundUpdateState.Ready)?.build ?: return
-        launchOperation(token) {
+        launchOperation(token) { access ->
             val revision = withContext(io) {
                 packages.install(candidate, checkpoint = ::backupBeforeSwitch) { receive ->
-                    github.download(token, candidate, receive)
+                    github.download(access, candidate, receive)
                 }
             }
             LoopboundUpdateState.Installed(revision)
@@ -107,15 +110,20 @@ internal class LoopboundUpdateViewModel @Inject constructor(
         if (state.value != LoopboundUpdateState.Busy) mutableState.value = LoopboundUpdateState.Idle
     }
 
-    private fun runOperation(token: String, operation: () -> LoopboundUpdateState) =
-        launchOperation(token) { runInterruptible(io, operation) }
+    private fun runOperation(token: String, operation: (String) -> LoopboundUpdateState) =
+        launchOperation(token) { access -> runInterruptible(io) { operation(access) } }
 
-    private fun launchOperation(token: String, operation: suspend () -> LoopboundUpdateState) {
-        if (state.value == LoopboundUpdateState.Busy || !validLoopboundToken(token)) return
+    private fun launchOperation(token: String, operation: suspend (String) -> LoopboundUpdateState) {
+        if (state.value == LoopboundUpdateState.Busy) return
+        val signedIn = token.isEmpty() && signIn.state.value == LoopboundGitHubSignInState.SignedIn
+        if (!signedIn && !validLoopboundToken(token)) return
         mutableState.value = LoopboundUpdateState.Busy
         viewModelScope.launch {
             mutableState.value = try {
-                operation()
+                operation(if (signedIn) credentials.accessToken() else token)
+            } catch (_: LoopboundGitHubReauthorization) {
+                signIn.requireSignIn()
+                LoopboundUpdateState.Idle
             } catch (_: LoopboundCheckpointFailed) {
                 LoopboundUpdateState.CheckpointFailed
             } catch (_: LoopboundAccessDenied) {
@@ -123,6 +131,8 @@ internal class LoopboundUpdateViewModel @Inject constructor(
             } catch (_: IOException) {
                 LoopboundUpdateState.Unavailable
             } catch (_: JSONException) {
+                LoopboundUpdateState.Unavailable
+            } catch (_: GeneralSecurityException) {
                 LoopboundUpdateState.Unavailable
             }
         }

@@ -11,6 +11,17 @@
     <string name="loopbound_updates_no_revision">No game revision available</string>
     <string name="loopbound_updates_show">Show game update controls</string>
     <string name="loopbound_updates_hide">Hide game update controls</string>
+    <string name="loopbound_sign_in_github">Sign in with GitHub</string>
+    <string name="loopbound_sign_in_connected">Signed in to GitHub for Loopbound.</string>
+    <string name="loopbound_sign_in_sign_out">Sign out of GitHub</string>
+    <string name="loopbound_sign_in_switch">Use GitHub sign-in</string>
+    <string name="loopbound_sign_in_use_token">Use a token instead</string>
+    <string name="loopbound_sign_in_code_help">Enter this code on GitHub, then return to BookWave.</string>
+    <string name="loopbound_sign_in_open">Open GitHub</string>
+    <string name="loopbound_sign_in_cancel">Cancel sign-in</string>
+    <string name="loopbound_sign_in_browser_failed">Open github.com/login/device in your browser.</string>
+    <string name="loopbound_sign_in_expired">Your GitHub sign-in expired. Sign in again.</string>
+    <string name="loopbound_sign_in_failed">GitHub sign-in failed. Try again.</string>
     <string name="loopbound_updates_token">Loopbound GitHub access token</string>
     <string name="loopbound_updates_token_help">Use a fine-grained token for Loopbound with Contents, Pull requests and Actions read access. Keep it in this screen.</string>
     <string name="loopbound_updates_pr">Loopbound PR number</string>
@@ -24,7 +35,7 @@
     <string name="loopbound_updates_available">Game build %1$s is ready.</string>
     <string name="loopbound_updates_install">Update Loopbound</string>
     <string name="loopbound_updates_installed">Loopbound is updated. Open the game to play with your existing save.</string>
-    <string name="loopbound_updates_access">Check your Loopbound token permissions. Requesting a PR build needs Actions write access.</string>
+    <string name="loopbound_updates_access">Check that your GitHub account and the BookWave GitHub App have access to Loopbound. Requesting a PR build needs a token with Actions write access.</string>
     <string name="loopbound_updates_failed">BookWave couldn’t download or verify the game update. The installed game is still available.</string>
     <string name="loopbound_backups_title">Save backups</string>
     <string name="loopbound_backup_unknown_revision">unknown build</string>

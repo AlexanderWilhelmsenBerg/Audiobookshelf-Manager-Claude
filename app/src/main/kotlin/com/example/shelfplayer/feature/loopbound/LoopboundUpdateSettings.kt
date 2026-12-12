@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -20,6 +21,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -36,12 +38,7 @@ import java.util.Date
 internal fun LoopboundUpdateSettings(viewModel: LoopboundUpdateViewModel = hiltViewModel()) {
     val context = LocalContext.current
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val busy = state == LoopboundUpdateState.Busy
-    var token by remember { mutableStateOf("") }
-    var prText by rememberSaveable { mutableStateOf("") }
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val selectedPr = prText.toIntOrNull()?.takeIf { it > 0 }
-    val tokenReady = validLoopboundToken(token)
     val activated = (state as? LoopboundUpdateState.Installed)?.revision
     val installed = remember(context, activated) {
         activated ?: context.loopboundBundleVersion().takeIf(LOOPBOUND_REVISION::matches)
@@ -65,32 +62,120 @@ internal fun LoopboundUpdateSettings(viewModel: LoopboundUpdateViewModel = hiltV
         }
         if (expanded) {
             BackupExports(viewModel)
-            TokenEntry(token, busy) {
-                token = it.trim()
+            LoopboundUpdateControls(viewModel, state)
+        }
+    }
+}
+
+@Composable
+private fun LoopboundUpdateControls(viewModel: LoopboundUpdateViewModel, state: LoopboundUpdateState) {
+    val signIn = viewModel.signIn
+    val signInState by signIn.state.collectAsStateWithLifecycle()
+    val busy = state == LoopboundUpdateState.Busy
+    var manual by remember { mutableStateOf(!signIn.available) }
+    var token by remember { mutableStateOf("") }
+    var prText by rememberSaveable { mutableStateOf("") }
+    val selectedPr = prText.toIntOrNull()?.takeIf { it > 0 }
+    val canRequest = manual && validLoopboundToken(token)
+    val canAct = canRequest || (!manual && signInState == LoopboundGitHubSignInState.SignedIn)
+
+    if (signIn.available) {
+        if (!manual) GitHubSignInControls(signIn, signInState, busy, viewModel::clearResult)
+        TextButton(
+            onClick = {
+                signIn.cancel()
+                token = ""
+                manual = !manual
                 viewModel.clearResult()
-            }
-            if (BuildConfig.DEBUG) {
-                PrEntry(prText, busy, tokenReady, onList = { viewModel.listPullRequests(token) }) {
-                    prText = it
-                    viewModel.clearResult()
-                }
-            }
-            TextButton(
-                onClick = { viewModel.find(token, selectedPr) },
-                enabled = !busy && tokenReady && (prText.isEmpty() || selectedPr != null),
-            ) { Text(stringResource(R.string.loopbound_updates_check)) }
-            LoopboundUpdateResult(
-                state,
-                canAct = tokenReady,
-                install = { viewModel.install(token) },
-                request = { viewModel.requestBuild(token, it) },
-                select = {
-                    prText = it.toString()
-                    viewModel.find(token, it)
-                },
+            },
+            enabled = !busy && signInState != LoopboundGitHubSignInState.Busy,
+        ) {
+            Text(
+                stringResource(if (manual) R.string.loopbound_sign_in_switch else R.string.loopbound_sign_in_use_token),
             )
         }
     }
+    if (manual) {
+        TokenEntry(token, busy) {
+            token = it.trim()
+            viewModel.clearResult()
+        }
+    }
+    if (BuildConfig.DEBUG && canAct) {
+        PrEntry(prText, busy, canAct, onList = { viewModel.listPullRequests(token) }) {
+            prText = it
+            viewModel.clearResult()
+        }
+    }
+    TextButton(
+        onClick = { viewModel.find(token, selectedPr) },
+        enabled = !busy && canAct && (prText.isEmpty() || selectedPr != null),
+    ) { Text(stringResource(R.string.loopbound_updates_check)) }
+    LoopboundUpdateResult(
+        state,
+        canAct = canAct,
+        canRequest = canRequest,
+        install = { viewModel.install(token) },
+        request = { viewModel.requestBuild(token, it) },
+        select = {
+            prText = it.toString()
+            viewModel.find(token, it)
+        },
+    )
+}
+
+@Composable
+private fun GitHubSignInControls(
+    signIn: LoopboundGitHubSignIn,
+    state: LoopboundGitHubSignInState,
+    busy: Boolean,
+    clearResult: () -> Unit,
+) {
+    when (state) {
+        LoopboundGitHubSignInState.Busy -> CircularProgressIndicator(Modifier.padding(8.dp))
+
+        LoopboundGitHubSignInState.SignedIn -> {
+            Text(stringResource(R.string.loopbound_sign_in_connected))
+            TextButton(
+                onClick = {
+                    clearResult()
+                    signIn.signOut()
+                },
+                enabled = !busy,
+            ) { Text(stringResource(R.string.loopbound_sign_in_sign_out)) }
+        }
+
+        is LoopboundGitHubSignInState.Awaiting -> GitHubDeviceCode(state.userCode, signIn::cancel)
+
+        else -> {
+            if (state == LoopboundGitHubSignInState.Expired) Text(stringResource(R.string.loopbound_sign_in_expired))
+            if (state == LoopboundGitHubSignInState.Failed) Text(stringResource(R.string.loopbound_sign_in_failed))
+            TextButton(onClick = signIn::start, enabled = !busy) {
+                Text(stringResource(R.string.loopbound_sign_in_github))
+            }
+        }
+    }
+}
+
+@Composable
+private fun GitHubDeviceCode(userCode: String, cancel: () -> Unit) {
+    val browser = LocalUriHandler.current
+    var browserFailed by remember { mutableStateOf(false) }
+    Text(stringResource(R.string.loopbound_sign_in_code_help))
+    SelectionContainer {
+        Text(userCode, style = MaterialTheme.typography.headlineSmall)
+    }
+    TextButton(
+        onClick = {
+            try {
+                browser.openUri(GITHUB_DEVICE_PAGE)
+            } catch (_: IllegalArgumentException) {
+                browserFailed = true
+            }
+        },
+    ) { Text(stringResource(R.string.loopbound_sign_in_open)) }
+    if (browserFailed) Text(stringResource(R.string.loopbound_sign_in_browser_failed))
+    TextButton(onClick = cancel) { Text(stringResource(R.string.loopbound_sign_in_cancel)) }
 }
 
 @Composable
@@ -159,6 +244,7 @@ private fun PrEntry(pr: String, busy: Boolean, canList: Boolean, onList: () -> U
 private fun LoopboundUpdateResult(
     state: LoopboundUpdateState,
     canAct: Boolean,
+    canRequest: Boolean,
     install: () -> Unit,
     request: (Int) -> Unit,
     select: (Int) -> Unit,
@@ -180,7 +266,7 @@ private fun LoopboundUpdateResult(
 
         is LoopboundUpdateState.NoBuild -> {
             Text(stringResource(R.string.loopbound_updates_current))
-            state.pr?.let { pr ->
+            state.pr?.takeIf { canRequest }?.let { pr ->
                 TextButton(onClick = { request(pr) }, enabled = canAct) {
                     Text(stringResource(R.string.loopbound_updates_request))
                 }

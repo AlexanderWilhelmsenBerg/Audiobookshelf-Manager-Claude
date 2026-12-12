@@ -76,8 +76,11 @@ The `update` delivery publishes the signed APK to the public in-app feed and exc
 ## How Loopbound updates in BookWave
 
 Open **Settings → About → Loopbound updates**. BookWave can replace the
-embedded web-game bundle within the current Android installation. Debug
-can choose a Loopbound PR by number or pick an open PR, and can request a
+embedded web-game bundle within the current Android installation. Choose **Sign in with GitHub**
+and enter the displayed device code on GitHub in your browser. Return to BookWave and check for the
+game update. BookWave renews the GitHub session when needed and encrypts it with a dedicated Android
+Keystore key in app storage excluded from Android backups. Sign out in About to clear the local session.
+Debug can choose a Loopbound PR by number or pick an open PR, and can request a
 build if the selected revision has no completed package. With no PR
 selected, debug checks main. Release checks main and only offers a newer
 commit from its history.
@@ -90,11 +93,18 @@ no matching release is available. BookWave continues to back up the active save
 before switching.
 Game builds are created by the private Loopbound Actions workflow
 `bookwave-game.yml` and the separate main-only workflow. Normal successful Loopbound CI queues compatible
-packages. Debug can also dispatch that workflow from About. Copy in a
+packages. GitHub sign-in uses read access to download packages and select PRs. Debug can also
+dispatch that workflow from About through **Use a token instead**. Copy in a
 fine-grained GitHub token limited to Loopbound with **Contents: Read**,
 **Pull requests: Read**, and **Actions: Read**. To request a build in
 debug, grant **Actions: Write**. BookWave keeps the token in memory on
-the screen and does not pass it to Loopbound or its download storage URL.
+the screen. BookWave sends authorization only to GitHub's native API requests.
+
+For GitHub sign-in, register a private GitHub App with Device Flow enabled, webhooks off,
+and read permissions for Contents, Pull requests and Actions. Install it on Loopbound only.
+Set its public Client ID in `LOOPBOUND_GITHUB_APP_CLIENT_ID`. The device flow can issue and
+renew expiring user credentials without a client secret. Each user must already have access
+to the private Loopbound repository.
 
 BookWave checks the artifact's workflow, channel, revision and digest.
 It stages bounded, local-only web assets before changing the active

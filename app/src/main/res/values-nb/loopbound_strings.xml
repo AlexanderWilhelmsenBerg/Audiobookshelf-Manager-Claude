@@ -11,6 +11,17 @@
     <string name="loopbound_updates_no_revision">Spillrevisjonen er ukjent</string>
     <string name="loopbound_updates_show">Vis spilloppdateringer</string>
     <string name="loopbound_updates_hide">Skjul spilloppdateringer</string>
+    <string name="loopbound_sign_in_github">Logg på med GitHub</string>
+    <string name="loopbound_sign_in_connected">Logget på GitHub for Loopbound.</string>
+    <string name="loopbound_sign_in_sign_out">Logg av GitHub</string>
+    <string name="loopbound_sign_in_switch">Bruk GitHub-pålogging</string>
+    <string name="loopbound_sign_in_use_token">Bruk et token i stedet</string>
+    <string name="loopbound_sign_in_code_help">Skriv inn denne koden på GitHub, og gå tilbake til BookWave.</string>
+    <string name="loopbound_sign_in_open">Åpne GitHub</string>
+    <string name="loopbound_sign_in_cancel">Avbryt pålogging</string>
+    <string name="loopbound_sign_in_browser_failed">Åpne github.com/login/device i nettleseren.</string>
+    <string name="loopbound_sign_in_expired">GitHub-påloggingen er utløpt. Logg på igjen.</string>
+    <string name="loopbound_sign_in_failed">Kunne ikke logge på GitHub. Prøv igjen.</string>
     <string name="loopbound_updates_token">GitHub-tilgangstoken for Loopbound</string>
     <string name="loopbound_updates_token_help">Bruk et finmasket token for Loopbound med lesetilgang til Contents, Pull requests og Actions. Tokenet lagres ikke.</string>
     <string name="loopbound_updates_pr">PR-nummer i Loopbound</string>
@@ -24,7 +35,7 @@
     <string name="loopbound_updates_available">Spillbygg %1$s er klart.</string>
     <string name="loopbound_updates_install">Oppdater Loopbound</string>
     <string name="loopbound_updates_installed">Loopbound er oppdatert. Åpne spillet for å fortsette med lagringen din.</string>
-    <string name="loopbound_updates_access">Sjekk tillatelsene til Loopbound-tokenet. For å bestille et PR-bygg kreves skrivetilgang til Actions.</string>
+    <string name="loopbound_updates_access">Sjekk at GitHub-kontoen din og BookWave-appen på GitHub har tilgang til Loopbound. For å bestille et PR-bygg kreves et token med skrivetilgang til Actions.</string>
     <string name="loopbound_updates_failed">BookWave kunne ikke laste ned eller verifisere spilloppdateringen. Det installerte spillet er fortsatt tilgjengelig.</string>
     <string name="loopbound_backups_title">Sikkerhetskopier av lagringer</string>
     <string name="loopbound_backup_unknown_revision">ukjent bygg</string>

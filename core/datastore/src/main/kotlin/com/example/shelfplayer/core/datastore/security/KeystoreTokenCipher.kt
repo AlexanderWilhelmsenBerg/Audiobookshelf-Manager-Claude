@@ -23,7 +23,10 @@ import javax.inject.Singleton
  * later reads the app's private storage.
  */
 @Singleton
-class KeystoreTokenCipher @Inject constructor() : TokenCipher {
+class KeystoreTokenCipher(private val keyAlias: String) : TokenCipher {
+
+    @Inject
+    constructor() : this(SESSION_KEY_ALIAS)
 
     /**
      * Encrypts [plaintext] and returns the IV prefixed to the ciphertext.
@@ -74,19 +77,19 @@ class KeystoreTokenCipher @Inject constructor() : TokenCipher {
 
     /** Drops the key, making every previously stored token permanently unreadable. */
     override fun clear() {
-        keyStore().deleteEntry(KEY_ALIAS)
+        keyStore().deleteEntry(keyAlias)
     }
 
     private fun key(): SecretKey {
         val store = keyStore()
-        (store.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey?.let { return it }
+        (store.getEntry(keyAlias, null) as? KeyStore.SecretKeyEntry)?.secretKey?.let { return it }
         return generateKey()
     }
 
     private fun generateKey(): SecretKey = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER).apply {
         init(
             KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
+                keyAlias,
                 KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
             )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -104,7 +107,7 @@ class KeystoreTokenCipher @Inject constructor() : TokenCipher {
 
     private companion object {
         const val PROVIDER = "AndroidKeyStore"
-        const val KEY_ALIAS = "shelfplayer.session.v1"
+        const val SESSION_KEY_ALIAS = "shelfplayer.session.v1"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val KEY_SIZE_BITS = 256
         const val TAG_LENGTH_BITS = 128
