@@ -233,6 +233,71 @@ class CurrentOutputFocusTest {
     }
 
     @Test
+    fun callAfterPermanentLossResumesAlongsideAnotherOutputWithoutRequestingItsFocus() {
+        other = CompetingOutput.Different
+        focus.changed(AudioManager.AUDIOFOCUS_LOSS)
+        other = CompetingOutput.Call
+        callback?.invoke()
+        assertEquals(1, pauses)
+        settle()
+        assertTrue(resumeRequests.isEmpty())
+
+        other = CompetingOutput.NoneVisible
+        callback?.invoke()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(800))
+        assertTrue(resumeRequests.isEmpty(), "Give the other output time to resume before requesting focus")
+
+        other = CompetingOutput.Different
+        callback?.invoke()
+        settle()
+        assertEquals(listOf(false), resumeRequests)
+
+        output = FocusOutput(1, "headset")
+        callback?.invoke()
+        settle()
+        assertEquals(listOf(false), resumeRequests, "The call gets one resume")
+        other = CompetingOutput.Call
+        callback?.invoke()
+        assertEquals(2, pauses, "Keep watching for calls while the other output owns focus")
+    }
+
+    @Test
+    fun callEndWithoutGainAllowsOneFocusRequestAfterTheOriginalOutputClears() {
+        other = CompetingOutput.Call
+        focus.changed(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        other = CompetingOutput.NoneVisible
+        callback?.invoke()
+        other = CompetingOutput.Same
+        callback?.invoke()
+        settle()
+        assertTrue(resumeRequests.isEmpty())
+
+        other = CompetingOutput.NoneVisible
+        val observed = callback!!
+        observed()
+        settle()
+        observed()
+        focus.changed(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals(listOf(true), resumeRequests)
+    }
+
+    @Test
+    fun callEndDoesNotResumeAfterListenerPauseOrLossOfTheOriginalOutput() {
+        for (listenerPaused in listOf(true, false)) {
+            output = FocusOutput(1, "headset")
+            resumeCurrent = true
+            other = CompetingOutput.Call
+            focus.changed(AudioManager.AUDIOFOCUS_LOSS)
+            other = CompetingOutput.NoneVisible
+            callback?.invoke()
+            if (listenerPaused) focus.cancelResume() else resumeCurrent = false
+            settle()
+            assertTrue(resumeRequests.isEmpty())
+        }
+        assertEquals(2, abandoned)
+    }
+
+    @Test
     fun releaseAndGainInvalidatePendingTimersAndQueuedObserversFromAnOlderRequest() {
         focus.changed(AudioManager.AUDIOFOCUS_LOSS)
         val stale = callback!!

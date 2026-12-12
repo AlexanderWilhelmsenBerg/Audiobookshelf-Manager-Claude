@@ -1,10 +1,13 @@
 package com.example.shelfplayer.playback
 
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.os.Build
 import android.os.Looper
+import androidx.annotation.RequiresApi
 import com.example.shelfplayer.core.model.playback.FocusBehaviour
 import com.example.shelfplayer.core.model.playback.PlaybackSettings
 import com.google.common.collect.ImmutableList
@@ -19,6 +22,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.AudioDeviceInfoBuilder
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import kotlin.test.assertEquals
@@ -66,6 +70,65 @@ class PlaybackServiceCurrentOutputFocusTest {
 
     @Test
     fun audioRemainsPausedIfTheOriginalOutputCannotBeVerified() = checkPromptResume(monitoredRouteReturns = false)
+
+    @Test
+    @RequiresApi(Build.VERSION_CODES.S)
+    fun callEndRestoresTheVerifiedHeadsetWithoutTakingTheCarPlayersFocus() = runTest {
+        val service = Robolectric.buildService(PlaybackService::class.java).get()
+        PlaybackServiceCommandContinuityFixture(this, service = service).use { f ->
+            f.configureNoManualGuard()
+            f.installServiceContinuityCallbacks()
+            f.returnMeasuredHeadset()
+            service.setPlaybackField(
+                "currentPlayerSettings",
+                PlaybackSettings(focusBehaviour = FocusBehaviour.CurrentOutput),
+            )
+            val monitor = service.audioTrackRouteMonitor
+            val track = Shadow.newInstanceOf(AudioTrack::class.java)
+            val native = Shadow.extract<AudioTrackRouteQueryTest.QueryAudioTrack>(track).apply { route = f.device }
+            monitor.setPlaybackField("active", track)
+            service.audioOutputs.setPlaybackField("currentTrackRoutes", monitor::currentRouteIds)
+            f.reportedIsPlaying = true
+            assertTrue(service.governor.transport(true, f.player))
+            assertTrue(f.commands.play(f.player, { true }))
+
+            val manager = service.getSystemService(AudioManager::class.java)
+            val audio = shadowOf(manager)
+            val request = audio.lastAudioFocusRequest.audioFocusRequest
+            val book = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+            val car = AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_REMOTE_SUBMIX).build()
+            val port = ReflectionHelpers.getField<Any>(car, "mPort")
+            val handle = ReflectionHelpers.getField<Any>(port, "mHandle")
+            ReflectionHelpers.setField(handle, "mId", f.device.id + 1)
+            audio.setAudioDevicesForAttributes(book, ImmutableList.of(car))
+            audio.setActivePlaybackConfigurationsFor(listOf(book, book), false)
+            listener(request).onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS)
+            assertTrue(f.player.playWhenReady)
+
+            manager.mode = AudioManager.MODE_IN_CALL
+            audio.setActivePlaybackConfigurationsFor(listOf(book), true)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            assertFalse(f.player.playWhenReady)
+            native.trackPlayState = AudioTrack.PLAYSTATE_PAUSED
+
+            manager.mode = AudioManager.MODE_NORMAL
+            audio.setActivePlaybackConfigurationsFor(listOf(book), true)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1_200))
+            assertTrue(f.player.playWhenReady)
+            assertTrue(f.isRouteMuted(), "Reconfirm the headset before restoring volume")
+            assertSame(request, audio.lastAudioFocusRequest.audioFocusRequest)
+            assertEquals(2, f.rawPlayCalls)
+
+            native.trackPlayState = AudioTrack.PLAYSTATE_PLAYING
+            audio.setActivePlaybackConfigurationsFor(listOf(book, book), false)
+            service.audioOutputs.onActualTrackRouteChanged()
+            runCurrent()
+            assertTrue(f.player.playWhenReady)
+            assertFalse(f.isRouteMuted())
+            assertEquals(0, f.headsetPreferenceRequests)
+        }
+    }
 
     private fun checkPromptResume(monitoredRouteReturns: Boolean) = runTest {
         val service = Robolectric.buildService(PlaybackService::class.java).get()

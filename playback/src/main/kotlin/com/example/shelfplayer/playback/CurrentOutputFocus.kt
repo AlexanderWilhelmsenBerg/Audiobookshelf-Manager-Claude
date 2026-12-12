@@ -21,7 +21,9 @@ internal class CurrentOutputFocus(
 ) {
     class Resume(val isCurrent: () -> Boolean, val play: (reacquireFocus: Boolean) -> Boolean)
 
-    private class Waiting(val deviceId: Int, val mayReacquire: Boolean, val resume: Resume)
+    private class Waiting(val deviceId: Int, val cause: CompetingOutput, val resume: Resume) {
+        val mayReacquire: Boolean get() = cause == CompetingOutput.Same || cause == CompetingOutput.Call
+    }
 
     private class Loss(var change: Int) {
         var kept = false
@@ -98,12 +100,13 @@ internal class CurrentOutputFocus(
     private fun yieldFocus(current: Loss, other: CompetingOutput, output: FocusOutput?) {
         cancelDeadline()
         val sameOutput = other == CompetingOutput.Same
+        val call = other == CompetingOutput.Call
         val temporary = current.change != AudioManager.AUDIOFOCUS_LOSS
         val canResume = if (temporary) {
             // PLAY-002: a spoken prompt can become visible after the book has already yielded.
-            sameOutput || other == CompetingOutput.Call || other == CompetingOutput.NoneVisible
+            sameOutput || call || other == CompetingOutput.NoneVisible
         } else {
-            sameOutput && stopObserving != null
+            (sameOutput || call) && stopObserving != null
         }
         record("Pause", other)
         val resume = pause(output.takeIf { canResume })
@@ -111,7 +114,7 @@ internal class CurrentOutputFocus(
         if (resume == null || output == null) {
             clear()
         } else {
-            current.waiting = Waiting(output.deviceId, sameOutput, resume)
+            current.waiting = Waiting(output.deviceId, other, resume)
             evaluate(current)
         }
     }
@@ -119,31 +122,49 @@ internal class CurrentOutputFocus(
     private fun evaluateResume(current: Loss, waiting: Waiting, settled: Boolean) {
         if (!waiting.resume.isCurrent()) return cancelResume()
         val other = competition(waiting.deviceId)
-        val reacquire = !current.gained
-        val ready = if (reacquire) {
-            waiting.mayReacquire && current.change == AudioManager.AUDIOFOCUS_LOSS &&
-                stopObserving != null && other == CompetingOutput.NoneVisible
+        val observedCall = waiting.cause == CompetingOutput.Call && stopObserving != null
+        val quiet = other == CompetingOutput.NoneVisible
+        val ready = if (current.gained || observedCall) {
+            quiet || other == CompetingOutput.Different
         } else {
-            other == CompetingOutput.NoneVisible || other == CompetingOutput.Different
+            waiting.cause == CompetingOutput.Same && current.change == AudioManager.AUDIOFOCUS_LOSS &&
+                stopObserving != null && quiet
         }
         when {
             !ready -> cancelDeadline()
-
-            !reacquire || settled -> {
-                clear()
-                val started = waiting.resume.play(reacquire)
-                record(if (started) "ResumeRequested" else "ResumeRefused", other)
-            }
-
-            deadline == null -> schedule(current)
+            current.gained || settled -> finishResume(current, waiting, other)
+            deadline == null -> schedule(current, if (observedCall) CALL_END_SETTLE_MS else SETTLE_MS)
         }
     }
 
-    private fun schedule(current: Loss) {
+    private fun finishResume(current: Loss, waiting: Waiting, other: CompetingOutput) {
+        val keepOtherFocus =
+            !current.gained && waiting.cause == CompetingOutput.Call && other == CompetingOutput.Different
+        if (keepOtherFocus) {
+            // Keep watching audio mode and players after resuming alongside the app that holds focus.
+            current.waiting = null
+            current.kept = true
+            cancelDeadline()
+        } else {
+            clear()
+        }
+        val started = waiting.resume.play(!current.gained && !keepOtherFocus)
+        if (!started && keepOtherFocus && loss === current) clear()
+        record(
+            when {
+                !started -> "ResumeRefused"
+                keepOtherFocus -> "ResumeKeptOtherFocus"
+                else -> "ResumeRequested"
+            },
+            other,
+        )
+    }
+
+    private fun schedule(current: Loss, delayMs: Long = SETTLE_MS) {
         deadline = Runnable {
             deadline = null
             if (loss === current) evaluate(current, settled = true)
-        }.also { handler.postDelayed(it, SETTLE_MS) }
+        }.also { handler.postDelayed(it, delayMs) }
     }
 
     fun checkResume() {
@@ -170,5 +191,8 @@ internal class CurrentOutputFocus(
 
     private companion object {
         const val SETTLE_MS = 350L
+
+        // A player on another output may start after Android has finished leaving call mode.
+        const val CALL_END_SETTLE_MS = 1_000L
     }
 }

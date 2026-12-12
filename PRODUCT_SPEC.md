@@ -454,7 +454,10 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - **Pause on this output** requests focus on explicit Play. Competing audio predicted on the same measured
   output pauses the book. For temporary loss, resume after Android returns focus and the interruption clears.
   After permanent loss with an observed same-output competitor, request focus once after playback becomes
-  quiet. Calls yield and can resume after a temporary loss ends and Android returns focus. Every continuation
+  quiet. Calls yield. If a call interrupts verified playback and Android does not return focus, the
+  observed call end can authorize one continuation. On a quiet output, request focus once. When the
+  existing output policy observes media on a different output, verify the held route while muted and
+  continue alongside that player without taking its focus. Every continuation
   requires the original output to remain available and the playing track to confirm it before unmuting.
   Listener Pause, Stop, seek, a new book or profile, and an output change cancel pending continuation.
   A different output or a recognized car or headset arrival alone can leave the book playing. If a

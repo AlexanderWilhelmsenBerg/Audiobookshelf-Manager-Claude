@@ -438,6 +438,14 @@ with visible physical-key cues and BookWave theming. [Implementation/acceptance 
 
 ## PD-009 — Optional Bluetooth identity and bounded Auto continuity
 
+**2026-12-12 call recovery with two outputs.** In **Pause on this output**, a call can pause an
+audible book even after Android gave another output permanent focus. Once the call ends, allow one
+continuation on the previously heard endpoint. When Android has not returned focus, allow one second
+for other players to resume before requesting focus on a quiet output. If media is playing
+on a different output, keep observing competing audio and verify the book's original route while
+muted before it resumes. Listener Pause, a different book or profile, or loss of the endpoint
+cancels continuation. Media3 continues to own focus in **Pause** and **Duck**. Vehicle acceptance is pending.
+
 **2026-12-06 late spoken prompt (#381).** In **Pause on this output**, Android can report a temporary
 loss before a Garmin prompt starts playing. If the book was audible on a verified output, retain the
 focus request across that pause. Android returning focus and the original output clearing are both
