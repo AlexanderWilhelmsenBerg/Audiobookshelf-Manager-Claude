@@ -221,6 +221,8 @@ class MutedPositionEffectsTest {
         var playWhenReady = true
         var playbackState = Player.STATE_READY
         var bufferOnSeek = false
+        var deferSeekCallback = false
+        private val pendingSeekCallbacks = ArrayDeque<Long>()
         var playbackSpeed = 1f
         var command = 0L
         var pauses = 0
@@ -301,7 +303,11 @@ class MutedPositionEffectsTest {
                 "seekTo" -> {
                     rawPosition = args!!.last() as Long
                     if (bufferOnSeek) playbackState = Player.STATE_BUFFERING
-                    compensationOrigins += effects.onSeek(media)
+                    if (deferSeekCallback) {
+                        pendingSeekCallbacks.addLast(rawPosition)
+                    } else {
+                        compensationOrigins += effects.onSeek(media, rawPosition)
+                    }
                     null
                 }
 
@@ -373,6 +379,10 @@ class MutedPositionEffectsTest {
         fun activeProbe() = guard.currentProbe
         fun cancel() = guard.cancelProbe()
         fun deliver(index: Int) = messages[index].target.handleMessage(0, null)
+
+        fun deliverSeekCallback() {
+            compensationOrigins += effects.onSeek(media, pendingSeekCallbacks.removeFirst())
+        }
 
         fun reportPlaybackState(state: Int) {
             playbackState = state

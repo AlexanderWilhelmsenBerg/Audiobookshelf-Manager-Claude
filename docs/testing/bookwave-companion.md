@@ -38,6 +38,10 @@ and caller stacks for sink flushes, output flushes and releases. Match `monotoni
 `trackEpoch` to the other Companion audio events. Use the mapping for the exact Companion APK to retrace
 release stacks. The capture records timing, code locations and error types without URLs or error messages.
 
+For a cold start, press Play once from Android Auto and confirm the car book starts while BookWave
+keeps playing on the headset. The first Play can restore its held position once and then verify the
+car output. Repeated `RouteCheckpoint` writes and AudioTrack releases for that one Play fail the check.
+
 The permission-protected handshake serves the approved profile only and validates the caller's package and signer.
 Companion holds access tokens in memory. BookWave keeps the refresh token and owns token renewal. Each app keeps
 its own database and playback state. The in-car layout and media-button dispatch require a vehicle or DHU test.

@@ -1,6 +1,7 @@
 package com.example.shelfplayer.playback
 
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -19,6 +20,39 @@ import kotlin.test.assertTrue
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class OutputTransferTransactionTest {
+    @Test
+    @androidx.annotation.OptIn(UnstableApi::class)
+    fun `delayed car checkpoint callback preserves the original transfer and settles once`() = runTest {
+        val fixture = MutedPositionEffectsTest.Fixture(this)
+        fixture.deferSeekCallback = true
+        fixture.router.selectCar()
+        fixture.rawPosition = 12_007L
+        fixture.report(AudioTrackPath.RemoteSubmix)
+        runCurrent()
+        val barrier = fixture.messages.single()
+        assertEquals(11_750L, fixture.rawPosition)
+
+        fixture.rawPosition = 11_754L
+        fixture.deliverSeekCallback()
+        runCurrent()
+        assertEquals(listOf(true), fixture.compensationOrigins)
+        assertFalse(barrier.isCanceled)
+        assertEquals(0f, fixture.volume)
+
+        fixture.deliver(0)
+        runCurrent()
+        fixture.rawPosition = 12_000L
+        fixture.deliver(1)
+        runCurrent()
+        assertNull(fixture.activeProbe())
+        assertEquals(2, fixture.messages.size)
+        assertEquals(
+            OutputIntentOwner.TransferPhase.Delegated,
+            fixture.router.outputIntentOwner.state.value.transfer?.phase,
+        )
+        assertEquals(1f, fixture.volume)
+    }
+
     @Test
     fun `inventory gap during explicit handoff stays muted and restores only after live target proof`() = runTest {
         val fixture = MutedPositionEffectsTest.Fixture(this)
