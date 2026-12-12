@@ -107,9 +107,23 @@ class LoopboundGitHubDeviceAuthTest {
     private companion object {
         const val CLIENT_ID = "public-client-fixture"
         val NOW: Instant = Instant.parse("2026-12-12T20:00:00Z")
-        const val DEVICE_RESPONSE =
-            """{"device_code":"device-fixture","user_code":"ABCD-1234","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}"""
-        const val SESSION_RESPONSE =
-            """{"access_token":"ghu_rotated","expires_in":28800,"refresh_token":"ghr_rotated","refresh_token_expires_in":15897600,"token_type":"bearer"}"""
+        val DEVICE_RESPONSE = """
+            {
+              "device_code":"device-fixture",
+              "user_code":"ABCD-1234",
+              "verification_uri":"https://github.com/login/device",
+              "expires_in":900,
+              "interval":5
+            }
+        """.trimIndent()
+        val SESSION_RESPONSE = """
+            {
+              "access_token":"ghu_rotated",
+              "expires_in":28800,
+              "refresh_token":"ghr_rotated",
+              "refresh_token_expires_in":15897600,
+              "token_type":"bearer"
+            }
+        """.trimIndent()
     }
 }
