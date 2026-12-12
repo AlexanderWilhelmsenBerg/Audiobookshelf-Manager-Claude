@@ -32,6 +32,8 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.shelfplayer.BuildConfig
 import com.example.shelfplayer.R
+import com.example.shelfplayer.loopbound.GITHUB_DEVICE_PAGE
+import com.example.shelfplayer.loopbound.validLoopboundToken
 import java.util.Date
 
 @Composable
@@ -147,7 +149,10 @@ private fun GitHubSignInControls(
 
         is LoopboundGitHubSignInState.Awaiting -> GitHubDeviceCode(state.userCode, signIn::cancel)
 
-        else -> {
+        LoopboundGitHubSignInState.SignedOut,
+        LoopboundGitHubSignInState.Expired,
+        LoopboundGitHubSignInState.Failed,
+        -> {
             if (state == LoopboundGitHubSignInState.Expired) Text(stringResource(R.string.loopbound_sign_in_expired))
             if (state == LoopboundGitHubSignInState.Failed) Text(stringResource(R.string.loopbound_sign_in_failed))
             TextButton(onClick = signIn::start, enabled = !busy) {

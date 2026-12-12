@@ -8,6 +8,9 @@ import com.example.shelfplayer.BuildConfig
 import com.example.shelfplayer.core.common.dispatcher.Dispatcher
 import com.example.shelfplayer.core.common.dispatcher.ShelfDispatcher
 import com.example.shelfplayer.core.common.time.AppClock
+import com.example.shelfplayer.loopbound.LoopboundGitHubCredentials
+import com.example.shelfplayer.loopbound.LoopboundGitHubReauthorization
+import com.example.shelfplayer.loopbound.validLoopboundToken
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher

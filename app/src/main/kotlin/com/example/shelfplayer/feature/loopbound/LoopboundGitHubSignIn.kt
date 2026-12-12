@@ -1,6 +1,9 @@
 package com.example.shelfplayer.feature.loopbound
 
 import com.example.shelfplayer.core.common.time.AppClock
+import com.example.shelfplayer.loopbound.LoopboundDeviceCode
+import com.example.shelfplayer.loopbound.LoopboundDevicePoll
+import com.example.shelfplayer.loopbound.LoopboundGitHubCredentials
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -88,13 +91,13 @@ internal class LoopboundGitHubSignIn(
         var interval = device.intervalSeconds.seconds
         while (clock.elapsed() < deadline) {
             delay(minOf(interval, deadline - clock.elapsed()))
-            if (clock.elapsed() >= deadline) break
-            when (val result = credentials.poll(device)) {
+            val result = if (clock.elapsed() < deadline) credentials.poll(device) else LoopboundDevicePoll.Expired
+            when (result) {
                 LoopboundDevicePoll.Pending -> Unit
 
                 LoopboundDevicePoll.SlowDown -> interval += 5.seconds
 
-                LoopboundDevicePoll.Expired -> break
+                LoopboundDevicePoll.Expired -> return LoopboundGitHubSignInState.Expired
 
                 LoopboundDevicePoll.Denied -> return LoopboundGitHubSignInState.SignedOut
 

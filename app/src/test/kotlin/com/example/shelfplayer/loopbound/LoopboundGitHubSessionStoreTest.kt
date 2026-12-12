@@ -1,4 +1,4 @@
-package com.example.shelfplayer.feature.loopbound
+package com.example.shelfplayer.loopbound
 
 import android.util.AtomicFile
 import com.example.shelfplayer.core.datastore.security.TokenCipher

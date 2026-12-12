@@ -1,4 +1,4 @@
-package com.example.shelfplayer.feature.loopbound
+package com.example.shelfplayer.loopbound
 
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
@@ -51,11 +51,9 @@ internal class LoopboundGitHubDeviceAuth(
         val deviceCode = body.optString("device_code")
         val interval = body.optInt("interval")
         val expires = body.optInt("expires_in")
+        val validCode = USER_CODE.matches(userCode) && validLoopboundToken(deviceCode)
         val validTiming = interval in 1..MAX_DEVICE_SECONDS && expires in 1..MAX_DEVICE_SECONDS
-        if (body.optString("verification_uri") != GITHUB_DEVICE_PAGE ||
-            !USER_CODE.matches(userCode) || !validLoopboundToken(deviceCode) ||
-            !validTiming
-        ) {
+        if (body.optString("verification_uri") != GITHUB_DEVICE_PAGE || !validCode || !validTiming) {
             throw IOException("Invalid GitHub device authorization")
         }
         return LoopboundDeviceCode(userCode, deviceCode, interval, expires)
@@ -104,9 +102,9 @@ internal class LoopboundGitHubDeviceAuth(
         val refresh = body.optString("refresh_token")
         val expires = body.optLong("expires_in")
         val refreshExpires = body.optLong("refresh_token_expires_in")
+        val validTiming = expires in 1..MAX_ACCESS_SECONDS && refreshExpires in 1..MAX_REFRESH_SECONDS
         if (!body.optString("token_type").equals("bearer", ignoreCase = true) ||
-            !validGitHubSessionTokens(access, refresh) ||
-            expires !in 1..MAX_ACCESS_SECONDS || refreshExpires !in 1..MAX_REFRESH_SECONDS
+            !validGitHubSessionTokens(access, refresh) || !validTiming
         ) {
             throw IOException("Invalid expiring GitHub authorization")
         }
@@ -126,3 +124,5 @@ internal class LoopboundGitHubDeviceAuth(
 internal fun validGitHubSessionTokens(access: String, refresh: String): Boolean =
     access.startsWith("ghu_") && refresh.startsWith("ghr_") &&
         validLoopboundToken(access) && validLoopboundToken(refresh)
+
+internal fun validLoopboundToken(token: String): Boolean = token.isNotEmpty() && token.all { it in '!'..'~' }

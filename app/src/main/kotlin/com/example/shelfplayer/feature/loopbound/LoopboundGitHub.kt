@@ -225,8 +225,6 @@ private fun JSONArray.objects(): Sequence<JSONObject> = (0 until length()).asSeq
 
 internal class LoopboundAccessDenied : IOException()
 
-internal fun validLoopboundToken(token: String): Boolean = token.isNotEmpty() && token.all { it in '!'..'~' }
-
 internal val LOOPBOUND_REVISION = Regex("[a-f0-9]{40}")
 private val digestPattern = Regex("sha256:([a-f0-9]{64})")
 private const val REPOSITORY = "AlexanderWilhelmsenBerg/Loopbound"
