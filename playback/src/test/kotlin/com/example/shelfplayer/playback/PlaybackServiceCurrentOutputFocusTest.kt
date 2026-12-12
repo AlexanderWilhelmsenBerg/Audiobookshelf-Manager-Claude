@@ -7,7 +7,6 @@ import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
 import android.os.Looper
-import androidx.annotation.RequiresApi
 import com.example.shelfplayer.core.model.playback.FocusBehaviour
 import com.example.shelfplayer.core.model.playback.PlaybackSettings
 import com.google.common.collect.ImmutableList
@@ -72,7 +71,6 @@ class PlaybackServiceCurrentOutputFocusTest {
     fun audioRemainsPausedIfTheOriginalOutputCannotBeVerified() = checkPromptResume(monitoredRouteReturns = false)
 
     @Test
-    @RequiresApi(Build.VERSION_CODES.S)
     fun callEndRestoresTheVerifiedHeadsetWithoutTakingTheCarPlayersFocus() = runTest {
         val service = Robolectric.buildService(PlaybackService::class.java).get()
         PlaybackServiceCommandContinuityFixture(this, service = service).use { f ->
@@ -97,7 +95,11 @@ class PlaybackServiceCurrentOutputFocusTest {
             val request = audio.lastAudioFocusRequest.audioFocusRequest
             val book = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
-            val car = AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_REMOTE_SUBMIX).build()
+            val car = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_REMOTE_SUBMIX).build()
+            } else {
+                error("The car route fixture requires Android 12 or later")
+            }
             val port = ReflectionHelpers.getField<Any>(car, "mPort")
             val handle = ReflectionHelpers.getField<Any>(port, "mHandle")
             ReflectionHelpers.setField(handle, "mId", f.device.id + 1)
