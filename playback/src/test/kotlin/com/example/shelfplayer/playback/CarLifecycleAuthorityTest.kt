@@ -12,6 +12,32 @@ internal class CarLifecycleAuthorityTest {
     private val authority = CarLifecycleAuthority(connections)
 
     @Test
+    fun `connection status separates dashboard binding from confirmed projection`() {
+        val unknown = AndroidAutoProjectionMonitor.State.Unknown
+        val disconnected = AndroidAutoProjectionMonitor.State.NotConnected
+        val projected = AndroidAutoProjectionMonitor.State.Projection
+
+        assertEquals(CarConnectionStatus.Unknown, connections.status.value)
+        observe(null, disconnected)
+        assertEquals(CarConnectionStatus.Disconnected, connections.status.value)
+        authority.onControllerConnected()
+        assertEquals(CarConnectionStatus.ControllerBound, connections.status.value)
+        observe(disconnected, projected)
+        assertEquals(CarConnectionStatus.Connected, connections.status.value)
+        observe(projected, unknown)
+        assertEquals(CarConnectionStatus.Connected, connections.status.value)
+        observe(unknown, disconnected)
+        assertEquals(CarConnectionStatus.Disconnected, connections.status.value)
+        assertFalse(connections.isConnected(), "a stale controller must not hold the indicator open")
+        authority.onControllerDisconnected()
+        assertEquals(CarConnectionStatus.Disconnected, connections.status.value)
+        authority.onMonitorStopped()
+        assertEquals(CarConnectionStatus.Unknown, connections.status.value)
+        authority.onControllerDisconnected()
+        assertEquals(CarConnectionStatus.Unknown, connections.status.value)
+    }
+
+    @Test
     fun `headset retirement requires positive absence without controllers or a projection latch`() {
         assertFalse(authority.definitelyAbsent)
         observe(null, AndroidAutoProjectionMonitor.State.NotConnected)

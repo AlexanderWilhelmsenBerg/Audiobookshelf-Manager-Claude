@@ -11,6 +11,7 @@ import com.example.shelfplayer.core.common.log.EventLog
 import com.example.shelfplayer.diagnostics.CrashReportStore
 import com.example.shelfplayer.domain.repository.ProfileRepository
 import com.example.shelfplayer.playback.AudioRouteLab
+import com.example.shelfplayer.playback.CarConnections
 import com.example.shelfplayer.playback.OutputClassifier
 import com.example.shelfplayer.playback.UnifiedDiagnosticsCapture
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -35,6 +36,7 @@ class UnifiedDiagnosticsViewModel @Inject constructor(
     private val logs: EventLog,
     private val crashes: CrashReportStore,
     profiles: ProfileRepository,
+    carConnections: CarConnections,
     @param:ApplicationContext private val context: Context,
     @param:Dispatcher(ShelfDispatcher.Io) private val io: CoroutineDispatcher,
 ) : ViewModel() {
@@ -45,6 +47,7 @@ class UnifiedDiagnosticsViewModel @Inject constructor(
 
     val active: StateFlow<Boolean> = capture.active
     val labState = lab.state
+    val carConnection = carConnections.status
     fun start() {
         capture.start()
     }
@@ -99,6 +102,8 @@ class UnifiedDiagnosticsViewModel @Inject constructor(
                     events = logs.events.value,
                     previousCrash = crashes.report.value,
                     pauseReviews = pauseReviews.report(reviewOwner.value),
+                    app = DiagnosticApp.installed,
+                    carConnection = carConnection.value,
                 ),
             ),
         )

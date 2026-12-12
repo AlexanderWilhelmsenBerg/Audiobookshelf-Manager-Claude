@@ -4,6 +4,7 @@ import com.example.shelfplayer.core.common.dispatcher.Dispatcher
 import com.example.shelfplayer.core.common.dispatcher.ShelfDispatcher
 import com.example.shelfplayer.core.database.dao.ProfileDao
 import com.example.shelfplayer.core.datastore.AppSettingsDataSource
+import com.example.shelfplayer.core.datastore.LinkedProfileAccess
 import com.example.shelfplayer.core.model.AppError
 import com.example.shelfplayer.core.model.AppResult
 import com.example.shelfplayer.core.model.Profile
@@ -14,11 +15,13 @@ import com.example.shelfplayer.domain.repository.ProfileRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import java.util.Optional
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -35,10 +38,15 @@ class DefaultProfileRepository @Inject constructor(
     private val profileDao: ProfileDao,
     private val settings: AppSettingsDataSource,
     @param:Dispatcher(ShelfDispatcher.Io) private val ioDispatcher: CoroutineDispatcher,
+    private val linkedProfile: Optional<LinkedProfileAccess> = Optional.empty(),
 ) : ProfileRepository {
 
-    override fun observeProfiles(): Flow<List<Profile>> =
-        profileDao.observeProfiles().map { entities -> entities.map(EntityMappers::toDomain) }
+    override fun observeProfiles(): Flow<List<Profile>> {
+        val saved = profileDao.observeProfiles().map { entities -> entities.map(EntityMappers::toDomain) }
+        return linkedProfile.orElse(null)?.let { access ->
+            combine(saved, access.profile) { profiles, authorized -> profiles.filter { it.id == authorized } }
+        } ?: saved
+    }
 
     override fun observeServers(): Flow<List<Server>> =
         profileDao.observeServers().map { entities -> entities.map(EntityMappers::toDomain) }
@@ -66,6 +74,9 @@ class DefaultProfileRepository @Inject constructor(
      * app in a state where every screen is empty and no error explains why.
      */
     override suspend fun setActiveProfile(profileId: ProfileId): AppResult<Unit> = withContext(ioDispatcher) {
+        if (linkedProfile.isPresent && linkedProfile.get().profile.value != profileId) {
+            return@withContext AppResult.Failure(AppError.Security("This profile has not been linked from BookWave."))
+        }
         val stored = profileDao.findProfile(profileId.value)
             ?: return@withContext AppResult.Failure(
                 AppError.Validation(summary = "That profile is no longer saved on this device."),

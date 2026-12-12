@@ -26,6 +26,7 @@ internal class DiagnosticAudioOutput(
 
     init {
         playerProbe.trackEpoch = epoch
+        trace.startupEvent("output-open", epoch) { "encoding=${format.encoding} sampleRate=${format.sampleRate}" }
         event("audio-output-open")
     }
 
@@ -93,6 +94,7 @@ internal class DiagnosticAudioOutput(
     }
 
     override fun flush() {
+        trace.startupEvent("output-flush", epoch, ::audioResetCallers)
         observeClock(null)
         val capture = trace.active
         super.flush()
@@ -102,6 +104,7 @@ internal class DiagnosticAudioOutput(
     }
 
     override fun release() {
+        trace.startupEvent("output-release", epoch, ::audioResetCallers)
         observeClock(null)
         val capture = trace.active
         super.release()
