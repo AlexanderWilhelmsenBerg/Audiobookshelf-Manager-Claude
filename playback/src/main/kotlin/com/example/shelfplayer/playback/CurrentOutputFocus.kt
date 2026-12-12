@@ -14,6 +14,7 @@ internal class CurrentOutputFocus(
     private val playingOutput: () -> FocusOutput?,
     private val competition: (Int?) -> CompetingOutput,
     private val protectedTransition: () -> Boolean,
+    private val verifyingResumeOutput: () -> Boolean,
     private val observePlayers: (() -> Unit) -> (() -> Unit)?,
     private val record: (String, CompetingOutput) -> Unit,
     private val pause: (FocusOutput?) -> Resume?,
@@ -29,6 +30,7 @@ internal class CurrentOutputFocus(
         var kept = false
         var gained = false
         var waiting: Waiting? = null
+        var resumeDeviceId: Int? = null
     }
 
     private var loss: Loss? = null
@@ -76,7 +78,9 @@ internal class CurrentOutputFocus(
         val waiting = current.waiting
         if (waiting != null) return evaluateResume(current, waiting, settled)
         val output = playingOutput()
-        val other = competition(output?.deviceId)
+        // Playback callbacks can arrive before the muted AudioTrack reports its route.
+        current.resumeDeviceId = current.resumeDeviceId?.takeIf { verifyingResumeOutput() }
+        val other = competition(output?.deviceId ?: current.resumeDeviceId)
         when (other) {
             CompetingOutput.Call, CompetingOutput.Same, CompetingOutput.Unknown -> yieldFocus(current, other, output)
 
@@ -144,6 +148,7 @@ internal class CurrentOutputFocus(
             // Keep watching audio mode and players after resuming alongside the app that holds focus.
             current.waiting = null
             current.kept = true
+            current.resumeDeviceId = waiting.deviceId
             cancelDeadline()
         } else {
             clear()

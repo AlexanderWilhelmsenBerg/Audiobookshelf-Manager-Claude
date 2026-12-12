@@ -95,15 +95,7 @@ class PlaybackServiceCurrentOutputFocusTest {
             val request = audio.lastAudioFocusRequest.audioFocusRequest
             val book = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
-            val car = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_REMOTE_SUBMIX).build()
-            } else {
-                error("The car route fixture requires Android 12 or later")
-            }
-            val port = ReflectionHelpers.getField<Any>(car, "mPort")
-            val handle = ReflectionHelpers.getField<Any>(port, "mHandle")
-            ReflectionHelpers.setField(handle, "mId", f.device.id + 1)
-            audio.setAudioDevicesForAttributes(book, ImmutableList.of(car))
+            audio.setAudioDevicesForAttributes(book, ImmutableList.of(carOutput(f.device.id + 1)))
             audio.setActivePlaybackConfigurationsFor(listOf(book, book), false)
             listener(request).onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS)
             assertTrue(f.player.playWhenReady)
@@ -122,6 +114,13 @@ class PlaybackServiceCurrentOutputFocusTest {
             assertSame(request, audio.lastAudioFocusRequest.audioFocusRequest)
             assertEquals(2, f.rawPlayCalls)
 
+            f.reportedIsPlaying = false
+            audio.setActivePlaybackConfigurationsFor(listOf(book), true)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(f.player.playWhenReady, "The car player is still separate while the headset is being verified")
+            assertTrue(f.isRouteMuted())
+
+            f.reportedIsPlaying = true
             native.trackPlayState = AudioTrack.PLAYSTATE_PLAYING
             audio.setActivePlaybackConfigurationsFor(listOf(book, book), false)
             service.audioOutputs.onActualTrackRouteChanged()
@@ -130,6 +129,18 @@ class PlaybackServiceCurrentOutputFocusTest {
             assertFalse(f.isRouteMuted())
             assertEquals(0, f.headsetPreferenceRequests)
         }
+    }
+
+    private fun carOutput(deviceId: Int): AudioDeviceInfo {
+        val car = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_REMOTE_SUBMIX).build()
+        } else {
+            error("The car route fixture requires Android 12 or later")
+        }
+        val port = ReflectionHelpers.getField<Any>(car, "mPort")
+        val handle = ReflectionHelpers.getField<Any>(port, "mHandle")
+        ReflectionHelpers.setField(handle, "mId", deviceId)
+        return car
     }
 
     private fun checkPromptResume(monitoredRouteReturns: Boolean) = runTest {

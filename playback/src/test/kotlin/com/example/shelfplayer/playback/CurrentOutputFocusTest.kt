@@ -32,6 +32,7 @@ class CurrentOutputFocusTest {
             if (device == 1) other else CompetingOutput.Unknown
         },
         { transition },
+        { false },
         { listener ->
             callback = listener;
             { callback = null }
