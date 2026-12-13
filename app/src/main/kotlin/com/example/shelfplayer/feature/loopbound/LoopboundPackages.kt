@@ -25,7 +25,6 @@ private const val MIN_REVISION_MARKER_BYTES = 40L
 private const val MAX_REVISION_MARKER_BYTES = 42L
 
 internal fun File.downloadedLoopboundRevision(): String = name.substringAfter('-').substringBefore('-')
-internal fun File.isDownloadedPrBuild(): Boolean = name.startsWith("pr-")
 
 internal class LoopboundPackages(private val root: File) {
     constructor(context: Context) : this(File(context.noBackupFilesDir, "loopbound-packages"))
@@ -45,7 +44,7 @@ internal class LoopboundPackages(private val root: File) {
         checkpoint: suspend (File?) -> Unit,
         receive: ((InputStream) -> Unit) -> Unit,
     ): String {
-        val source = if (build.isPr) "pr" else "main"
+        val source = if (build.pr == null) "main" else "pr"
         val slot = "$source-${build.revision}-${build.artifactId}"
         require(SLOTS.matches(slot))
         Files.createDirectories(root.toPath())

@@ -38,41 +38,50 @@ internal class LoopboundUpdateViewModel @Inject constructor(
     val exportResult = mutableExportResult.asStateFlow()
     private val mutableState = MutableStateFlow<LoopboundUpdateState>(LoopboundUpdateState.Idle)
     val state = mutableState.asStateFlow()
+    private val mutablePullRequests = MutableStateFlow<LoopboundPullRequestList>(LoopboundPullRequestList.Loading)
+    val pullRequests = mutablePullRequests.asStateFlow()
+    private var listingPullRequests = false
 
     init {
         viewModelScope.launch(io) { mutableBackups.value = backupStore.list() }
     }
 
-    fun find(token: String, pr: Int?) = runOperation(token) {
-        val source = if (BuildConfig.DEBUG) pr else null
-        val downloaded = packages.active()
-        val installed = context.loopboundBundleVersion(downloaded).takeIf(LOOPBOUND_REVISION::matches)
-        val switchFromPr = BuildConfig.DEBUG && downloaded?.isDownloadedPrBuild() == true
-        github.find(token, source, installed, allowMainSwitch = switchFromPr)?.let(LoopboundUpdateState::Ready)
-            ?: LoopboundUpdateState.NoBuild(source)
-    }
-
-    fun listPullRequests(token: String) {
-        if (BuildConfig.DEBUG) runOperation(token) { LoopboundUpdateState.PullRequests(github.openPullRequests(token)) }
-    }
-
-    fun requestBuild(token: String, pr: Int) {
-        if (!BuildConfig.DEBUG || pr <= 0) return
-        runOperation(token) {
-            github.requestPrBuild(token, pr)
-            LoopboundUpdateState.Requested
+    fun check(pr: Int?) = launchOperation {
+        runInterruptible(io) {
+            val source = if (BuildConfig.DEBUG) pr else null
+            val installed = context.loopboundBundleVersion(packages.active()).takeIf(LOOPBOUND_REVISION::matches)
+            LoopboundUpdateState.Checked(github.check(source, installed, allowVersionSwitch = BuildConfig.DEBUG))
         }
     }
 
-    fun install(token: String) {
-        val candidate = (state.value as? LoopboundUpdateState.Ready)?.build ?: return
-        launchOperation(token) {
+    fun listPullRequests() {
+        if (!BuildConfig.DEBUG || listingPullRequests) return
+        listingPullRequests = true
+        mutablePullRequests.value = LoopboundPullRequestList.Loading
+        viewModelScope.launch {
+            try {
+                val entries = runInterruptible(io, github::openPullRequests)
+                mutablePullRequests.value = LoopboundPullRequestList.Loaded(entries)
+            } catch (_: IOException) {
+                mutablePullRequests.value = LoopboundPullRequestList.Unavailable
+            } catch (_: JSONException) {
+                mutablePullRequests.value = LoopboundPullRequestList.Unavailable
+            } finally {
+                listingPullRequests = false
+            }
+        }
+    }
+
+    fun install() {
+        val check = (state.value as? LoopboundUpdateState.Checked)?.result ?: return
+        val candidate = check.update ?: return
+        launchOperation {
             val revision = withContext(io) {
                 packages.install(candidate, checkpoint = ::backupBeforeSwitch) { receive ->
-                    github.download(token, candidate, receive)
+                    github.download(candidate, receive)
                 }
             }
-            LoopboundUpdateState.Installed(revision)
+            LoopboundUpdateState.Installed(revision, check)
         }
     }
 
@@ -103,23 +112,16 @@ internal class LoopboundUpdateViewModel @Inject constructor(
         }
     }
 
-    fun clearResult() {
-        if (state.value != LoopboundUpdateState.Busy) mutableState.value = LoopboundUpdateState.Idle
-    }
-
-    private fun runOperation(token: String, operation: () -> LoopboundUpdateState) =
-        launchOperation(token) { runInterruptible(io, operation) }
-
-    private fun launchOperation(token: String, operation: suspend () -> LoopboundUpdateState) {
-        if (state.value == LoopboundUpdateState.Busy || !validLoopboundToken(token)) return
+    private fun launchOperation(operation: suspend () -> LoopboundUpdateState) {
+        if (state.value == LoopboundUpdateState.Busy) return
         mutableState.value = LoopboundUpdateState.Busy
         viewModelScope.launch {
             mutableState.value = try {
                 operation()
             } catch (_: LoopboundCheckpointFailed) {
                 LoopboundUpdateState.CheckpointFailed
-            } catch (_: LoopboundAccessDenied) {
-                LoopboundUpdateState.AccessDenied
+            } catch (_: LoopboundRateLimited) {
+                LoopboundUpdateState.RateLimited
             } catch (_: IOException) {
                 LoopboundUpdateState.Unavailable
             } catch (_: JSONException) {
@@ -132,12 +134,15 @@ internal class LoopboundUpdateViewModel @Inject constructor(
 internal sealed interface LoopboundUpdateState {
     data object Idle : LoopboundUpdateState
     data object Busy : LoopboundUpdateState
-    data object Requested : LoopboundUpdateState
     data object CheckpointFailed : LoopboundUpdateState
-    data object AccessDenied : LoopboundUpdateState
+    data object RateLimited : LoopboundUpdateState
     data object Unavailable : LoopboundUpdateState
-    data class Ready(val build: LoopboundBuild) : LoopboundUpdateState
-    data class NoBuild(val pr: Int?) : LoopboundUpdateState
-    data class Installed(val revision: String) : LoopboundUpdateState
-    data class PullRequests(val entries: List<LoopboundPullRequest>) : LoopboundUpdateState
+    data class Checked(val result: LoopboundUpdateCheck) : LoopboundUpdateState
+    data class Installed(val revision: String, val result: LoopboundUpdateCheck) : LoopboundUpdateState
+}
+
+internal sealed interface LoopboundPullRequestList {
+    data object Loading : LoopboundPullRequestList
+    data object Unavailable : LoopboundPullRequestList
+    data class Loaded(val entries: List<LoopboundPullRequest>) : LoopboundPullRequestList
 }

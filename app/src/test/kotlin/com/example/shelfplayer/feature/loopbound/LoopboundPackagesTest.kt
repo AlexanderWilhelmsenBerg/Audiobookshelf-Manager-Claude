@@ -88,19 +88,21 @@ class LoopboundPackagesTest {
         val rawBeforeMain = """{"persistent":{"marker":"Serah🌿"},"loop":{"loopNumber":2}}"""
         val main = packageBytes(FIRST, "main")
         val pr = packageBytes(SECOND, "pr")
+        val preview = build(SECOND, 2, pr).copy(pr = 93)
         packages.install(build(FIRST, 1, main), checkpoint = { assertEquals(null, it) }) { it(main.inputStream()) }
         val activeMain = packages.active()
 
         assertFailsWith<IOException> {
-            packages.install(build(SECOND, 2, pr), checkpoint = { throw IOException() }) { it(pr.inputStream()) }
+            packages.install(preview, checkpoint = { throw IOException() }) { it(pr.inputStream()) }
         }
         assertEquals(activeMain, packages.active())
 
-        packages.install(build(SECOND, 2, pr), checkpoint = { source ->
+        packages.install(preview, checkpoint = { source ->
             assertEquals(activeMain, source)
             backups.save(rawBeforePr, source?.downloadedLoopboundRevision(), 100L)
         }) { it(pr.inputStream()) }
         val activePr = packages.active()
+        assertEquals("pr-$SECOND-2", activePr?.name)
         packages.install(build(FIRST, 1, main), checkpoint = { source ->
             assertEquals(activePr, source)
             backups.save(rawBeforeMain, source?.downloadedLoopboundRevision(), 200L)
