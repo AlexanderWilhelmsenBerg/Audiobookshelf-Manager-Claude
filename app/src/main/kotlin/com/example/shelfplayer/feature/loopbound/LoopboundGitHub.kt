@@ -143,10 +143,10 @@ internal fun parseLoopboundRelease(release: JSONObject, pr: Int?, head: String):
     val asset = release.optJSONArray("assets")?.objects()
         ?.singleOrNull { it.optString("name") == GAME_ASSET && it.optString("state") == "uploaded" }
         ?: return null
-    if (asset.optString("browser_download_url") != releaseAssetUrl(tag)) return null
     val digest = digestPattern.matchEntire(asset.optString("digest"))?.groupValues?.get(1) ?: return null
     val id = asset.optLong("id")
-    val validAsset = id > 0 && asset.optLong("size") in 1..MAX_LOOPBOUND_ARCHIVE_BYTES
+    val validAsset = id > 0 && asset.optLong("size") in 1..MAX_LOOPBOUND_ARCHIVE_BYTES &&
+        asset.optString("browser_download_url") == releaseAssetUrl(tag)
     return LoopboundBuild(revision, id, digest, pr).takeIf { validAsset && LOOPBOUND_REVISION.matches(revision) }
 }
 
