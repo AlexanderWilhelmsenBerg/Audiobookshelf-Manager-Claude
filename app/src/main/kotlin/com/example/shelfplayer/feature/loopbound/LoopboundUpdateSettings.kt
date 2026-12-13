@@ -3,16 +3,18 @@ package com.example.shelfplayer.feature.loopbound
 import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,8 +25,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -37,14 +37,14 @@ internal fun LoopboundUpdateSettings(viewModel: LoopboundUpdateViewModel = hiltV
     val context = LocalContext.current
     val state by viewModel.state.collectAsStateWithLifecycle()
     val busy = state == LoopboundUpdateState.Busy
-    var token by remember { mutableStateOf("") }
-    var prText by rememberSaveable { mutableStateOf("") }
+    var selectedPr by rememberSaveable { mutableStateOf<Int?>(null) }
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val selectedPr = prText.toIntOrNull()?.takeIf { it > 0 }
-    val tokenReady = validLoopboundToken(token)
     val activated = (state as? LoopboundUpdateState.Installed)?.revision
     val installed = remember(context, activated) {
         activated ?: context.loopboundBundleVersion().takeIf(LOOPBOUND_REVISION::matches)
+    }
+    LaunchedEffect(expanded) {
+        if (expanded && state == LoopboundUpdateState.Idle) viewModel.check(selectedPr)
     }
 
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
@@ -64,31 +64,83 @@ internal fun LoopboundUpdateSettings(viewModel: LoopboundUpdateViewModel = hiltV
             Text(stringResource(if (expanded) R.string.loopbound_updates_hide else R.string.loopbound_updates_show))
         }
         if (expanded) {
-            BackupExports(viewModel)
-            TokenEntry(token, busy) {
-                token = it.trim()
-                viewModel.clearResult()
-            }
             if (BuildConfig.DEBUG) {
-                PrEntry(prText, busy, tokenReady, onList = { viewModel.listPullRequests(token) }) {
-                    prText = it
-                    viewModel.clearResult()
+                LoopboundSourcePicker(viewModel, selectedPr, enabled = !busy) { pr ->
+                    selectedPr = pr
+                    viewModel.check(pr)
                 }
             }
-            TextButton(
-                onClick = { viewModel.find(token, selectedPr) },
-                enabled = !busy && tokenReady && (prText.isEmpty() || selectedPr != null),
-            ) { Text(stringResource(R.string.loopbound_updates_check)) }
-            LoopboundUpdateResult(
-                state,
-                canAct = tokenReady,
-                install = { viewModel.install(token) },
-                request = { viewModel.requestBuild(token, it) },
-                select = {
-                    prText = it.toString()
-                    viewModel.find(token, it)
-                },
-            )
+            LoopboundUpdateResult(state, viewModel::install)
+            TextButton(onClick = { viewModel.check(selectedPr) }, enabled = !busy) {
+                val label = if (selectedPr ==
+                    null
+                ) {
+                    R.string.loopbound_updates_main_check
+                } else {
+                    R.string.loopbound_updates_check
+                }
+                Text(stringResource(label))
+            }
+            BackupExports(viewModel)
+        }
+    }
+}
+
+@Composable
+private fun LoopboundSourcePicker(
+    viewModel: LoopboundUpdateViewModel,
+    selectedPr: Int?,
+    enabled: Boolean,
+    select: (Int?) -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val requests by viewModel.pullRequests.collectAsStateWithLifecycle()
+    val source = if (selectedPr == null) {
+        stringResource(R.string.loopbound_updates_main)
+    } else {
+        stringResource(R.string.loopbound_updates_pr_number, selectedPr)
+    }
+    Box {
+        TextButton(
+            onClick = {
+                viewModel.listPullRequests()
+                menuOpen = true
+            },
+            enabled = enabled,
+        ) { Text(stringResource(R.string.loopbound_updates_source, source)) }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenuItem(text = { Text(stringResource(R.string.loopbound_updates_main)) }, onClick = {
+                menuOpen = false
+                select(null)
+            })
+            LoopboundPullRequestItems(requests) { pr ->
+                menuOpen = false
+                select(pr)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoopboundPullRequestItems(requests: LoopboundPullRequestList, select: (Int) -> Unit) {
+    when (requests) {
+        LoopboundPullRequestList.Loading -> Text(
+            stringResource(R.string.loopbound_updates_loading_prs),
+            Modifier.padding(12.dp),
+        )
+
+        LoopboundPullRequestList.Unavailable -> Text(
+            stringResource(R.string.loopbound_updates_prs_failed),
+            Modifier.padding(12.dp),
+        )
+
+        is LoopboundPullRequestList.Loaded -> {
+            if (requests.entries.isEmpty()) {
+                Text(stringResource(R.string.loopbound_updates_no_prs), Modifier.padding(12.dp))
+            }
+            requests.entries.forEach { pr ->
+                DropdownMenuItem(text = { Text("#${pr.number} ${pr.title}") }, onClick = { select(pr.number) })
+            }
         }
     }
 }
@@ -124,79 +176,41 @@ private fun BackupExports(viewModel: LoopboundUpdateViewModel) {
 }
 
 @Composable
-private fun TokenEntry(token: String, busy: Boolean, onToken: (String) -> Unit) {
-    Text(stringResource(R.string.loopbound_updates_token_help))
-    OutlinedTextField(
-        value = token,
-        onValueChange = onToken,
-        modifier = Modifier.fillMaxWidth(),
-        enabled = !busy,
-        singleLine = true,
-        label = { Text(stringResource(R.string.loopbound_updates_token)) },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        visualTransformation = PasswordVisualTransformation(),
-    )
-}
-
-@Composable
-private fun PrEntry(pr: String, busy: Boolean, canList: Boolean, onList: () -> Unit, onPr: (String) -> Unit) {
-    OutlinedTextField(
-        value = pr,
-        onValueChange = onPr,
-        modifier = Modifier.fillMaxWidth(),
-        enabled = !busy,
-        singleLine = true,
-        label = { Text(stringResource(R.string.loopbound_updates_pr)) },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        supportingText = { Text(stringResource(R.string.loopbound_updates_pr_help)) },
-    )
-    TextButton(onClick = onList, enabled = canList && !busy) {
-        Text(stringResource(R.string.loopbound_updates_list))
-    }
-}
-
-@Composable
-private fun LoopboundUpdateResult(
-    state: LoopboundUpdateState,
-    canAct: Boolean,
-    install: () -> Unit,
-    request: (Int) -> Unit,
-    select: (Int) -> Unit,
-) {
+private fun LoopboundUpdateResult(state: LoopboundUpdateState, install: () -> Unit) {
     when (state) {
         LoopboundUpdateState.Idle -> Unit
 
         LoopboundUpdateState.Busy -> CircularProgressIndicator(Modifier.padding(8.dp))
 
-        LoopboundUpdateState.Requested -> Text(stringResource(R.string.loopbound_updates_requested))
-
         LoopboundUpdateState.CheckpointFailed -> Text(stringResource(R.string.loopbound_backup_failed))
 
-        LoopboundUpdateState.AccessDenied -> Text(stringResource(R.string.loopbound_updates_access))
+        LoopboundUpdateState.RateLimited -> Text(stringResource(R.string.loopbound_updates_rate_limit))
 
         LoopboundUpdateState.Unavailable -> Text(stringResource(R.string.loopbound_updates_failed))
 
-        is LoopboundUpdateState.Installed -> Text(stringResource(R.string.loopbound_updates_installed))
+        is LoopboundUpdateState.Installed -> {
+            LoopboundRepositoryVersions(state.result)
+            Text(stringResource(R.string.loopbound_updates_installed))
+        }
 
-        is LoopboundUpdateState.NoBuild -> {
-            Text(stringResource(R.string.loopbound_updates_current))
-            state.pr?.let { pr ->
-                TextButton(onClick = { request(pr) }, enabled = canAct) {
-                    Text(stringResource(R.string.loopbound_updates_request))
-                }
+        is LoopboundUpdateState.Checked -> {
+            LoopboundRepositoryVersions(state.result)
+            if (state.result.update != null) {
+                TextButton(onClick = install) { Text(stringResource(R.string.loopbound_updates_install)) }
+            } else if (state.result.repositoryRevision == state.result.publishedRevision) {
+                Text(stringResource(R.string.loopbound_updates_current))
             }
         }
+    }
+}
 
-        is LoopboundUpdateState.Ready -> {
-            Text(stringResource(R.string.loopbound_updates_available, state.build.revision.take(8)))
-            TextButton(onClick = install, enabled = canAct) { Text(stringResource(R.string.loopbound_updates_install)) }
-        }
-
-        is LoopboundUpdateState.PullRequests -> {
-            if (state.entries.isEmpty()) Text(stringResource(R.string.loopbound_updates_no_prs))
-            state.entries.forEach { pr ->
-                TextButton(onClick = { select(pr.number) }, enabled = canAct) { Text("#${pr.number} ${pr.title}") }
-            }
-        }
+@Composable
+private fun LoopboundRepositoryVersions(result: LoopboundUpdateCheck) {
+    Text(stringResource(R.string.loopbound_updates_repository_revision, result.repositoryRevision.take(8)))
+    result.publishedRevision?.let { published ->
+        Text(stringResource(R.string.loopbound_updates_published_revision, published.take(8)))
+    }
+    if (result.publishedRevision != result.repositoryRevision) {
+        Text(stringResource(R.string.loopbound_updates_package_pending))
     }
 }
