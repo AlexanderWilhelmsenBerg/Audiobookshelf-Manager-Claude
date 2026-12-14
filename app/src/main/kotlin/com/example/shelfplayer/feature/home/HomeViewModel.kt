@@ -33,7 +33,6 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -80,7 +79,6 @@ class HomeViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val refreshState = MutableStateFlow(RefreshState())
-    private val serverCheck = MutableStateFlow<ServerCheck?>(null)
     private var accountCheckJob: Job? = null
     private val controls = MutableStateFlow(HomeControls())
     private val genreEditState = MutableStateFlow<GenreEditUiState>(GenreEditUiState.Hidden)
@@ -249,13 +247,8 @@ class HomeViewModel @Inject constructor(
      * as a transport into [HomeUiState].
      */
     private val attempt: Flow<Attempt> =
-        combine(refreshState, networkMonitor.isOnline, genreEditState, serverCheck) {
-                refresh,
-                online,
-                genreEdit,
-                check,
-            ->
-            Attempt(refresh, online, genreEdit, check)
+        combine(refreshState, networkMonitor.isOnline, genreEditState) { refresh, online, genreEdit ->
+            Attempt(refresh, online, genreEdit)
         }
 
     val uiState: StateFlow<HomeUiState> = combine(
@@ -314,7 +307,7 @@ class HomeViewModel @Inject constructor(
             // A live error from the user's own refresh wins: it is the newer fact, and it is the one they
             // are waiting for an answer to.
             error = refresh.lastError ?: syncState?.lastError,
-            serverStatus = serverStatusOf(attempt.isOnline, profile?.id, attempt.check),
+            serverStatus = serverStatusOf(attempt.isOnline, profile?.id, refresh.serverCheck),
             genreEdit = attempt.genreEdit,
             // PRODUCT_SPEC LIB-001 — "the home screen can render partial cached content while sync
             // continues", and sync status is "visible but non-blocking".
@@ -386,7 +379,9 @@ class HomeViewModel @Inject constructor(
                 .map { it?.id }
                 .distinctUntilChanged()
                 .collect { activeProfileId ->
-                    serverCheck.update { check -> check?.takeIf { it.profileId == activeProfileId } }
+                    refreshState.update { state ->
+                        state.copy(serverCheck = state.serverCheck?.takeIf { it.profileId == activeProfileId })
+                    }
                     val requestedProfileId = genreEditState.value.requestOrNull()?.profileId
                     if (requestedProfileId != null && requestedProfileId != activeProfileId) {
                         // Cancellation is required in addition to hiding the dialog. Without it, a fast
@@ -441,19 +436,24 @@ class HomeViewModel @Inject constructor(
             refresh()
         }
         accountCheckJob?.cancel()
-        val check = beginServerCheck(profileId)
-        accountCheckJob = viewModelScope.launch { finishServerCheck(check, syncAccount(profileId)) }
+        val check = ServerCheck(profileId)
+        refreshState.update { it.copy(serverCheck = check) }
+        accountCheckJob = viewModelScope.launch {
+            val result = syncAccount(profileId)
+            ensureActive()
+            refreshState.update { it.withServerResult(check, result) }
+        }
     }
 
     fun refresh() {
         if (refreshState.value.inFlight) return
-        val check = uiState.value.profile?.id?.let(::beginServerCheck)
-        refreshState.update { it.copy(inFlight = true) }
+        val check = uiState.value.profile?.id?.let { ServerCheck(it) }
+        refreshState.update { it.copy(inFlight = true, serverCheck = check) }
         viewModelScope.launch {
             val result = refreshLibrary()
-            check?.let { finishServerCheck(it, result) }
+            ensureActive()
             refreshState.update {
-                it.copy(
+                it.withServerResult(check, result).copy(
                     inFlight = false,
                     lastError = (result as? AppResult.Failure)?.error,
                 )
@@ -612,7 +612,15 @@ class HomeViewModel @Inject constructor(
         refreshState.update { it.copy(lastError = null) }
     }
 
-    private data class RefreshState(val inFlight: Boolean = false, val lastError: AppError? = null)
+    private data class RefreshState(
+        val inFlight: Boolean = false,
+        val lastError: AppError? = null,
+        val serverCheck: ServerCheck? = null,
+    ) {
+        // An older request can finish after a newer check began or the profile changed.
+        fun withServerResult(check: ServerCheck?, result: AppResult<Int>): RefreshState =
+            if (check != null && serverCheck === check) copy(serverCheck = check.completedWith(result)) else this
+    }
 
     /** The in-memory controls alongside the persisted order and default library, resolved together. */
     private data class ShelfView(val controls: HomeControls, val order: BookSortOrder, val library: Library?)
@@ -666,34 +674,22 @@ class HomeViewModel @Inject constructor(
     }
 
     /** The non-catalogue inputs transported together into the five-source home-state combine. */
-    private data class Attempt(
-        val refresh: RefreshState,
-        val isOnline: Boolean,
-        val genreEdit: GenreEditUiState,
-        val check: ServerCheck?,
-    )
+    private data class Attempt(val refresh: RefreshState, val isOnline: Boolean, val genreEdit: GenreEditUiState)
 
-    private class ServerCheck(val profileId: ProfileId, val status: ServerStatus)
+    private class ServerCheck(val profileId: ProfileId, val status: ServerStatus = ServerStatus.Connecting) {
+        fun completedWith(result: AppResult<Int>): ServerCheck {
+            val observed = when (val error = (result as? AppResult.Failure)?.error) {
+                null, is AppError.Authorization -> ServerStatus.Reachable
 
-    private fun beginServerCheck(profileId: ProfileId): ServerCheck = ServerCheck(profileId, ServerStatus.Connecting)
-        .also { serverCheck.value = it }
+                is AppError.Network, is AppError.Timeout, is AppError.Security -> ServerStatus.Unreachable
 
-    private suspend fun finishServerCheck(check: ServerCheck, result: AppResult<Int>) {
-        currentCoroutineContext().ensureActive()
-        val status = when (val error = (result as? AppResult.Failure)?.error) {
-            null, is AppError.Authorization -> ServerStatus.Reachable
+                is AppError.Server -> error.statusCode?.let {
+                    if (it >= HTTP_SERVER_ERROR) ServerStatus.Unreachable else ServerStatus.Reachable
+                } ?: ServerStatus.Unknown
 
-            is AppError.Network, is AppError.Timeout, is AppError.Security -> ServerStatus.Unreachable
-
-            is AppError.Server -> error.statusCode?.let {
-                if (it >= HTTP_SERVER_ERROR) ServerStatus.Unreachable else ServerStatus.Reachable
-            } ?: ServerStatus.Unknown
-
-            else -> ServerStatus.Unknown
-        }
-        serverCheck.update { current ->
-            // A late result must never override the check that started after it.
-            if (current === check) ServerCheck(check.profileId, status) else current
+                else -> ServerStatus.Unknown
+            }
+            return ServerCheck(profileId, observed)
         }
     }
 

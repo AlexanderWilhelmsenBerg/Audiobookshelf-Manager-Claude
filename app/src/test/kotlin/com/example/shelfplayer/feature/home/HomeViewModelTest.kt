@@ -1067,75 +1067,75 @@ class HomeViewModelTest {
         private fun <T> notUsed(): AppResult<T> =
             AppResult.Failure(AppError.ApiCompatibility(summary = "Not part of this test fake."))
     }
+}
 
-    private class FakeLibraries : LibraryRepository {
-        private val stored = MutableStateFlow<List<Library>>(emptyList())
+private class FakeLibraries : LibraryRepository {
+    private val stored = MutableStateFlow<List<Library>>(emptyList())
 
-        var refreshResult: AppResult<Int> = AppResult.Success(0)
+    var refreshResult: AppResult<Int> = AppResult.Success(0)
 
-        /** Lets a test hold a refresh open long enough to observe the in-flight guard. */
-        var gate: CompletableDeferred<Unit>? = null
-        var refreshCount: Int = 0
-            private set
+    /** Lets a test hold a refresh open long enough to observe the in-flight guard. */
+    var gate: CompletableDeferred<Unit>? = null
+    var refreshCount: Int = 0
+        private set
 
-        fun emit(libraries: List<Library>) {
-            stored.value = libraries
-        }
+    fun emit(libraries: List<Library>) {
+        stored.value = libraries
+    }
 
-        override fun observeLibraries(profileId: ProfileId): Flow<List<Library>> = stored
+    override fun observeLibraries(profileId: ProfileId): Flow<List<Library>> = stored
 
-        override fun observeLibrary(profileId: ProfileId, libraryId: LibraryId): Flow<Library?> =
-            stored.map { libraries -> libraries.firstOrNull { it.id == libraryId } }
+    override fun observeLibrary(profileId: ProfileId, libraryId: LibraryId): Flow<Library?> =
+        stored.map { libraries -> libraries.firstOrNull { it.id == libraryId } }
 
-        private val storedBooks = MutableStateFlow<List<Book>>(emptyList())
+    private val storedBooks = MutableStateFlow<List<Book>>(emptyList())
 
-        fun emitBooks(books: List<Book>) {
-            storedBooks.value = books
-        }
+    fun emitBooks(books: List<Book>) {
+        storedBooks.value = books
+    }
 
-        fun book(bookId: LibraryItemId): Book? = storedBooks.value.firstOrNull { it.id == bookId }
+    fun book(bookId: LibraryItemId): Book? = storedBooks.value.firstOrNull { it.id == bookId }
 
-        fun updateBook(book: Book) {
-            storedBooks.value = storedBooks.value.map { cached -> if (cached.id == book.id) book else cached }
-        }
+    fun updateBook(book: Book) {
+        storedBooks.value = storedBooks.value.map { cached -> if (cached.id == book.id) book else cached }
+    }
 
-        override fun observeBooks(profileId: ProfileId, libraryId: LibraryId): Flow<List<Book>> =
-            storedBooks.map { all -> all.filter { it.libraryId == libraryId } }
+    override fun observeBooks(profileId: ProfileId, libraryId: LibraryId): Flow<List<Book>> =
+        storedBooks.map { all -> all.filter { it.libraryId == libraryId } }
 
-        override fun observeAccessibleBooks(profileId: ProfileId): Flow<List<Book>> = storedBooks
+    override fun observeAccessibleBooks(profileId: ProfileId): Flow<List<Book>> = storedBooks
 
-        override fun observeChapters(profileId: ProfileId, bookId: LibraryItemId) =
+    override fun observeChapters(profileId: ProfileId, bookId: LibraryItemId) =
 
-            kotlinx.coroutines.flow.flowOf(emptyList<com.example.shelfplayer.core.model.library.Chapter>())
+        kotlinx.coroutines.flow.flowOf(emptyList<com.example.shelfplayer.core.model.library.Chapter>())
 
-        override fun observeBook(profileId: ProfileId, bookId: LibraryItemId): Flow<Book?> =
-            storedBooks.map { books -> books.firstOrNull { it.id == bookId } }
+    override fun observeBook(profileId: ProfileId, bookId: LibraryItemId): Flow<Book?> =
+        storedBooks.map { books -> books.firstOrNull { it.id == bookId } }
 
-        private val syncState = MutableStateFlow<SyncState?>(null)
+    private val syncState = MutableStateFlow<SyncState?>(null)
 
-        fun setSyncState(state: SyncState) {
-            syncState.value = state
-        }
+    fun setSyncState(state: SyncState) {
+        syncState.value = state
+    }
 
-        override fun observeSyncState(profileId: ProfileId): Flow<SyncState> =
-            syncState.map { it ?: SyncState.idle(ServerId("fixture-server"), profileId) }
+    override fun observeSyncState(profileId: ProfileId): Flow<SyncState> =
+        syncState.map { it ?: SyncState.idle(ServerId("fixture-server"), profileId) }
 
-        override suspend fun writeProgress(profileId: ProfileId, progress: List<AccountProgress>): AppResult<Int> =
-            AppResult.Success(0)
+    override suspend fun writeProgress(profileId: ProfileId, progress: List<AccountProgress>): AppResult<Int> =
+        AppResult.Success(0)
 
-        /** Every query that reached the server, in order, so a test can pin what the debounce sent. */
-        val serverQueries = mutableListOf<String>()
+    /** Every query that reached the server, in order, so a test can pin what the debounce sent. */
+    val serverQueries = mutableListOf<String>()
 
-        override suspend fun searchServer(profileId: ProfileId, query: String): AppResult<Int> {
-            serverQueries += query
-            return AppResult.Success(0)
-        }
+    override suspend fun searchServer(profileId: ProfileId, query: String): AppResult<Int> {
+        serverQueries += query
+        return AppResult.Success(0)
+    }
 
-        override suspend fun refresh(profileId: ProfileId): AppResult<Int> {
-            refreshCount++
-            gate?.await()
-            return refreshResult
-        }
+    override suspend fun refresh(profileId: ProfileId): AppResult<Int> {
+        refreshCount++
+        gate?.await()
+        return refreshResult
     }
 }
 
