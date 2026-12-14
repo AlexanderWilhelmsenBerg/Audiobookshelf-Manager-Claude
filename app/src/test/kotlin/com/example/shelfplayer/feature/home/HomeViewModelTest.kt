@@ -776,17 +776,6 @@ class HomeViewModelTest {
         assertEquals(emptyList(), metadata.savedDrafts)
     }
 
-    private val demoProfile = Profile(
-        id = ProfileId("fixture-profile"),
-        serverId = ServerId("fixture-server"),
-        username = "demo",
-        displayName = "Demo listener",
-        role = ProfileRole.Listener,
-        requiresReauthentication = false,
-        lastUsedAt = Instant.EPOCH,
-        isFixture = true,
-    )
-
     /**
      * PRODUCT_SPEC SET-001 — the order survives the ViewModel, because it no longer lives in it.
      *
@@ -884,63 +873,6 @@ class HomeViewModelTest {
             assertNull(state.scopedTo)
         }
     }
-
-    private fun library(id: String, name: String) = Library(
-        serverId = ServerId("fixture-server"),
-        id = LibraryId(id),
-        name = name,
-        kind = LibraryKind.Book,
-        displayOrder = 0,
-        bookCount = 0,
-        remoteUpdatedAt = null,
-        lastFetchedAt = Instant.EPOCH,
-    )
-
-    private fun book(
-        id: String,
-        title: String,
-        playedAt: Instant? = null,
-        libraryId: LibraryId = LibraryId("lib-fiction"),
-    ) = Book(
-        serverId = ServerId("fixture-server"),
-        id = LibraryItemId(id),
-        libraryId = libraryId,
-        title = title,
-        subtitle = null,
-        authors = emptyList(),
-        narrators = emptyList(),
-        seriesMemberships = emptyList(),
-        duration = Duration.ZERO,
-        description = null,
-        genres = emptyList(),
-        tags = emptyList(),
-        publishedYear = null,
-        publisher = null,
-        language = null,
-        isbn = null,
-        asin = null,
-        isExplicit = false,
-        isAbridged = false,
-        coverPath = null,
-        trackCount = 1,
-        sizeBytes = 0,
-        remoteUpdatedAt = null,
-        addedAt = null,
-        lastFetchedAt = Instant.EPOCH,
-        progress = playedAt?.let {
-            MediaProgress(
-                serverId = ServerId("fixture-server"),
-                profileId = ProfileId("fixture-profile"),
-                bookId = LibraryItemId(id),
-                position = 1.minutes,
-                duration = 10.minutes,
-                isFinished = false,
-                updatedAt = it,
-                hasUnsyncedChanges = false,
-            )
-        },
-        localAvailability = LocalAvailability.NotDownloaded,
-    )
 
     /**
      * PRODUCT_SPEC AUTH-004 — home's refresh path can renew a session, and none of these tests are
@@ -1067,77 +999,145 @@ class HomeViewModelTest {
         private fun <T> notUsed(): AppResult<T> =
             AppResult.Failure(AppError.ApiCompatibility(summary = "Not part of this test fake."))
     }
+
+    private class FakeLibraries : LibraryRepository {
+        private val stored = MutableStateFlow<List<Library>>(emptyList())
+
+        var refreshResult: AppResult<Int> = AppResult.Success(0)
+
+        /** Lets a test hold a refresh open long enough to observe the in-flight guard. */
+        var gate: CompletableDeferred<Unit>? = null
+        var refreshCount: Int = 0
+            private set
+
+        fun emit(libraries: List<Library>) {
+            stored.value = libraries
+        }
+
+        override fun observeLibraries(profileId: ProfileId): Flow<List<Library>> = stored
+
+        override fun observeLibrary(profileId: ProfileId, libraryId: LibraryId): Flow<Library?> =
+            stored.map { libraries -> libraries.firstOrNull { it.id == libraryId } }
+
+        private val storedBooks = MutableStateFlow<List<Book>>(emptyList())
+
+        fun emitBooks(books: List<Book>) {
+            storedBooks.value = books
+        }
+
+        fun book(bookId: LibraryItemId): Book? = storedBooks.value.firstOrNull { it.id == bookId }
+
+        fun updateBook(book: Book) {
+            storedBooks.value = storedBooks.value.map { cached -> if (cached.id == book.id) book else cached }
+        }
+
+        override fun observeBooks(profileId: ProfileId, libraryId: LibraryId): Flow<List<Book>> =
+            storedBooks.map { all -> all.filter { it.libraryId == libraryId } }
+
+        override fun observeAccessibleBooks(profileId: ProfileId): Flow<List<Book>> = storedBooks
+
+        override fun observeChapters(profileId: ProfileId, bookId: LibraryItemId) =
+
+            kotlinx.coroutines.flow.flowOf(emptyList<com.example.shelfplayer.core.model.library.Chapter>())
+
+        override fun observeBook(profileId: ProfileId, bookId: LibraryItemId): Flow<Book?> =
+            storedBooks.map { books -> books.firstOrNull { it.id == bookId } }
+
+        private val syncState = MutableStateFlow<SyncState?>(null)
+
+        fun setSyncState(state: SyncState) {
+            syncState.value = state
+        }
+
+        override fun observeSyncState(profileId: ProfileId): Flow<SyncState> =
+            syncState.map { it ?: SyncState.idle(ServerId("fixture-server"), profileId) }
+
+        override suspend fun writeProgress(profileId: ProfileId, progress: List<AccountProgress>): AppResult<Int> =
+            AppResult.Success(0)
+
+        /** Every query that reached the server, in order, so a test can pin what the debounce sent. */
+        val serverQueries = mutableListOf<String>()
+
+        override suspend fun searchServer(profileId: ProfileId, query: String): AppResult<Int> {
+            serverQueries += query
+            return AppResult.Success(0)
+        }
+
+        override suspend fun refresh(profileId: ProfileId): AppResult<Int> {
+            refreshCount++
+            gate?.await()
+            return refreshResult
+        }
+    }
 }
 
-private class FakeLibraries : LibraryRepository {
-    private val stored = MutableStateFlow<List<Library>>(emptyList())
+private val demoProfile = Profile(
+    id = ProfileId("fixture-profile"),
+    serverId = ServerId("fixture-server"),
+    username = "demo",
+    displayName = "Demo listener",
+    role = ProfileRole.Listener,
+    requiresReauthentication = false,
+    lastUsedAt = Instant.EPOCH,
+    isFixture = true,
+)
 
-    var refreshResult: AppResult<Int> = AppResult.Success(0)
+private fun library(id: String, name: String) = Library(
+    serverId = ServerId("fixture-server"),
+    id = LibraryId(id),
+    name = name,
+    kind = LibraryKind.Book,
+    displayOrder = 0,
+    bookCount = 0,
+    remoteUpdatedAt = null,
+    lastFetchedAt = Instant.EPOCH,
+)
 
-    /** Lets a test hold a refresh open long enough to observe the in-flight guard. */
-    var gate: CompletableDeferred<Unit>? = null
-    var refreshCount: Int = 0
-        private set
-
-    fun emit(libraries: List<Library>) {
-        stored.value = libraries
-    }
-
-    override fun observeLibraries(profileId: ProfileId): Flow<List<Library>> = stored
-
-    override fun observeLibrary(profileId: ProfileId, libraryId: LibraryId): Flow<Library?> =
-        stored.map { libraries -> libraries.firstOrNull { it.id == libraryId } }
-
-    private val storedBooks = MutableStateFlow<List<Book>>(emptyList())
-
-    fun emitBooks(books: List<Book>) {
-        storedBooks.value = books
-    }
-
-    fun book(bookId: LibraryItemId): Book? = storedBooks.value.firstOrNull { it.id == bookId }
-
-    fun updateBook(book: Book) {
-        storedBooks.value = storedBooks.value.map { cached -> if (cached.id == book.id) book else cached }
-    }
-
-    override fun observeBooks(profileId: ProfileId, libraryId: LibraryId): Flow<List<Book>> =
-        storedBooks.map { all -> all.filter { it.libraryId == libraryId } }
-
-    override fun observeAccessibleBooks(profileId: ProfileId): Flow<List<Book>> = storedBooks
-
-    override fun observeChapters(profileId: ProfileId, bookId: LibraryItemId) =
-
-        kotlinx.coroutines.flow.flowOf(emptyList<com.example.shelfplayer.core.model.library.Chapter>())
-
-    override fun observeBook(profileId: ProfileId, bookId: LibraryItemId): Flow<Book?> =
-        storedBooks.map { books -> books.firstOrNull { it.id == bookId } }
-
-    private val syncState = MutableStateFlow<SyncState?>(null)
-
-    fun setSyncState(state: SyncState) {
-        syncState.value = state
-    }
-
-    override fun observeSyncState(profileId: ProfileId): Flow<SyncState> =
-        syncState.map { it ?: SyncState.idle(ServerId("fixture-server"), profileId) }
-
-    override suspend fun writeProgress(profileId: ProfileId, progress: List<AccountProgress>): AppResult<Int> =
-        AppResult.Success(0)
-
-    /** Every query that reached the server, in order, so a test can pin what the debounce sent. */
-    val serverQueries = mutableListOf<String>()
-
-    override suspend fun searchServer(profileId: ProfileId, query: String): AppResult<Int> {
-        serverQueries += query
-        return AppResult.Success(0)
-    }
-
-    override suspend fun refresh(profileId: ProfileId): AppResult<Int> {
-        refreshCount++
-        gate?.await()
-        return refreshResult
-    }
-}
+private fun book(
+    id: String,
+    title: String,
+    playedAt: Instant? = null,
+    libraryId: LibraryId = LibraryId("lib-fiction"),
+) = Book(
+    serverId = ServerId("fixture-server"),
+    id = LibraryItemId(id),
+    libraryId = libraryId,
+    title = title,
+    subtitle = null,
+    authors = emptyList(),
+    narrators = emptyList(),
+    seriesMemberships = emptyList(),
+    duration = Duration.ZERO,
+    description = null,
+    genres = emptyList(),
+    tags = emptyList(),
+    publishedYear = null,
+    publisher = null,
+    language = null,
+    isbn = null,
+    asin = null,
+    isExplicit = false,
+    isAbridged = false,
+    coverPath = null,
+    trackCount = 1,
+    sizeBytes = 0,
+    remoteUpdatedAt = null,
+    addedAt = null,
+    lastFetchedAt = Instant.EPOCH,
+    progress = playedAt?.let {
+        MediaProgress(
+            serverId = ServerId("fixture-server"),
+            profileId = ProfileId("fixture-profile"),
+            bookId = LibraryItemId(id),
+            position = 1.minutes,
+            duration = 10.minutes,
+            isFinished = false,
+            updatedAt = it,
+            hasUnsyncedChanges = false,
+        )
+    },
+    localAvailability = LocalAvailability.NotDownloaded,
+)
 
 /**
  * PRODUCT_SPEC 11.1 — bookmarks are written by the same account sync these tests drive.
