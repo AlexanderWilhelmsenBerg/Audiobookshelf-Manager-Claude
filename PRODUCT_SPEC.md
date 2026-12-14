@@ -1166,6 +1166,12 @@ the installation. Google Play distributes updates to the Store build.
 Signed in-app update builds publish and verify a release asset for their selected channel. They queue a
 separate Loopbound device-test APK by default for manual installation.
 
+About also updates the embedded Loopbound web game independently of the Android app. Debug builds can
+choose Main or an open Loopbound pull request. Release builds only accept an advancing bundle from
+Loopbound main. About shows the installed, repository and published package revisions. Packages are
+read from public Loopbound releases without signing in. BookWave verifies the package and checkpoints
+the active save before switching, then loads the game from the existing offline WebView origin.
+
 **Playback**
 - default speed;
 - skip back/forward;

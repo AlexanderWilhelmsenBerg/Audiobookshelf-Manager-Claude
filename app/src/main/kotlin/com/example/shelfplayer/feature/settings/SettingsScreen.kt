@@ -62,6 +62,7 @@ import com.example.shelfplayer.feature.lock.LockSettingsUiState
 import com.example.shelfplayer.feature.lock.ProfileLockActions
 import com.example.shelfplayer.feature.lock.ProfileLockViewModel
 import com.example.shelfplayer.feature.lock.profileLockSection
+import com.example.shelfplayer.feature.loopbound.LoopboundUpdateSettings
 import com.example.shelfplayer.launcher.LauncherIcon
 import com.example.shelfplayer.ui.gesture.PAGE_EDGE_INSET
 import com.example.shelfplayer.ui.gesture.offscreenPage
@@ -206,6 +207,7 @@ fun SettingsRoute(
         modifier = modifier,
         appUpdate = {
             AppUpdateRow()
+            LoopboundUpdateSettings()
             CompanionLinkSetting()
         },
         externalActions = { ExternalPlaybackActionsSetting() },

@@ -2,7 +2,7 @@
 
 **Status:** Integration contract for the optional embedded game.
 
-BookWave can host the production web build of the private Loopbound repository as a local-only screen. The two projects remain separate products and repositories: BookWave owns the Android shell and audiobook playback; Loopbound owns its game engine, content, UI, save schema and migrations.
+BookWave can host the production web build of the public Loopbound repository as a local-only screen. BookWave owns the Android shell and audiobook playback. Loopbound owns its game engine, content, UI, save schema and migrations.
 
 ## User experience
 
@@ -18,11 +18,11 @@ Loopbound is loaded from APK assets through BookWave's local-only `WebViewClient
 https://appassets.androidplatform.net/assets/loopbound/index.html
 ```
 
-The host enables JavaScript and DOM storage because Loopbound requires them, but disables file/content access, mixed content, multiple windows and third-party cookies. The responder accepts only that exact HTTPS host and the `/assets/loopbound/` path, rejects traversal segments, serves matching files directly from the APK, returns local error responses for everything else, and blocks navigation outside the Loopbound asset path.
+The host enables JavaScript and DOM storage because Loopbound requires them, but disables file/content access, mixed content, multiple windows and third-party cookies. The responder accepts only that exact HTTPS host and the `/assets/loopbound/` path, rejects traversal segments, serves matching files from the selected package or APK, returns local error responses for everything else, and blocks navigation outside the Loopbound asset path.
 
 There is deliberately no JavaScript bridge into BookWave playback in this slice. The embedded game cannot read Audiobookshelf credentials or take ownership of the Media3 session.
 
-BookWave's repository remains public while Loopbound's source repository is private. The generated game bundle is never committed to BookWave, but a distributed APK necessarily contains the compiled JavaScript/assets and those bytes can be inspected by somebody who has the APK. Repository privacy therefore protects Loopbound's source repository/history; it is not DRM for the shipped game bundle.
+Loopbound publishes downloadable game packages in its public repository. Generated game assets stay out of BookWave’s source history.
 
 ## Where the game bundle lives
 
@@ -32,7 +32,7 @@ The generated bundle is copied to:
 app/src/main/assets/loopbound/
 ```
 
-That directory is **gitignored** because BookWave is public and Loopbound is private. Neither Loopbound source nor its compiled JavaScript/content bundle is committed to the BookWave repository.
+That directory is **gitignored** because it contains generated game assets.
 
 A developer who has both repositories locally can populate the directory with:
 
@@ -50,7 +50,7 @@ Before copying anything, the script runs Loopbound's clean install, content vali
 
 ## Manual GitHub APK builds
 
-The manually dispatched **Build APK** workflow can also embed Loopbound without committing private game files into BookWave.
+The manually dispatched **Build APK** workflow can also embed Loopbound for a device-test APK.
 
 The workflow exposes:
 
@@ -58,46 +58,55 @@ The workflow exposes:
 - `build_loopbound_test` — enabled by default for update builds and queues a separate test APK;
 - `loopbound_ref` — the Loopbound branch, tag or commit to resolve, defaulting to `main`.
 
-Embedding requires the BookWave repository secret `LOOPBOUND_READ_TOKEN`. It must be a **fine-grained personal access token restricted to `AlexanderWilhelmsenBerg/Loopbound` with only `Contents: Read`**. Do not give it write, administration or BookWave permissions, and never paste its value into repository files, build logs or chat.
+The existing bundled-APK workflow uses the repository secret `LOOPBOUND_READ_TOKEN` for checkout.
+The in-app game updater reads public releases directly and needs no checkout credential.
 
 The private build and BookWave build are deliberately separate jobs:
 
-1. The Loopbound job checks out only the requested private Loopbound ref using the read-only token with checkout credential persistence disabled.
+1. The Loopbound job checks out the requested Loopbound ref with checkout credential persistence disabled.
 2. It uses Node 22, runs `npm ci`, content validation, the Vitest suite and the production build.
 3. It resolves the exact Loopbound commit, writes that SHA to `dist/BOOKWAVE_LOOPBOUND_VERSION`, and uploads only `dist/` as a one-day workflow artifact.
 4. The BookWave APK job independently checks out the selected BookWave commit/PR. It never receives the Loopbound repository token or private source checkout.
 5. The APK job downloads only the compiled bundle into `app/src/main/assets/loopbound/`, verifies its version marker against the first job's resolved SHA, and then performs the normal BookWave verification/signing/assembly flow.
 6. The workflow summary records the exact Loopbound commit included in the APK.
 
-This separation matters because the Build APK workflow may compile a selected BookWave PR. Private Loopbound credentials and source must not be exposed to code from that selected BookWave revision merely because both are needed to produce one final APK.
+The separate jobs keep the checkout credential away from the selected BookWave revision.
 
 The `update` delivery publishes the signed APK to the public in-app feed and excludes the Loopbound bundle. Its separate test run uses the same BookWave source and links its download from the update run summary. The public build and ordinary CI can complete independently of the Loopbound build.
 
 ## How Loopbound updates in BookWave
 
-**The installed game does not update itself over the network.** A BookWave APK/AAB contains an immutable snapshot of Loopbound. This is intentional: a BookWave version should not silently change behaviour because the private Loopbound `main` branch changed later.
+Open **Settings → About → Loopbound updates**. Debug offers **Main** and open
+Loopbound PRs in the source menu. Release checks main and only offers an
+advancing bundle from that branch. The screen shows the installed game revision,
+the selected source's repository commit and the published game commit. Tap
+**Update Loopbound** to change the game within the existing Android installation.
 
-For a local build:
+Loopbound builds game packages in GitHub Actions. Its public release feed contains
+stable packages for main and prereleases tied to exact PR heads. A source without
+a matching published package shows that it is waiting for a build. BookWave can
+still offer a verified older main package when it advances the installed version.
+No GitHub account or token is required to check or download packages.
 
-1. Update and review Loopbound in its own repository.
-2. Check out the exact Loopbound commit intended for BookWave.
-3. Run `scripts/bundle-loopbound.ps1` from BookWave. The script validates/tests/builds Loopbound and replaces the local ignored asset directory.
-4. Build and test BookWave normally.
-5. Ship a new BookWave APK/AAB. That release now contains the new Loopbound snapshot.
-
-For a manually dispatched GitHub APK, select the desired `loopbound_ref`; the workflow performs the same validate/test/build/stage process and records the exact resolved commit automatically.
-
-The version marker makes a built APK traceable to a precise game commit even though the generated bundle itself is not tracked by BookWave Git.
-
-### Why updates are coupled to a BookWave release
-
-Serving Loopbound from a remote URL would allow instant game updates, but it would also make the game dependent on connectivity and let behaviour change independently of the BookWave version that was tested. Bundling keeps Loopbound offline-capable, reproducible and subject to the same release gate as the Android host.
+BookWave checks the release publisher, channel, tag, commit and ZIP digest.
+It stages bounded, local-only web assets before changing the active
+bundle. A failed download leaves the existing game selected. Both the
+downloaded and APK-bundled game use the same WebView address, a local-only
+content policy, and no native JavaScript bridge. Open Loopbound again
+after installing to load the selected revision. The package selection changes
+only after BookWave checks the last saved state through a local checkpoint page
+at the game origin. If the checkpoint fails, the current package stays active.
 
 ## Saves across game updates
 
 Inside BookWave, Loopbound is not running in Capacitor, so its existing save abstraction selects IndexedDB. The fixed `appassets.androidplatform.net` origin remains the same between BookWave releases, allowing the WebView's origin storage to survive an ordinary app update. Loopbound remains responsible for versioned serialization and save migrations.
 
-Uninstalling BookWave or clearing its app data can remove the embedded WebView's IndexedDB. Loopbound's existing export/import remains the portable backup path. Moving the save into a native BookWave-owned store would require a separate, deliberately versioned bridge and is not part of this integration slice.
+Uninstalling BookWave or clearing its app data can remove the embedded WebView's IndexedDB. Before switching builds, BookWave keeps the most recent eight save checkpoints in
+private app storage. Export any of them from **Settings → About → Loopbound
+updates → Save backups**. The exported file is readable by Loopbound's
+existing import control. BookWave's checkpoint reader leaves a fresh install's
+IndexedDB schema creation to the game and does not expose a native JavaScript
+interface to game pages. Moving the save into a native BookWave-owned store would require a separate, deliberately versioned bridge and is not part of this integration slice.
 
 ## Verification
 
@@ -128,5 +137,7 @@ Device acceptance should verify:
 - the mini player remains usable and does not cover the game;
 - leaving and reopening Loopbound preserves game progress;
 - killing and reopening BookWave preserves game progress;
-- installing a BookWave build with a newer Loopbound snapshot preserves and migrates the existing save;
+- installing an in-app game update leaves the Android app version unchanged and preserves the save across
+  two game revisions at the same origin;
+- release checks main only, while debug can select a PR and switch back to main;
 - external navigation/resource requests from the game are not loaded by the embedded WebView.
