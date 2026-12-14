@@ -488,6 +488,8 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
   automatic audible recovery. Connecting a car does not select a new BookWave destination.
   Pause-time progress and the muted same-headset return share the position. A stale
   observation or a different command, book, profile, player or selected route cannot supply it.
+  A delayed callback for the player's own position restore acknowledges that seek. The original
+  position stays held until the replacement output is verified.
   A debug comparison can independently block capture of BookWave audio and request a 250 ms PCM
   buffer for a paused headset test. For a disconnect comparison, offer 500 ms and 1,000 ms PCM
   targets with normal capture and automatic headset take-back off. A separate connection comparison

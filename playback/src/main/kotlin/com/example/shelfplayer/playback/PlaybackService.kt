@@ -2087,7 +2087,7 @@ class PlaybackService : MediaLibraryService() {
                 reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
             ) {
                 val current = player ?: return
-                if (positionEffects.onSeek(current)) return
+                if (positionEffects.onSeek(current, newPosition.positionMs)) return
                 // PRODUCT_SPEC PLAY-009 — "rewind is not applied after a user seek". A listener who chose a
                 // position chose it; moving it afterwards is the app overruling them.
                 autoRewind.onSeeked()
