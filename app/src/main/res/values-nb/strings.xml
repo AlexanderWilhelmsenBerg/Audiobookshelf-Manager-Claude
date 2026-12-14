@@ -17,6 +17,17 @@
   English does.
 -->
 <resources>
+    <string name="companion_import">Importer fra BookWave</string>
+    <string name="companion_import_summary">Velg en barneprofil i BookWave for å bruke biblioteket her og i Android Auto.</string>
+    <string name="companion_import_missing">Installer eller oppdater BookWave på denne telefonen, og prøv på nytt.</string>
+    <string name="companion_import_failed">Profilen kunne ikke importeres. Åpne BookWave og prøv på nytt.</string>
+    <string name="companion_approve_title">Velg en profil for Companion</string>
+    <string name="companion_approve_summary">Companion kan spille av og lagre lyttefremdrift for profilen du velger. Du kan trekke tilbake tilgangen under Innstillinger → Om.</string>
+    <string name="companion_approve_empty">Aktiver barnemodus for en ulåst lytterprofil på en HTTPS-server i BookWave, og prøv på nytt. Profiler med kode forblir i BookWave.</string>
+    <string name="companion_cancel">Avbryt</string>
+    <string name="companion_unlink">Koble fra BookWave Companion</string>
+    <string name="companion_profile_managed">Administrer den tilkoblede profilen i BookWave.</string>
+    <string name="companion_back">Tilbake</string>
     <string name="tile_bookwave_action">BookWave, %1$s</string>
     <string name="tile_action_progress">%1$s · %2$s</string>
     <string name="tile_locked">Lås opp BookWave</string>
@@ -1100,14 +1111,4 @@
     <string name="pause_review_describe">Beskriv hva du hørte på dette tidspunktet når du deler rapporten.</string>
     <string name="pause_review_wasnt_me">Det var ikke meg</string>
     <string name="pause_review_remove">Fjern fra listen</string>
-    <string name="app_update_check">Se etter oppdateringer</string>
-    <string name="app_update_checking">Ser etter oppdateringer …</string>
-    <string name="app_update_current">Ingen nyere bygg er tilgjengelige.</string>
-    <string name="app_update_available">Bygg %1$d er tilgjengelig.</string>
-    <string name="app_update_download">Last ned oppdatering</string>
-    <string name="app_update_downloading">Laster ned oppdatering …</string>
-    <string name="app_update_install">Installer oppdatering</string>
-    <string name="app_update_install_help">Android ber deg bekrefte. Hvis du blir bedt om å tillate installasjoner fra BookWave, gi tillatelse, gå tilbake hit og trykk på Installer oppdatering igjen.</string>
-    <string name="app_update_error">BookWave kunne ikke se etter eller åpne oppdateringen. Prøv igjen.</string>
-    <string name="app_update_invalid">Den nedlastede oppdateringen kunne ikke verifiseres for denne installasjonen.</string>
 </resources>

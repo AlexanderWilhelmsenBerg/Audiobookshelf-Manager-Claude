@@ -309,6 +309,7 @@ class PlaybackService : MediaLibraryService() {
             ::playingFocusOutput,
             focusOutputEvidence::read,
             ::protectedFocusTransition,
+            { audioOutputs.positions.guard.currentProbe?.sameOutputResume == true },
             focusOutputEvidence::observe,
             { outcome, other ->
                 logger.info(
@@ -568,6 +569,7 @@ class PlaybackService : MediaLibraryService() {
 
     private fun attachPlayerListeners(exoPlayer: ExoPlayer) {
         playerEvents = PlayerEvents().also(exoPlayer::addListener)
+        exoPlayer.addAnalyticsListener(StartupTraceListener(audioRouteLab.outputWrites))
         exoPlayer.addListener(
             PlaybackFocusDiagnostics(clock) { fields ->
                 autoTraces.log("Playback focus observation", fields = fields + carSnapshotFields())
@@ -1334,6 +1336,7 @@ class PlaybackService : MediaLibraryService() {
         sleepTimer.attach(null)
         unregisterReceiver(wallClockChanges)
         carProjection.stop()
+        carLifecycle.onMonitorStopped()
         carBluetoothMonitor?.stop()
         earlyStreamReceiver?.watch(false)
         earlyStreamReceiver = null
@@ -2085,7 +2088,7 @@ class PlaybackService : MediaLibraryService() {
                 reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
             ) {
                 val current = player ?: return
-                if (positionEffects.onSeek(current)) return
+                if (positionEffects.onSeek(current, newPosition.positionMs)) return
                 // PRODUCT_SPEC PLAY-009 — "rewind is not applied after a user seek". A listener who chose a
                 // position chose it; moving it afterwards is the app overruling them.
                 autoRewind.onSeeked()

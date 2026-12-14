@@ -32,12 +32,16 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.shelfplayer.BuildConfig
 import com.example.shelfplayer.R
+import com.example.shelfplayer.playback.CarConnectionStatus
 import kotlinx.coroutines.launch
 import java.time.Instant
 
@@ -61,6 +65,7 @@ fun UnifiedDiagnosticsSheet(
     val lab by capture.labState.collectAsStateWithLifecycle()
     val state by settings.uiState.collectAsStateWithLifecycle()
     val clearing by capture.clearing.collectAsStateWithLifecycle()
+    val carConnection by capture.carConnection.collectAsStateWithLifecycle()
     var advanced by remember { mutableStateOf(false) }
     val preparing = remember { mutableStateOf(false) }
     val build = state.versionLabel + " ${BuildConfig.BUILD_TYPE} ${BuildConfig.GIT_COMMIT} ${state.sourceLabel}"
@@ -85,6 +90,13 @@ fun UnifiedDiagnosticsSheet(
                 else -> R.string.unified_diag_stopped
             }
             Text(stringResource(status), style = MaterialTheme.typography.labelLarge)
+            DiagnosticCarConnection(carConnection)
+            if (!active && !clearing && lab.entries.isEmpty()) {
+                Text(
+                    stringResource(R.string.unified_diag_start_before_drive),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             CaptureActions(
                 active = active,
                 enabled = !clearing && !preparing.value,
@@ -148,7 +160,7 @@ private fun PlaybackDiagnosticsExport(
                 val report = capture.jsonReport(build, range)
                 if (save) {
                     pendingExport = report
-                    saveJson.launch(UnifiedDiagnosticsFileExport.filename(Instant.now()))
+                    saveJson.launch(UnifiedDiagnosticsFileExport.filename(Instant.now(), DiagnosticApp.installed))
                 } else if (report.length > MAX_CLIPBOARD_CHARS) {
                     Toast.makeText(context, R.string.unified_diag_copy_too_large, Toast.LENGTH_LONG).show()
                 } else {
@@ -169,6 +181,22 @@ private fun PlaybackDiagnosticsExport(
             onCopy = { export(range, save = false) },
         )
     }
+}
+
+@Composable
+private fun DiagnosticCarConnection(status: CarConnectionStatus) {
+    val label = when (status) {
+        CarConnectionStatus.Unknown -> R.string.unified_diag_car_unknown
+        CarConnectionStatus.Disconnected -> R.string.unified_diag_car_disconnected
+        CarConnectionStatus.ControllerBound -> R.string.unified_diag_car_detected
+        CarConnectionStatus.Connected -> R.string.unified_diag_car_connected
+    }
+    Text(
+        stringResource(label),
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodyMedium,
+    )
 }
 
 @Composable

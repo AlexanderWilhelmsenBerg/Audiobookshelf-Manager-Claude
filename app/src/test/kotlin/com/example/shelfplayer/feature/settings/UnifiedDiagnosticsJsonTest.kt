@@ -3,6 +3,7 @@ package com.example.shelfplayer.feature.settings
 import com.example.shelfplayer.core.common.log.LogLevel
 import com.example.shelfplayer.core.common.log.LoggedEvent
 import com.example.shelfplayer.playback.AudioRouteLabState
+import com.example.shelfplayer.playback.CarConnectionStatus
 import com.example.shelfplayer.playback.OutputClassifierState
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -27,6 +28,13 @@ class UnifiedDiagnosticsJsonTest {
         assertEquals(
             "bookwave-diagnostics-20261021-094740.json",
             UnifiedDiagnosticsFileExport.filename(Instant.parse("2026-10-21T09:47:40Z")),
+        )
+        assertEquals(
+            "bookwave-companion-diagnostics-20261021-094740.json",
+            UnifiedDiagnosticsFileExport.filename(
+                Instant.parse("2026-10-21T09:47:40Z"),
+                DiagnosticApp.BookWaveCompanion,
+            ),
         )
     }
 
@@ -89,6 +97,8 @@ class UnifiedDiagnosticsJsonTest {
                     classifier = OutputClassifierState(),
                     events = emptyList(),
                     previousCrash = null,
+                    app = DiagnosticApp.BookWaveCompanion,
+                    carConnection = CarConnectionStatus.ControllerBound,
                 ),
             ),
         )
@@ -96,6 +106,8 @@ class UnifiedDiagnosticsJsonTest {
         assertEquals(0, report.getJSONArray("firstIncident").length())
         assertEquals(0, report.getJSONArray("problems").length())
         assertFalse(report.getBoolean("recording"))
+        assertEquals("bookwave-companion", report.getString("app"))
+        assertEquals("ControllerBound", report.getJSONObject("current").getString("carConnection"))
         assertFalse(report.has("previousCrash"))
     }
 }

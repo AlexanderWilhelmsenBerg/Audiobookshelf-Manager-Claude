@@ -28,7 +28,11 @@ internal class AppUpdateViewModel @Inject constructor(
     private val client = githubUpdateClient()
     private val feed = GitHubUpdateFeed(client)
     private val installer = UpdateApkInstaller(context, client, clock)
-    private val channel = if (BuildConfig.DEBUG) UpdateChannel.Debug else UpdateChannel.Release
+    private val channel = when {
+        BuildConfig.BOOKWAVE_COMPANION -> UpdateChannel.Companion
+        BuildConfig.DEBUG -> UpdateChannel.Debug
+        else -> UpdateChannel.Release
+    }
     private val mutableState = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state = mutableState.asStateFlow()
 
