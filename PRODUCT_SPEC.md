@@ -280,6 +280,9 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 **Acceptance criteria**
 - Each profile has a stable local ID independent of username.
 - Tokens, permissions, library selection, playback state, settings overrides, and downloads are namespaced by profile.
+- BookWave Companion uses the same Android app code with a separate application ID and car launcher icon.
+  Setup is an explicit import of one Child mode listener profile from a trusted BookWave installation.
+  The linked app relies on BookWave for authentication and revocation while owning its own player and progress.
 - Removing one profile does not remove another profile’s data.
 - The profile switcher shows server name, username, role, and optional avatar/color.
 - The active profile persists across app restart.
@@ -1698,6 +1701,8 @@ Never show stack traces in ordinary UI.
   and the saved crash report, and awaits stored trace deletion before export. An active capture continues.
   Clearing must not erase listening progress, history or library data, or
   cause an already-handled historical Android crash to reappear on restart.
+- Playback diagnostics shows car connection evidence separately from recording status and audio output.
+  JSON identifies which app recorded it, and Companion exports use a distinct filename.
 - Playback and Android Auto diagnostics offer a choice of all events, the first minutes or the last
   minutes before saving, copying or sharing JSON. A timed export uses the earliest or latest timestamp
   among the chosen events, includes only that window, and leaves the recorded history intact.

@@ -43,6 +43,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.compose.rememberNavController
+import com.example.shelfplayer.companion.CompanionLinkClient
+import com.example.shelfplayer.companion.CompanionLinkPhase
+import com.example.shelfplayer.companion.CompanionSetup
 import com.example.shelfplayer.core.designsystem.theme.ShelfPlayerTheme
 import com.example.shelfplayer.core.model.settings.BackgroundTheme
 import com.example.shelfplayer.feature.browse.LocalAuthorUrls
@@ -123,6 +126,8 @@ class MainActivity : ComponentActivity() {
 
     @Inject internal lateinit var bookWaveShortcuts: BookWaveShortcuts
 
+    @Inject internal lateinit var companionLink: CompanionLinkClient
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         /*
@@ -159,6 +164,13 @@ class MainActivity : ComponentActivity() {
             // and the theme only decides what colour it is drawn in.
             AppLocale(language = appState.language) {
                 AppAppearance(appState, window) { glass, flatBackdrop, background ->
+                    if (BuildConfig.BOOKWAVE_COMPANION) {
+                        val phase by companionLink.phase.collectAsStateWithLifecycle()
+                        if (phase != CompanionLinkPhase.Linked) {
+                            CompanionSetup(companionLink, phase)
+                            return@AppAppearance
+                        }
+                    }
                     // The graph is not composed until the start destination is known. Composing it early
                     // and correcting it would show a flash of the wrong screen on every cold start, and
                     // would put a spurious entry in the back stack.
@@ -171,7 +183,7 @@ class MainActivity : ComponentActivity() {
                             LocalAuthorUrls provides authorUrlsFor(appState.serverBaseUrls),
                         ) {
                             ShelfPlayerContent(
-                                startDestination = if (appState.hasAnyProfile) {
+                                startDestination = if (BuildConfig.BOOKWAVE_COMPANION || appState.hasAnyProfile) {
                                     ShelfDestinations.HOME
                                 } else {
                                     ShelfDestinations.SIGN_IN

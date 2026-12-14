@@ -8,24 +8,48 @@ plugins {
     alias(libs.plugins.kover)
 }
 
-val githubRelease = providers.gradleProperty("bookwave.githubRelease").map(String::toBooleanStrict).orElse(false)
+val companion = providers.gradleProperty("bookwave.companion").map(String::toBooleanStrict).orElse(false).get()
+val githubRelease = providers.gradleProperty("bookwave.githubRelease").map(String::toBooleanStrict).orElse(companion)
 
 android {
     defaultConfig {
-        resValue("string", "system_action_package", "org.homebord.bookwave")
+        if (companion) applicationId = "org.homebord.bookwave.companion"
+        val installId = requireNotNull(applicationId)
+        resValue("string", "system_action_package", installId)
+        buildConfigField("boolean", "BOOKWAVE_COMPANION", companion.toString())
+        manifestPlaceholders["bookwaveInstallLabel"] =
+            if (companion) "@string/companion_app_name" else "@string/app_name"
+        manifestPlaceholders["bookwaveInstallIcon"] =
+            if (companion) "@drawable/ic_bookwave_companion" else "@mipmap/ic_launcher"
+        manifestPlaceholders["bookwaveRoundIcon"] =
+            if (companion) "@drawable/ic_bookwave_companion" else "@mipmap/ic_launcher_round"
+        manifestPlaceholders["bookwaveDefaultShortcutIcon"] =
+            if (companion) "@drawable/ic_bookwave_companion" else "@mipmap/ic_launcher_bookwave"
+        manifestPlaceholders["bookwaveDefaultShortcutRoundIcon"] =
+            if (companion) "@drawable/ic_bookwave_companion" else "@mipmap/ic_launcher_bookwave_round"
     }
     buildTypes.named("debug") {
-        resValue("string", "system_action_package", "org.homebord.bookwave.debug")
+        resValue("string", "system_action_package", "${android.defaultConfig.applicationId}.debug")
     }
 
     namespace = "com.example.shelfplayer"
 
     // Only GitHub-distributed APKs include the installer.
     sourceSets {
-        named("debug") { java.srcDir("src/githubUpdates/kotlin") }
+        if (companion) {
+            named("main") {
+                java.srcDir("src/companion/kotlin")
+                res.srcDir("src/companion/res")
+            }
+        }
+        named("debug") {
+            java.srcDir("src/githubUpdates/kotlin")
+            res.srcDir("src/githubUpdates/res")
+        }
         named("release") {
             if (githubRelease.get()) {
                 java.srcDir("src/githubUpdates/kotlin")
+                res.srcDir("src/githubUpdates/res")
                 manifest.srcFile("src/githubUpdates/AndroidManifest.xml")
             } else {
                 java.srcDir("src/storeDistribution/kotlin")
@@ -66,7 +90,7 @@ dependencies {
     implementation(libs.androidx.glance.appwidget)
     implementation(projects.core.common)
     implementation(projects.core.database)
-    benchmarkImplementation(projects.core.datastore)
+    implementation(projects.core.datastore)
     implementation(projects.core.designsystem)
     implementation(projects.core.model)
     implementation(projects.core.network)
@@ -100,7 +124,6 @@ dependencies {
     // still the wireless transport service at runtime and its absence is exposed by GarminBridge.
     implementation(libs.garmin.connectiq)
 
-    testImplementation(projects.core.datastore)
     testImplementation(projects.core.testing)
     testImplementation(libs.turbine)
     // PRODUCT_SPEC 17.1 — the UI tier, on the JVM.

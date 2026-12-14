@@ -6,6 +6,11 @@
     <string name="unified_diag_description">Registrer hendelser fra avspilling, hodesett og Android Auto. Tøm alle fjerner lagret diagnostikk og siste krasjrapport. Aktiv registrering fortsetter.</string>
     <string name="unified_diag_recording">Registrerer hendelser</string>
     <string name="unified_diag_stopped">Registrering stoppet</string>
+    <string name="unified_diag_start_before_drive">Start diagnostikk i denne appen før du tester. BookWave og Companion registrerer hver for seg.</string>
+    <string name="unified_diag_car_unknown">Status for biltilkobling er utilgjengelig</string>
+    <string name="unified_diag_car_disconnected">Bilen er frakoblet</string>
+    <string name="unified_diag_car_detected">Bil oppdaget. Venter på bekreftelse på tilkobling.</string>
+    <string name="unified_diag_car_connected">Biltilkobling bekreftet</string>
     <string name="unified_diag_start">Start diagnostikk</string>
     <string name="unified_diag_stop">Stopp diagnostikk</string>
     <string name="unified_diag_clear">Tøm alle</string>
