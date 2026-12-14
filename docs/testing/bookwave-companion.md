@@ -42,6 +42,15 @@ For a cold start, press Play once from Android Auto and confirm the car book sta
 keeps playing on the headset. The first Play can restore its held position once and then verify the
 car output. Repeated `RouteCheckpoint` writes and AudioTrack releases for that one Play fail the check.
 
+### Test a call with both outputs playing
+
+With BookWave set to **Pause on this output** in the headset and Companion set to **Pause** in the car,
+start both books before a call. End the call while both outputs are still connected. Check that
+each book returns to its previous output and that the headset can resume while the car book is
+already playing. The BookWave decisions should show `Pause:Call` followed by one resume decision.
+Repeat with a listener Pause on BookWave during the call and with the headset disconnected during
+the call. BookWave should stay paused in both cases.
+
 The permission-protected handshake serves the approved profile only and validates the caller's package and signer.
 Companion holds access tokens in memory. BookWave keeps the refresh token and owns token renewal. Each app keeps
 its own database and playback state. The in-car layout and media-button dispatch require a vehicle or DHU test.

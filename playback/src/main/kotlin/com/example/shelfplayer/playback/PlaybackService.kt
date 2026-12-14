@@ -309,6 +309,7 @@ class PlaybackService : MediaLibraryService() {
             ::playingFocusOutput,
             focusOutputEvidence::read,
             ::protectedFocusTransition,
+            { audioOutputs.positions.guard.currentProbe?.sameOutputResume == true },
             focusOutputEvidence::observe,
             { outcome, other ->
                 logger.info(
