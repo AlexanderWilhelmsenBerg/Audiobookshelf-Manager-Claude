@@ -113,6 +113,8 @@ The application must be **offline-first**. Room is the application’s canonical
 - BW-WIDGET-01 Home-screen Now Playing widget. Its full layout shows cover, title, author, series,
   a checkpoint progress bar with elapsed time, percentage and remaining time, and actions to open
   BookWave, control playback and open the sleep timer. Passcode-protected profiles show a generic widget.
+  Resizing keeps a play control for a visible book and adapts the artwork, metadata, progress and
+  secondary controls to the space provided by the launcher.
 - Wear OS companion.
 - Server backup administration.
 - Advanced administrator dashboards and listening statistics.
