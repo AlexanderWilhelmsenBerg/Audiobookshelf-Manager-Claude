@@ -8,7 +8,7 @@ BookWave can host the production web build of the public Loopbound repository as
 
 Home's overflow menu contains **Profiles**, **Downloads**, **Loopbound** and **Settings**. Opening Loopbound pushes an ordinary BookWave navigation destination. The audiobook `MediaLibraryService` remains the only playback owner, and BookWave's mini player stays above the navigation graph, so listening can continue while the game is open.
 
-The Loopbound page receives bottom padding from the same mini-player inset as the rest of BookWave. The Android `WebView` requests the full size of that remaining host slot explicitly: Loopbound uses a percentage-height web root, and the Android view bounds are also its touch/scroll hit area. The native Loopbound app bar is intentionally compact so the game keeps as much of the phone viewport as practical without reducing the back button below its normal 48 dp touch target. If a BookWave build does not contain a Loopbound bundle, the route remains valid and shows a clear "not included in this build" state rather than failing to load a WebView.
+BookWave reserves the system bar insets and the visible mini-player height before sizing the Loopbound viewport. The Android `WebView` fills the remaining host slot, which defines the game's touch and scroll area. The compact Loopbound app bar keeps the back button's 48 dp touch target. Without a game package, the same screen displays an empty state.
 
 ## Security boundary
 

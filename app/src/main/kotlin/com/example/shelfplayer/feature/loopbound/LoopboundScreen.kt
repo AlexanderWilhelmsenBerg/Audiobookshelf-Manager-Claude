@@ -102,20 +102,19 @@ internal fun LoopboundScreen(onNavigateUp: () -> Unit, modifier: Modifier = Modi
             )
         },
     ) { innerPadding ->
+        // The reported mini-player height excludes the navigation bar. The WebView has its own
+        // fixed viewport, so it needs both clearances before the game lays out its controls.
+        val contentModifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding)
+            .padding(bottom = playerInset)
         if (hasBundle) {
-            LoopboundWebView(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = innerPadding.calculateTopPadding(), bottom = playerInset),
-            )
+            LoopboundWebView(modifier = contentModifier)
         } else {
             ShelfEmptyState(
                 title = stringResource(R.string.loopbound_not_bundled_title),
                 body = stringResource(R.string.loopbound_not_bundled_body),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(bottom = playerInset),
+                modifier = contentModifier,
             )
         }
     }
