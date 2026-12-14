@@ -389,7 +389,9 @@ choice for a deleted branch fails before Gradle or signing starts.
 
 Both Forgejo APK variants use the protected BookWave signing identity described above, and the workflow
 verifies the certificate fingerprint from the completed APK before uploading it. The release run also
-uploads its R8 mapping.
+uploads its R8 mapping. Release assembly checks that Garmin Connect's three broadcast parcelables
+retain their original names. Include a cold launch on a phone with Garmin Connect and a paired watch
+when verifying a change to those keep rules or the Connect IQ SDK.
 
 The artefact is named from the version read back **out of the built APK**, not out of the build script.
 R-04 is why: a `versionName` that had not moved in nine builds made every field report name the wrong
