@@ -247,23 +247,7 @@ class DefaultAuthRepository @Inject constructor(
         }
 
         when (val renewed = gateway.auth.refresh(baseUrl, refreshToken)) {
-            is AppResult.Failure -> {
-                val error = renewed.error
-                if (error !is AppError.Authentication && error !is AppError.Authorization) {
-                    return@withContext renewed
-                }
-                // A rejected refresh credential cannot recover on a later outbox attempt or app
-                // restart. A forbidden account keeps its saved profile and its credentials.
-                if (error is AppError.Authentication) sessionTokens.clear(profileId)
-                logger.info(
-                    LogCategory.Auth,
-                    "Session renewal was refused",
-                    LogField.Identifier("profile", profileId.value),
-                    LogField.Public("errorCode", error.code),
-                )
-                markReauthenticationRequired(profileId, reason = "renewal refused")
-                AppResult.Success(SessionStatus.ReauthenticationRequired)
-            }
+            is AppResult.Failure -> handleRenewalFailure(profileId, renewed)
 
             is AppResult.Success -> {
                 // Re-resolved rather than reusing the cached origin: a renewal can follow a profile
@@ -302,6 +286,24 @@ class DefaultAuthRepository @Inject constructor(
                 AppResult.Success(SessionStatus.Active)
             }
         }
+    }
+
+    private suspend fun handleRenewalFailure(
+        profileId: ProfileId,
+        failure: AppResult.Failure,
+    ): AppResult<SessionStatus> {
+        val error = failure.error
+        if (error !is AppError.Authentication && error !is AppError.Authorization) return failure
+        // A rejected refresh credential cannot recover on a later outbox attempt or app restart.
+        if (error is AppError.Authentication) sessionTokens.clear(profileId)
+        logger.info(
+            LogCategory.Auth,
+            "Session renewal was refused",
+            LogField.Identifier("profile", profileId.value),
+            LogField.Public("errorCode", error.code),
+        )
+        markReauthenticationRequired(profileId, reason = "renewal refused")
+        return AppResult.Success(SessionStatus.ReauthenticationRequired)
     }
 
     /**
