@@ -12,11 +12,13 @@ import com.example.shelfplayer.core.model.ProfileRole
 import com.example.shelfplayer.core.model.Server
 import com.example.shelfplayer.core.model.ServerCandidate
 import com.example.shelfplayer.core.model.ServerId
+import com.example.shelfplayer.core.model.ServerStatus
 import com.example.shelfplayer.core.model.SyncState
 import com.example.shelfplayer.core.model.SyncStatus
 import com.example.shelfplayer.core.model.auth.AccountBookmark
 import com.example.shelfplayer.core.model.auth.AccountProgress
 import com.example.shelfplayer.core.model.auth.AccountState
+import com.example.shelfplayer.core.model.auth.LibraryAccess
 import com.example.shelfplayer.core.model.auth.SessionStatus
 import com.example.shelfplayer.core.model.library.Book
 import com.example.shelfplayer.core.model.library.BookMetadataEdit
@@ -82,6 +84,7 @@ class HomeViewModelTest {
 
     private val profiles = FakeProfiles()
     private val libraries = FakeLibraries()
+    private val account = NeverRenewingAuth()
 
     /**
      * PRODUCT_SPEC LIB-002 — a monitor the test drives, because "offline" is a state the UI has to be
@@ -121,7 +124,7 @@ class HomeViewModelTest {
         profileRepository = profiles,
         preferences = preferences,
         networkMonitor = networkMonitor,
-        syncAccount = SyncAccountUseCase(profiles, NeverRenewingAuth(), libraries, StubBookmarks()),
+        syncAccount = SyncAccountUseCase(profiles, account, libraries, StubBookmarks()),
         refreshLibrary = RefreshLibraryUseCase(profiles, libraries, NeverRenewingAuth()),
         bulkEditGenres = BulkEditGenresUseCase(
             profiles = profiles,
@@ -263,6 +266,54 @@ class HomeViewModelTest {
             viewModel.onVisible()
 
             assertEquals(1, libraries.refreshCount, "the initial sync must not be retried in a loop")
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `offline switches replace stale reachability and a new server response restores it`() = runTest {
+        val other = demoProfile.copy(id = ProfileId("other"), serverId = ServerId("other-server"))
+        val reachable = AppResult.Success(
+            AccountState(
+                userId = null,
+                username = "reader",
+                role = ProfileRole.Listener,
+                access = LibraryAccess(hasAllLibraryAccess = false, accessibleLibraryIds = emptyList()),
+            ),
+        )
+        account.permissions = { reachable }
+        profiles.setActive(demoProfile)
+        val viewModel = viewModel()
+
+        viewModel.uiState.test {
+            runCurrent()
+            viewModel.onVisible()
+            runCurrent()
+            assertEquals(ServerStatus.Reachable, viewModel.uiState.value.serverStatus)
+            profiles.setActive(other)
+            runCurrent()
+            viewModel.onVisible()
+            runCurrent()
+            assertEquals(ServerStatus.Reachable, viewModel.uiState.value.serverStatus)
+
+            account.permissions = { AppResult.Failure(AppError.Network()) }
+            profiles.setActive(demoProfile)
+            runCurrent()
+            assertEquals(ServerStatus.Unknown, viewModel.uiState.value.serverStatus)
+            viewModel.onVisible()
+            runCurrent()
+            assertEquals(ServerStatus.Unreachable, viewModel.uiState.value.serverStatus)
+            profiles.setActive(other)
+            runCurrent()
+            viewModel.onVisible()
+            runCurrent()
+            assertEquals(ServerStatus.Unreachable, viewModel.uiState.value.serverStatus)
+
+            account.permissions = { reachable }
+            viewModel.onVisible()
+            runCurrent()
+            assertEquals(ServerStatus.Reachable, viewModel.uiState.value.serverStatus)
+            assertEquals(2, libraries.refreshCount)
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -897,12 +948,14 @@ class HomeViewModelTest {
      * every refresh here a single call.
      */
     private class NeverRenewingAuth : AuthRepository {
+        var permissions: suspend (ProfileId) -> AppResult<AccountState> = { notUsed() }
+
         override suspend fun renewSession(profileId: ProfileId): AppResult<SessionStatus> =
             AppResult.Success(SessionStatus.ReauthenticationRequired)
 
         override suspend fun requireReauthentication(profileId: ProfileId): AppResult<Unit> = notUsed()
 
-        override suspend fun refreshPermissions(profileId: ProfileId): AppResult<AccountState> = notUsed()
+        override suspend fun refreshPermissions(profileId: ProfileId): AppResult<AccountState> = permissions(profileId)
 
         override suspend fun probeServer(serverUrl: String): AppResult<ServerCandidate> = notUsed()
 

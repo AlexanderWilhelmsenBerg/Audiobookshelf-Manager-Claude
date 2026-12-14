@@ -53,24 +53,20 @@ class RefreshLibraryUseCase @Inject constructor(
      * PRODUCT_SPEC AUTH-004 — exactly one renewal, and at most one retry after it.
      *
      * The bound is the requirement, not a heuristic: "the app never loops login requests". A renewal
-     * that succeeded earns one more attempt at the refresh; anything else returns the original `401`,
-     * by which point [AuthRepository.renewSession] has already marked the profile so the UI can ask for
-     * a password instead of retrying forever.
+     * that succeeded earns one more attempt at the refresh. A renewal that requires signing in
+     * returns the original `401`. A connection failure is surfaced so that the listener can retry
+     * once the server returns.
      *
      * The retry is *not* itself retried. If the second attempt also reports `401` — a token revoked
      * between the two calls, a server that renews and then rejects — that result is returned as it is.
      */
     private suspend fun renewAndRetry(profileId: ProfileId, original: AppResult.Failure): AppResult<Int> =
-        when (authRepository.renewSession(profileId).statusOrNull()) {
-            SessionStatus.Active -> libraryRepository.refresh(profileId)
+        when (val renewal = authRepository.renewSession(profileId)) {
+            is AppResult.Failure -> if (renewal.error is AppError.Validation) original else renewal
 
-            // A renewal that could not even be attempted — an unsaved profile — is reported as the
-            // original authentication failure, which is the one the caller can act on.
-            SessionStatus.ReauthenticationRequired, null -> original
+            is AppResult.Success -> when (renewal.value) {
+                SessionStatus.Active -> libraryRepository.refresh(profileId)
+                SessionStatus.ReauthenticationRequired -> original
+            }
         }
-
-    private fun AppResult<SessionStatus>.statusOrNull(): SessionStatus? = when (this) {
-        is AppResult.Success -> value
-        is AppResult.Failure -> null
-    }
 }

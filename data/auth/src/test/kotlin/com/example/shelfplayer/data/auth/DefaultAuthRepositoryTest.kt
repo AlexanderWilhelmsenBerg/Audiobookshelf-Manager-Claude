@@ -516,16 +516,23 @@ class DefaultAuthRepositoryTest {
     }
 
     @Test
-    fun `a network failure during refresh keeps the original credential`() = runTest {
+    fun `an unavailable server preserves the profile and allows renewal when it returns`() = runTest {
         val profile = successfulSignIn()
         val originalRefresh = tokens.refreshTokenFor(profile.id)
-        gateway.refreshResult = AppError.Network().asFailure()
-
-        repository.renewSession(profile.id)
 
         assertNotNull(originalRefresh)
-        assertEquals(originalRefresh, tokens.refreshTokenFor(profile.id))
-        assertEquals(1, gateway.refreshCalls.size)
+        for (error in listOf(AppError.Network(), AppError.Timeout(), AppError.Server(statusCode = 503))) {
+            gateway.refreshResult = error.asFailure()
+            assertEquals(error.asFailure(), repository.renewSession(profile.id))
+            assertFalse(assertNotNull(database.profileDao().findProfile(profile.id.value)).requiresReauthentication)
+            assertEquals(originalRefresh, tokens.refreshTokenFor(profile.id))
+            assertEquals("access-1", tokens.accessTokenFor(profile.id)?.value)
+        }
+
+        gateway.refreshResult =
+            AppResult.Success(FakeAuthGateway.session(accessToken = "access-2", refreshToken = "refresh-2"))
+        assertEquals(AppResult.Success(SessionStatus.Active), repository.renewSession(profile.id))
+        assertEquals("refresh-2", tokens.refreshTokenFor(profile.id)?.value)
     }
 
     @Test
