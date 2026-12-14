@@ -2,6 +2,7 @@ package com.example.shelfplayer.feature.settings
 
 import com.example.shelfplayer.core.common.log.LoggedEvent
 import com.example.shelfplayer.playback.AudioRouteLabState
+import com.example.shelfplayer.playback.CarConnectionStatus
 import com.example.shelfplayer.playback.OutputClassifierState
 import org.json.JSONArray
 import org.json.JSONObject
@@ -17,17 +18,20 @@ internal object UnifiedDiagnosticsJson {
         val events: List<LoggedEvent>,
         val previousCrash: String?,
         val pauseReviews: JSONArray = JSONArray(),
+        val app: DiagnosticApp = DiagnosticApp.BookWave,
+        val carConnection: CarConnectionStatus = CarConnectionStatus.Unknown,
     )
 
     fun build(build: String, environment: Environment, snapshot: Snapshot): String = JSONObject().apply {
         put("schema", "bookwave.diagnostics")
         put("schemaVersion", 2)
         put("generatedAtUtc", Instant.now().toString())
+        put("app", snapshot.app.id)
         put("build", build)
         put("androidApi", environment.androidApi)
         put("targetApi", environment.targetApi)
         put("recording", snapshot.recording)
-        put("current", current(snapshot.lab, snapshot.classifier))
+        put("current", current(snapshot))
         put("timeline", timeline(snapshot.lab.entries, snapshot.classifier.entries))
         put("firstIncident", timeline(snapshot.lab.stallIncident, emptyList()))
         put("pauseReviews", snapshot.pauseReviews)
@@ -40,13 +44,14 @@ internal object UnifiedDiagnosticsJson {
         )
     }.toString(2)
 
-    private fun current(lab: AudioRouteLabState, classifier: OutputClassifierState): JSONObject = JSONObject()
-        .put("track", lab.reportStatus)
-        .put("outputPolicy", lab.route)
-        .put("inputStatus", lab.inputStatus)
-        .put("inputs", JSONArray(lab.inputDevices))
-        .put("outputStatus", classifier.status)
-        .put("outputs", JSONArray(classifier.current))
+    private fun current(snapshot: Snapshot): JSONObject = JSONObject()
+        .put("track", snapshot.lab.reportStatus)
+        .put("outputPolicy", snapshot.lab.route)
+        .put("inputStatus", snapshot.lab.inputStatus)
+        .put("inputs", JSONArray(snapshot.lab.inputDevices))
+        .put("outputStatus", snapshot.classifier.status)
+        .put("outputs", JSONArray(snapshot.classifier.current))
+        .put("carConnection", snapshot.carConnection.name)
 
     private data class Row(val at: Instant, val source: String, val kind: String, val details: String) {
         fun json(): JSONObject = JSONObject()

@@ -3,6 +3,7 @@ package com.example.shelfplayer
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import com.example.shelfplayer.companion.CompanionLinkClient
 import com.example.shelfplayer.core.common.dispatcher.ApplicationScope
 import com.example.shelfplayer.core.common.log.LogCategory
 import com.example.shelfplayer.core.common.log.Logger
@@ -56,6 +57,8 @@ class ShelfPlayerApplication :
 
     @Inject
     lateinit var sessionRestorer: SessionRestorer
+
+    @Inject internal lateinit var companionLink: CompanionLinkClient
 
     @Inject
     @ApplicationScope
@@ -173,6 +176,7 @@ class ShelfPlayerApplication :
             crashReporter.capturePreviousExit()
         }
         applicationScope.launch {
+            if (BuildConfig.BOOKWAVE_COMPANION) companionLink.start()
             sessionRestorer.restoreActiveSession()
             // PRODUCT_SPEC ROUTE-003 / Issue #88 — a valid local remembered book stays authoritative. Only a
             // cache miss pays for the cheap account reconcile that can hydrate another-device/server progress.

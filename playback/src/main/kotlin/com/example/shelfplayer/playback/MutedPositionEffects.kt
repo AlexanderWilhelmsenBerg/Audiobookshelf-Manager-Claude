@@ -62,7 +62,9 @@ internal class MutedPositionEffects(private val outputs: AudioOutputRouter, priv
         fun onCheckpointSeek(targetMs: Long) = Unit
     }
 
-    private var compensation: HeadsetRouteGuard.Probe? = null
+    private data class CheckpointSeek(val player: ExoPlayer, val context: Context, val targetMs: Long)
+
+    private var pendingCheckpointSeek: CheckpointSeek? = null
 
     private data class HeadsetSample(
         val player: ExoPlayer,
@@ -74,7 +76,6 @@ internal class MutedPositionEffects(private val outputs: AudioOutputRouter, priv
 
     private var lastHeard: HeadsetSample? = null
     private var interrupted: HeadsetSample? = null
-    private var settlingPaused: HeadsetSample? = null
 
     /** Application-thread book position. An inventory entry or a preferred device alone is insufficient. */
     fun observeGuardedHeadset(now: Duration) {
@@ -140,13 +141,7 @@ internal class MutedPositionEffects(private val outputs: AudioOutputRouter, priv
         if (command !in setOf(PlaybackMovement.Play, PlaybackMovement.Pause, PlaybackMovement.Stop)) return
         val position = sample.checkpoint.position
         if (current.bookPosition() == position) return
-        settlingPaused = sample
-        try {
-            source.onCheckpointSeek(position.inWholeMilliseconds)
-            current.seekTo(position.inWholeMilliseconds)
-        } finally {
-            settlingPaused = null
-        }
+        seekToCheckpoint(current, position.inWholeMilliseconds)
     }
 
     fun install() = outputs.positions.bind(this)
@@ -254,6 +249,7 @@ internal class MutedPositionEffects(private val outputs: AudioOutputRouter, priv
 
     /** Restore before command invalidation, but release silence only after a real Pause/Stop. */
     override fun before(command: PlaybackMovement): (() -> Unit)? {
+        if (command == PlaybackMovement.Seek) pendingCheckpointSeek = null
         val stamp = source.context()
         val current = source.player() ?: return {}
         val selection = outputs.positions.intent.selection
@@ -324,22 +320,11 @@ internal class MutedPositionEffects(private val outputs: AudioOutputRouter, priv
     }
 
     /** A genuine adopted seek or auto-rewind intentionally changes the held point. */
-    fun onSeek(current: ExoPlayer): Boolean {
+    fun onSeek(current: ExoPlayer, positionMs: Long): Boolean {
         forgetHeadsetPosition()
-        val settling = settlingPaused
-        if (settling != null && validSample(settling, current) &&
-            current.bookPosition() == settling.checkpoint.position
-        ) {
-            return true
-        }
-        val correcting = compensation
-        val held = correcting?.positionCheckpoint
-        if (correcting?.player === current && held != null && source.context() == Context(
-                held.controllerCommandGeneration,
-                held.mediaItemGeneration,
-                held.profileGeneration,
-            )
-        ) {
+        val seek = pendingCheckpointSeek
+        pendingCheckpointSeek = null
+        if (seek?.player === current && seek.context == source.context() && seek.targetMs == positionMs) {
             return true
         }
         val old = checkpoint(current) ?: return false
@@ -355,6 +340,7 @@ internal class MutedPositionEffects(private val outputs: AudioOutputRouter, priv
     }
 
     fun retireForItemTransition() {
+        pendingCheckpointSeek = null
         forgetHeadsetPosition()
         val current = source.player() ?: return
         val probe = outputs.positions.guard.currentProbe?.takeIf { it.player === current } ?: return
@@ -371,18 +357,24 @@ internal class MutedPositionEffects(private val outputs: AudioOutputRouter, priv
         if (!authorized(probe, held)) return false
         val advance = probe.player.bookPosition() - target
         if (advance == Duration.ZERO) return true
-        val previous = compensation
         probe.requiresPlaybackBarrier = true
-        compensation = probe
-        try {
-            val targetMs = target.inWholeMilliseconds.coerceAtLeast(0L)
-            source.onCheckpointSeek(targetMs)
-            probe.player.seekTo(targetMs)
-        } finally {
-            compensation = previous
-        }
+        seekToCheckpoint(probe.player, target.inWholeMilliseconds.coerceAtLeast(0L))
         source.onCompensated(advance)
         return authorized(probe, held)
+    }
+
+    private fun seekToCheckpoint(player: ExoPlayer, targetMs: Long) {
+        // Media3 can queue the seek discontinuity until the current listener callback returns.
+        val seek = CheckpointSeek(player, source.context(), targetMs)
+        pendingCheckpointSeek = seek
+        var sent = false
+        try {
+            source.onCheckpointSeek(targetMs)
+            player.seekTo(targetMs)
+            sent = true
+        } finally {
+            if (!sent && pendingCheckpointSeek === seek) pendingCheckpointSeek = null
+        }
     }
 
     override fun restoreCurrent(probe: HeadsetRouteGuard.Probe): Boolean =

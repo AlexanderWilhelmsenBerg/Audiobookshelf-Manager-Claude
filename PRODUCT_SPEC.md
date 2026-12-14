@@ -113,6 +113,8 @@ The application must be **offline-first**. Room is the application’s canonical
 - BW-WIDGET-01 Home-screen Now Playing widget. Its full layout shows cover, title, author, series,
   a checkpoint progress bar with elapsed time, percentage and remaining time, and actions to open
   BookWave, control playback and open the sleep timer. Passcode-protected profiles show a generic widget.
+  Resizing keeps a play control for a visible book and adapts the artwork, metadata, progress and
+  secondary controls to the space provided by the launcher.
 - Wear OS companion.
 - Server backup administration.
 - Advanced administrator dashboards and listening statistics.
@@ -280,6 +282,9 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 **Acceptance criteria**
 - Each profile has a stable local ID independent of username.
 - Tokens, permissions, library selection, playback state, settings overrides, and downloads are namespaced by profile.
+- BookWave Companion uses the same Android app code with a separate application ID and car launcher icon.
+  Setup is an explicit import of one Child mode listener profile from a trusted BookWave installation.
+  The linked app relies on BookWave for authentication and revocation while owning its own player and progress.
 - Removing one profile does not remove another profile’s data.
 - The profile switcher shows server name, username, role, and optional avatar/color.
 - The active profile persists across app restart.
@@ -451,7 +456,10 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - **Pause on this output** requests focus on explicit Play. Competing audio predicted on the same measured
   output pauses the book. For temporary loss, resume after Android returns focus and the interruption clears.
   After permanent loss with an observed same-output competitor, request focus once after playback becomes
-  quiet. Calls yield and can resume after a temporary loss ends and Android returns focus. Every continuation
+  quiet. Calls yield. If a call interrupts verified playback and Android does not return focus, the
+  observed call end can authorize one continuation. On a quiet output, request focus once. When the
+  existing output policy observes media on a different output, verify the held route while muted and
+  continue alongside that player without taking its focus. Every continuation
   requires the original output to remain available and the playing track to confirm it before unmuting.
   Listener Pause, Stop, seek, a new book or profile, and an output change cancel pending continuation.
   A different output or a recognized car or headset arrival alone can leave the book playing. If a
@@ -485,6 +493,8 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
   automatic audible recovery. Connecting a car does not select a new BookWave destination.
   Pause-time progress and the muted same-headset return share the position. A stale
   observation or a different command, book, profile, player or selected route cannot supply it.
+  A delayed callback for the player's own position restore acknowledges that seek. The original
+  position stays held until the replacement output is verified.
   A debug comparison can independently block capture of BookWave audio and request a 250 ms PCM
   buffer for a paused headset test. For a disconnect comparison, offer 500 ms and 1,000 ms PCM
   targets with normal capture and automatic headset take-back off. A separate connection comparison
@@ -1704,6 +1714,8 @@ Never show stack traces in ordinary UI.
   and the saved crash report, and awaits stored trace deletion before export. An active capture continues.
   Clearing must not erase listening progress, history or library data, or
   cause an already-handled historical Android crash to reappear on restart.
+- Playback diagnostics shows car connection evidence separately from recording status and audio output.
+  JSON identifies which app recorded it, and Companion exports use a distinct filename.
 - Playback and Android Auto diagnostics offer a choice of all events, the first minutes or the last
   minutes before saving, copying or sharing JSON. A timed export uses the earliest or latest timestamp
   among the chosen events, includes only that window, and leaves the recorded history intact.

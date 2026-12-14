@@ -7,6 +7,8 @@ import android.os.Build
 import com.example.shelfplayer.core.common.time.AppClock
 import com.example.shelfplayer.core.model.playback.CarReadiness
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
@@ -26,6 +28,9 @@ fun interface CarReadinessReader {
     fun read(): CarReadiness
 }
 
+/** Connection evidence for presentation, independent of where audio is routed. */
+enum class CarConnectionStatus { Unknown, Disconnected, ControllerBound, Connected }
+
 /**
  * When a car last connected, shared between the service that sees it and the screen that reports it.
  *
@@ -41,6 +46,12 @@ class CarConnections @Inject constructor(private val clock: AppClock) {
     private var last: Instant? = null
 
     private val bound = AtomicInteger()
+    private val mutableStatus = MutableStateFlow(CarConnectionStatus.Unknown)
+    val status = mutableStatus.asStateFlow()
+
+    internal fun publishStatus(status: CarConnectionStatus) {
+        mutableStatus.value = status
+    }
 
     /** Called from the media session's connect callback, which is any thread Media3 chooses. */
     fun onConnected() {

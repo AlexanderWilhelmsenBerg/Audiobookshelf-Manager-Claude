@@ -62,6 +62,7 @@ class DefaultAuthRepository @Inject constructor(
 ) : AuthRepository {
 
     override suspend fun probeServer(serverUrl: String): AppResult<ServerCandidate> = withContext(ioDispatcher) {
+        if (sessionTokens.linkedCredentials != null) return@withContext importRequired()
         urlNormalizer.normalize(serverUrl).flatMap { normalized ->
             gateway.auth.probe(normalized.value).flatMap { probe ->
                 rejectionFor(probe.isAudiobookshelf, probe.isInitialized)?.asFailure()
@@ -98,8 +99,12 @@ class DefaultAuthRepository @Inject constructor(
         else -> null
     }
 
+    private fun <T> importRequired(): AppResult<T> =
+        AppError.Security(summary = "Import a profile from BookWave to use this app.").asFailure()
+
     override suspend fun signIn(serverUrl: String, username: String, password: String): AppResult<Profile> =
         withContext(ioDispatcher) {
+            if (sessionTokens.linkedCredentials != null) return@withContext importRequired()
             urlNormalizer.normalize(serverUrl).flatMap { normalized ->
                 gateway.auth.signIn(normalized.value, username, password).flatMap { session ->
                     // Reached only for an accepted credential, so nothing below can leave a profile
@@ -229,6 +234,7 @@ class DefaultAuthRepository @Inject constructor(
      * later, on a device, in a way that looks like a random sign-out.
      */
     override suspend fun renewSession(profileId: ProfileId): AppResult<SessionStatus> = withContext(ioDispatcher) {
+        sessionTokens.linkedCredentials?.let { return@withContext it.renew(profileId) }
         val baseUrl = serverBaseUrlFor(profileId)
             ?: return@withContext AppError.Validation(
                 summary = "That profile is no longer saved on this device.",
@@ -385,6 +391,7 @@ class DefaultAuthRepository @Inject constructor(
     }
 
     override suspend fun signOut(profileId: ProfileId): AppResult<Unit> = withContext(ioDispatcher) {
+        if (sessionTokens.linkedCredentials != null) return@withContext importRequired()
         // Told to the server first, while the credential still exists to authenticate the request. A
         // failure is logged and ignored: the local session goes either way, because a user who asked to
         // sign out must not stay signed in because their server was unreachable.

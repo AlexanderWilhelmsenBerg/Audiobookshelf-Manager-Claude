@@ -283,7 +283,7 @@ class MutedPositionMedia3IntegrationTest {
                         ) {
                             seekReasons += reason
                             seekCallbacksDuringSeekTo += insideSeekTo
-                            compensationSeekResults += effects.onSeek(player)
+                            compensationSeekResults += effects.onSeek(player, newPosition.positionMs)
                             snapshot("seek reason=$reason compensation=${compensationSeekResults.last()}")
                         }
                     }

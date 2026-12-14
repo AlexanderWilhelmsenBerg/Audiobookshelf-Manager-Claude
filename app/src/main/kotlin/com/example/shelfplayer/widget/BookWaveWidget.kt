@@ -2,12 +2,13 @@ package com.example.shelfplayer.widget
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.ColorFilter
@@ -25,6 +26,7 @@ import androidx.glance.appwidget.LinearProgressIndicator
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.appWidgetBackground
+import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.layout.Alignment
@@ -55,20 +57,17 @@ import javax.inject.Inject
 import kotlin.time.Duration
 
 internal class BookWaveWidget : GlanceAppWidget() {
-    override val sizeMode = SizeMode.Responsive(setOf(CompactWidgetSize, FullWidgetSize, TallWidgetSize))
+    override val sizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val data = EntryPointAccessors.fromApplication(context, WidgetEntryPoint::class.java).widgetPlayback()
+        val fontScale = context.resources.configuration.fontScale
         provideContent {
             val state by data.state.collectAsState()
-            GlanceTheme { WidgetContent(state) }
+            GlanceTheme { WidgetContent(state, fontScale) }
         }
     }
 }
-
-private val CompactWidgetSize = DpSize(120.dp, 48.dp)
-private val FullWidgetSize = DpSize(190.dp, 140.dp)
-private val TallWidgetSize = DpSize(190.dp, 176.dp)
 
 @AndroidEntryPoint
 internal class BookWaveWidgetReceiver : GlanceAppWidgetReceiver() {
@@ -94,83 +93,176 @@ internal interface WidgetEntryPoint {
 }
 
 @Composable
-private fun WidgetContent(state: WidgetPlayback) {
+private fun WidgetContent(state: WidgetPlayback, fontScale: Float) {
     val context = LocalContext.current
     val size = LocalSize.current
-    val full = size.width >= FullWidgetSize.width && size.height >= FullWidgetSize.height
-    val book = state as? WidgetPlayback.BookCard
     val openApp = Intent(context, MainActivity::class.java)
-    val modifier = GlanceModifier.fillMaxSize().appWidgetBackground().background(GlanceTheme.colors.surface)
-    if (book != null && full) {
-        FullBookWidget(book, openApp, modifier)
+    val background = GlanceModifier.fillMaxSize()
+        .appWidgetBackground()
+        .background(GlanceTheme.colors.surface)
+    val modifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        background.cornerRadius(android.R.dimen.system_app_widget_background_radius)
     } else {
-        CompactBookWidget(state, openApp, modifier)
+        background
+    }
+    if (state !is WidgetPlayback.BookCard) {
+        QuietWidget(state == WidgetPlayback.Private, openApp, modifier)
+        return
+    }
+    val openBook = SystemActionIntents.trusted(context, Command.OpenCurrentBook, state.profileId)
+    val extraTextSpace = widgetExtraTextSpace(fontScale)
+    when (widgetLayout(size, fontScale)) {
+        WidgetLayout.Strip -> HorizontalBookWidget(state, openBook, modifier, compact = true)
+        WidgetLayout.Landscape -> HorizontalBookWidget(state, openBook, modifier, compact = false)
+        WidgetLayout.Portrait -> PortraitBookWidget(state, openBook, modifier, size.height - extraTextSpace)
+        WidgetLayout.Card -> FullBookWidget(state, openBook, openApp, modifier, size.height - extraTextSpace)
     }
 }
 
 @Composable
-private fun FullBookWidget(book: WidgetPlayback.BookCard, openApp: Intent, modifier: GlanceModifier) {
-    val context = LocalContext.current
-    val tall = LocalSize.current.height >= TallWidgetSize.height
-    val openBook = SystemActionIntents.trusted(context, Command.OpenCurrentBook, book.profileId)
-    Column(modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun FullBookWidget(
+    book: WidgetPlayback.BookCard,
+    openBook: Intent,
+    openApp: Intent,
+    modifier: GlanceModifier,
+    contentHeight: Dp,
+) {
+    val roomy = contentHeight >= 188.dp
+    val coverSize = if (roomy) minOf(LocalSize.current.width / 3, contentHeight - 116.dp, 100.dp) else 48.dp
+    Column(
+        modifier.padding(horizontal = if (roomy) 14.dp else 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Row(
             modifier = GlanceModifier.fillMaxWidth().clickable(actionStartActivity(openBook)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Image(
-                provider = book.cover?.let(::ImageProvider) ?: ImageProvider(R.mipmap.ic_launcher),
-                contentDescription = null,
-                modifier = GlanceModifier.size(if (tall) 64.dp else 48.dp),
-            )
-            Spacer(GlanceModifier.width(8.dp))
+            WidgetCover(book, coverSize)
+            Spacer(GlanceModifier.width(10.dp))
             Column(GlanceModifier.defaultWeight()) {
-                WidgetTitle(book.title, maxLines = if (tall) 2 else 1)
+                WidgetTitle(book.title, maxLines = if (roomy) 2 else 1, large = roomy)
                 book.author?.let { WidgetByline(it) }
                 book.series?.let { WidgetByline(it) }
             }
         }
         book.progress?.let {
-            Spacer(GlanceModifier.height(if (tall) 10.dp else 4.dp))
-            BookProgress(it)
+            Spacer(GlanceModifier.height(if (roomy) 8.dp else 6.dp))
+            BookProgress(it, labelled = true, showTimes = true)
         }
-        Spacer(GlanceModifier.height(if (tall) 6.dp else 2.dp))
+        Spacer(GlanceModifier.height(4.dp))
         Row(modifier = GlanceModifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             WidgetIcon(R.drawable.ic_widget_open, R.string.widget_open_app, openApp)
-            Spacer(GlanceModifier.width(12.dp))
+            Spacer(GlanceModifier.width(8.dp))
             WidgetTransport(book)
-            Spacer(GlanceModifier.width(12.dp))
-            val timer = WidgetSleepTimerActivity.intent(context, book.profileId)
-            WidgetIcon(R.drawable.ic_widget_sleep, R.string.sleep_timer_title, timer)
+            Spacer(GlanceModifier.width(8.dp))
+            WidgetSleep(book)
         }
     }
 }
 
 @Composable
-private fun CompactBookWidget(state: WidgetPlayback, openApp: Intent, modifier: GlanceModifier) {
-    val context = LocalContext.current
-    val book = state as? WidgetPlayback.BookCard
-    val open = book?.let { SystemActionIntents.trusted(context, Command.OpenCurrentBook, it.profileId) } ?: openApp
-    val title = when (state) {
-        WidgetPlayback.Private -> context.getString(R.string.widget_private)
-        WidgetPlayback.Empty -> context.getString(R.string.widget_no_book)
-        is WidgetPlayback.BookCard -> state.title
-    }
-    Row(
-        modifier = modifier.padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        WidgetTitle(title, GlanceModifier.defaultWeight().clickable(actionStartActivity(open)))
-        if (book != null) WidgetTransport(book)
+private fun HorizontalBookWidget(
+    book: WidgetPlayback.BookCard,
+    openBook: Intent,
+    modifier: GlanceModifier,
+    compact: Boolean,
+) {
+    val size = LocalSize.current
+    Column(modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = GlanceModifier.defaultWeight().clickable(actionStartActivity(openBook)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!compact || size.width >= 176.dp) {
+                    WidgetCover(book, if (compact) 32.dp else 44.dp)
+                    Spacer(GlanceModifier.width(8.dp))
+                }
+                Column(GlanceModifier.defaultWeight()) {
+                    WidgetTitle(book.title)
+                    if (!compact) (book.author ?: book.series)?.let { WidgetByline(it) }
+                }
+            }
+            Spacer(GlanceModifier.width(4.dp))
+            WidgetTransport(book)
+            if (!compact && size.width >= 264.dp) WidgetSleep(book)
+        }
+        if (size.height >= 64.dp) {
+            book.progress?.let {
+                Spacer(GlanceModifier.height(4.dp))
+                BookProgress(it, labelled = !compact, showTimes = size.width >= 190.dp)
+            }
+        }
     }
 }
 
 @Composable
-private fun WidgetTitle(title: String, modifier: GlanceModifier = GlanceModifier, maxLines: Int = 1) = Text(
+private fun PortraitBookWidget(
+    book: WidgetPlayback.BookCard,
+    openBook: Intent,
+    modifier: GlanceModifier,
+    contentHeight: Dp,
+) {
+    val size = LocalSize.current
+    Column(modifier.padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(
+            modifier = GlanceModifier.fillMaxWidth().clickable(actionStartActivity(openBook)),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            WidgetCover(book, (contentHeight - 132.dp).coerceIn(32.dp, 76.dp))
+            Spacer(GlanceModifier.height(4.dp))
+            WidgetTitle(book.title, maxLines = if (contentHeight >= 186.dp) 2 else 1, alignment = TextAlign.Center)
+            if (contentHeight >= 224.dp) (book.author ?: book.series)?.let { WidgetByline(it) }
+        }
+        book.progress?.let {
+            Spacer(GlanceModifier.height(6.dp))
+            BookProgress(it, labelled = contentHeight >= 176.dp, showTimes = size.width >= 172.dp)
+        }
+        Spacer(GlanceModifier.height(4.dp))
+        Row(modifier = GlanceModifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            WidgetTransport(book)
+            WidgetSleep(book)
+        }
+    }
+}
+
+@Composable
+private fun QuietWidget(privateProfile: Boolean, openApp: Intent, modifier: GlanceModifier) {
+    val label = if (privateProfile) R.string.widget_private else R.string.widget_no_book
+    Row(
+        modifier = modifier.clickable(actionStartActivity(openApp)).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (LocalSize.current.width >= 172.dp) {
+            WidgetCover(null, 32.dp)
+            Spacer(GlanceModifier.width(8.dp))
+        }
+        WidgetTitle(LocalContext.current.getString(label), maxLines = 2)
+    }
+}
+
+@Composable
+private fun WidgetCover(book: WidgetPlayback.BookCard?, size: Dp) = Image(
+    provider = book?.cover?.let(::ImageProvider) ?: ImageProvider(R.mipmap.ic_launcher),
+    contentDescription = null,
+    modifier = GlanceModifier.size(size).cornerRadius(8.dp),
+)
+
+@Composable
+private fun WidgetTitle(
+    title: String,
+    maxLines: Int = 1,
+    large: Boolean = false,
+    alignment: TextAlign = TextAlign.Start,
+) = Text(
     title,
-    modifier = modifier,
     maxLines = maxLines,
-    style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium),
+    style = TextStyle(
+        color = GlanceTheme.colors.onSurface,
+        fontSize = if (large) 17.sp else 14.sp,
+        fontWeight = FontWeight.Bold,
+        textAlign = alignment,
+    ),
 )
 
 @Composable
@@ -181,30 +273,40 @@ private fun WidgetByline(text: String) = Text(
 )
 
 @Composable
-private fun BookProgress(progress: SystemBookProgress) {
+private fun BookProgress(progress: SystemBookProgress, labelled: Boolean, showTimes: Boolean) {
     val context = LocalContext.current
-    val elapsed = context.widgetClock(progress.elapsed)
-    val percent = context.getString(R.string.shelf_progress_percent, progress.percent)
-    val remaining = context.getString(R.string.player_remaining, context.widgetClock(progress.remaining))
     LinearProgressIndicator(
         progress.fraction,
-        modifier = GlanceModifier.fillMaxWidth().height(4.dp),
+        modifier = GlanceModifier.fillMaxWidth().height(4.dp).cornerRadius(2.dp),
         color = GlanceTheme.colors.primary,
         backgroundColor = GlanceTheme.colors.surfaceVariant,
     )
-    Row(modifier = GlanceModifier.fillMaxWidth()) {
-        ProgressLabel(elapsed, TextAlign.Start, GlanceModifier.defaultWeight())
-        ProgressLabel(percent, TextAlign.Center, GlanceModifier.defaultWeight())
-        ProgressLabel(remaining, TextAlign.End, GlanceModifier.defaultWeight())
+    if (labelled) {
+        Spacer(GlanceModifier.height(2.dp))
+        Row(modifier = GlanceModifier.fillMaxWidth()) {
+            if (showTimes) {
+                ProgressLabel(context.widgetClock(progress.elapsed), TextAlign.Start, GlanceModifier.defaultWeight())
+            }
+            val percent = context.getString(R.string.shelf_progress_percent, progress.percent)
+            ProgressLabel(percent, TextAlign.Center, GlanceModifier.defaultWeight(), accent = true)
+            if (showTimes) {
+                val remaining = context.getString(R.string.player_remaining, context.widgetClock(progress.remaining))
+                ProgressLabel(remaining, TextAlign.End, GlanceModifier.defaultWeight())
+            }
+        }
     }
 }
 
 @Composable
-private fun ProgressLabel(text: String, alignment: TextAlign, modifier: GlanceModifier) = Text(
+private fun ProgressLabel(text: String, alignment: TextAlign, modifier: GlanceModifier, accent: Boolean = false) = Text(
     text,
     modifier = modifier,
     maxLines = 1,
-    style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 12.sp, textAlign = alignment),
+    style = TextStyle(
+        color = if (accent) GlanceTheme.colors.primary else GlanceTheme.colors.onSurfaceVariant,
+        fontSize = 11.sp,
+        textAlign = alignment,
+    ),
 )
 
 private fun Context.widgetClock(duration: Duration): String = duration.toComponents { hours, minutes, seconds, _ ->
@@ -221,15 +323,23 @@ private fun WidgetTransport(book: WidgetPlayback.BookCard) {
     val command = if (book.isPlaying) Command.Pause else Command.Play
     val label = if (book.isPlaying) R.string.widget_pause else R.string.player_play
     val icon = if (book.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
-    WidgetIcon(icon, label, SystemActionIntents.trusted(context, command, book.profileId))
+    WidgetIcon(icon, label, SystemActionIntents.trusted(context, command, book.profileId), primary = true)
 }
 
 @Composable
-private fun WidgetIcon(@DrawableRes icon: Int, @StringRes label: Int, intent: Intent) {
+private fun WidgetSleep(book: WidgetPlayback.BookCard) {
+    val timer = WidgetSleepTimerActivity.intent(LocalContext.current, book.profileId)
+    WidgetIcon(R.drawable.ic_widget_sleep, R.string.sleep_timer_title, timer)
+}
+
+@Composable
+private fun WidgetIcon(@DrawableRes icon: Int, @StringRes label: Int, intent: Intent, primary: Boolean = false) {
+    val colors = GlanceTheme.colors
+    val surface = if (primary) GlanceModifier.background(colors.primary).cornerRadius(16.dp) else GlanceModifier
     Image(
         provider = ImageProvider(icon),
         contentDescription = LocalContext.current.getString(label),
-        modifier = GlanceModifier.size(48.dp).padding(12.dp).clickable(actionStartActivity(intent)),
-        colorFilter = ColorFilter.tint(GlanceTheme.colors.primary),
+        modifier = GlanceModifier.size(48.dp).then(surface).padding(12.dp).clickable(actionStartActivity(intent)),
+        colorFilter = ColorFilter.tint(if (primary) colors.onPrimary else colors.onSurfaceVariant),
     )
 }
