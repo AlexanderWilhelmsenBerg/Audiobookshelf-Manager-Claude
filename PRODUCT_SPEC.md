@@ -311,6 +311,8 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
   refused refresh token marks the profile as requiring reauthentication.
 - A refresh exchange rejected with `401` retires that profile's saved credentials. Later requests and
   app restarts keep the profile and local progress available while requesting a fresh sign-in.
+- A transport failure or unavailable server during renewal preserves the saved session. Cached profiles
+  remain switchable and the next successful contact can renew the session without a password.
 - Background playback session sync, close, and offline outbox upload use the same bounded renewal path.
   They remain bound to the profile captured by the durable session row or drain, including across a profile
   switch; failed requests keep their outbox rows and unsynced progress until the server accepts the position.
@@ -349,6 +351,8 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - Empty, loading, error, and offline states are distinct.
   - The Home header names the selected library or All libraries and identifies the signed-in role and account.
     Its status dot distinguishes a reachable server, an active connection attempt, and an unreachable server.
+    It uses REST account checks and refresh results for the active profile. Cached library success and
+    an earlier profile's connection status cannot make the dot green.
     Pull-to-refresh and automatic sync remain available from Home.
 - Standard Home shelf cards expose separate details and labelled play/resume actions.
 - Tapping a Child mode book cover starts or resumes the book. Long pressing opens its details.

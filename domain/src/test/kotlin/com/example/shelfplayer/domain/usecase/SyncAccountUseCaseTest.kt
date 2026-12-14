@@ -65,6 +65,16 @@ class SyncAccountUseCaseTest {
         assertTrue(libraries.progressWritten.isEmpty())
     }
 
+    @Test
+    fun `an unavailable renewal replaces the expired bearer error`() = runTest {
+        val unavailable = AppResult.Failure(AppError.Timeout())
+        val renewingAuth = FakeAuthRepository(renewal = unavailable)
+        renewingAuth.willFailToRefreshPermissions(AppError.Authentication())
+
+        assertEquals(unavailable, SyncAccountUseCase(profiles, renewingAuth, libraries, bookmarks)(TEST_PROFILE))
+        assertTrue(libraries.progressWritten.isEmpty())
+    }
+
     /**
      * PRODUCT_SPEC 5.2 — no active profile is nothing to do, not an error.
      *

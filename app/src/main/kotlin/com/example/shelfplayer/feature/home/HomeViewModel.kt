@@ -9,7 +9,6 @@ import com.example.shelfplayer.core.model.LibraryId
 import com.example.shelfplayer.core.model.Profile
 import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.ServerStatus
-import com.example.shelfplayer.core.model.SyncState
 import com.example.shelfplayer.core.model.SyncStatus
 import com.example.shelfplayer.core.model.library.Book
 import com.example.shelfplayer.core.model.library.Library
@@ -34,6 +33,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -79,6 +79,7 @@ class HomeViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val refreshState = MutableStateFlow(RefreshState())
+    private var accountCheckJob: Job? = null
     private val controls = MutableStateFlow(HomeControls())
     private val genreEditState = MutableStateFlow<GenreEditUiState>(GenreEditUiState.Hidden)
     private var genreEditJob: Job? = null
@@ -258,10 +259,11 @@ class HomeViewModel @Inject constructor(
         observeSyncState(),
         attempt,
         view,
-    ) { (profile, childMode), rows, syncState, (refresh, isOnline, genreEdit), current ->
+    ) { (profile, childMode), rows, syncState, attempt, current ->
         val loaded = rows[current.controls.axis]
+        val refresh = attempt.refresh
         HomeUiState(
-            isOffline = !isOnline,
+            isOffline = !attempt.isOnline,
             profile = profile,
             childMode = childMode,
             // The visible axis's rows come out of the same map the pages read, so the state cannot be
@@ -305,8 +307,8 @@ class HomeViewModel @Inject constructor(
             // A live error from the user's own refresh wins: it is the newer fact, and it is the one they
             // are waiting for an answer to.
             error = refresh.lastError ?: syncState?.lastError,
-            serverStatus = serverStatusOf(isOnline, refresh, syncState),
-            genreEdit = genreEdit,
+            serverStatus = serverStatusOf(attempt.isOnline, profile?.id, refresh.serverCheck),
+            genreEdit = attempt.genreEdit,
             // PRODUCT_SPEC LIB-001 — "the home screen can render partial cached content while sync
             // continues", and sync status is "visible but non-blocking".
             //
@@ -377,6 +379,9 @@ class HomeViewModel @Inject constructor(
                 .map { it?.id }
                 .distinctUntilChanged()
                 .collect { activeProfileId ->
+                    refreshState.update { state ->
+                        state.copy(serverCheck = state.serverCheck?.takeIf { it.profileId == activeProfileId })
+                    }
                     val requestedProfileId = genreEditState.value.requestOrNull()?.profileId
                     if (requestedProfileId != null && requestedProfileId != activeProfileId) {
                         // Cancellation is required in addition to hiding the dialog. Without it, a fast
@@ -426,23 +431,31 @@ class HomeViewModel @Inject constructor(
         // whether the account is still enabled. It is not bounded by `syncAttemptedFor` because it is
         // not the expensive one: the library sweep below is 491 requests, this is one, and the whole
         // reason it exists is so that coming back to the app does not have to cost the former.
-        viewModelScope.launch { syncAccount(profileId) }
-
-        if (profileId in syncAttemptedFor || state.isRefreshing) return
-        syncAttemptedFor += profileId
-        refresh()
+        if (profileId !in syncAttemptedFor && !state.isRefreshing) {
+            syncAttemptedFor += profileId
+            refresh()
+        }
+        accountCheckJob?.cancel()
+        val check = ServerCheck(profileId)
+        refreshState.update { it.copy(serverCheck = check) }
+        accountCheckJob = viewModelScope.launch {
+            val result = syncAccount(profileId)
+            ensureActive()
+            refreshState.update { it.withServerResult(check, result) }
+        }
     }
 
     fun refresh() {
         if (refreshState.value.inFlight) return
-        refreshState.update { it.copy(inFlight = true) }
+        val check = uiState.value.profile?.id?.let { ServerCheck(it) }
+        refreshState.update { it.copy(inFlight = true, serverCheck = check) }
         viewModelScope.launch {
             val result = refreshLibrary()
+            ensureActive()
             refreshState.update {
-                it.copy(
+                it.withServerResult(check, result).copy(
                     inFlight = false,
                     lastError = (result as? AppResult.Failure)?.error,
-                    lastAttemptSucceeded = result is AppResult.Success,
                 )
             }
         }
@@ -602,9 +615,12 @@ class HomeViewModel @Inject constructor(
     private data class RefreshState(
         val inFlight: Boolean = false,
         val lastError: AppError? = null,
-        /** Distinct from `lastError == null`, which is also true before anything has been attempted. */
-        val lastAttemptSucceeded: Boolean = false,
-    )
+        val serverCheck: ServerCheck? = null,
+    ) {
+        // An older request can finish after a newer check began or the profile changed.
+        fun withServerResult(check: ServerCheck?, result: AppResult<Int>): RefreshState =
+            if (check != null && serverCheck === check) copy(serverCheck = check.completedWith(result)) else this
+    }
 
     /** The in-memory controls alongside the persisted order and default library, resolved together. */
     private data class ShelfView(val controls: HomeControls, val order: BookSortOrder, val library: Library?)
@@ -660,45 +676,33 @@ class HomeViewModel @Inject constructor(
     /** The non-catalogue inputs transported together into the five-source home-state combine. */
     private data class Attempt(val refresh: RefreshState, val isOnline: Boolean, val genreEdit: GenreEditUiState)
 
-    /**
-     * PRODUCT_SPEC LIB-002 / SYNC-001 — the reachability indicator, inferred from calls already made.
-     *
-     * There is deliberately no separate ping. A dedicated probe would answer a slightly different
-     * question than the one the user cares about — "does the health endpoint respond" rather than "is my
-     * library working" — and would cost a request per interval to do it. The outcome of the sync the app
-     * just performed is both free and more truthful.
-     *
-     * Offline outranks everything: with no network there is nothing to say about the server, and showing
-     * it as unreachable would blame the wrong thing. An active refresh is the connection attempt.
-     */
-    private fun serverStatusOf(isOnline: Boolean, refresh: RefreshState, syncState: SyncState?): ServerStatus = when {
-        !isOnline -> ServerStatus.Unknown
+    private class ServerCheck(val profileId: ProfileId, val status: ServerStatus = ServerStatus.Connecting) {
+        fun completedWith(result: AppResult<Int>): ServerCheck {
+            val observed = when (val error = (result as? AppResult.Failure)?.error) {
+                null, is AppError.Authorization -> ServerStatus.Reachable
 
-        refresh.inFlight -> ServerStatus.Connecting
+                is AppError.Network, is AppError.Timeout, is AppError.Security -> ServerStatus.Unreachable
 
-        refresh.lastError != null -> if (refresh.lastError.isReachability()) {
-            ServerStatus.Unreachable
-        } else {
-            // A `401` or a `403` is a server that answered — clearly reachable, and saying otherwise
-            // would send the user to check their network over a permissions problem.
-            ServerStatus.Reachable
+                is AppError.Server -> error.statusCode?.let {
+                    if (it >= HTTP_SERVER_ERROR) ServerStatus.Unreachable else ServerStatus.Reachable
+                } ?: ServerStatus.Unknown
+
+                else -> ServerStatus.Unknown
+            }
+            return ServerCheck(profileId, observed)
         }
-
-        refresh.lastAttemptSucceeded -> ServerStatus.Reachable
-
-        syncState?.status == SyncStatus.Failed ->
-            if (syncState.lastError?.isReachability() == true) ServerStatus.Unreachable else ServerStatus.Reachable
-
-        syncState?.lastSuccessfulSyncAt != null -> ServerStatus.Reachable
-
-        else -> ServerStatus.Unknown
     }
 
-    private fun AppError.isReachability(): Boolean = this is AppError.Network || this is AppError.Timeout
+    /** LIB-002 — show live results for the selected profile. */
+    private fun serverStatusOf(isOnline: Boolean, profileId: ProfileId?, check: ServerCheck?): ServerStatus =
+        check?.takeIf {
+            isOnline && it.profileId == profileId
+        }?.status ?: ServerStatus.Unknown
 
     private companion object {
         /** PRODUCT_SPEC LIB-002: search debounce is 300 ms. */
         const val SEARCH_DEBOUNCE_MILLIS = 300L
+        const val HTTP_SERVER_ERROR = 500
         const val STOP_TIMEOUT_MILLIS = 5_000L
     }
 }

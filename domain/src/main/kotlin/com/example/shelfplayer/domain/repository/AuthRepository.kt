@@ -56,9 +56,8 @@ interface AuthRepository {
      *
      * Attempts exactly one renewal. [SessionStatus.ReauthenticationRequired] is returned — and the
      * profile marked — when the stored session had no refresh token, when the server refused the one it
-     * had, or when the refreshed session came back unusable. There is no retry and no second attempt:
-     * "the app never loops login requests" is a requirement, and a renewal that failed once will fail
-     * again for the same reason.
+     * had. A transport or server failure is returned to the caller with the saved session intact.
+     * Later calls can try again.
      *
      * A failed renewal never removes the profile and never touches its downloads or local progress.
      */

@@ -224,10 +224,8 @@ class DefaultAuthRepository @Inject constructor(
     /**
      * PRODUCT_SPEC AUTH-004 — one renewal attempt, and never a silent sign-out.
      *
-     * Three different failures land in the same place, and collapsing them is the point: no stored
-     * refresh token, a server that refused it, and a refreshed session that came back unusable all mean
-     * "the user has to sign in again", and all three keep the profile, its downloads and its local
-     * progress exactly where they are.
+     * A missing or refused refresh token requires sign-in. A failed connection leaves the credentials
+     * and the profile's reauthentication flag in place for a later attempt.
      *
      * The renewed session replaces both tokens. Audiobookshelf issues a new refresh token with each
      * renewal, so keeping the old one would work once and then fail at the following renewal — hours
@@ -249,19 +247,7 @@ class DefaultAuthRepository @Inject constructor(
         }
 
         when (val renewed = gateway.auth.refresh(baseUrl, refreshToken)) {
-            is AppResult.Failure -> {
-                // A rejected refresh credential cannot recover on a later outbox attempt or app
-                // restart. Keep credentials for failures where the server could not validate them.
-                if (renewed.error is AppError.Authentication) sessionTokens.clear(profileId)
-                logger.info(
-                    LogCategory.Auth,
-                    "Session renewal was refused",
-                    LogField.Identifier("profile", profileId.value),
-                    LogField.Public("errorCode", renewed.error.code),
-                )
-                markReauthenticationRequired(profileId, reason = "renewal refused")
-                AppResult.Success(SessionStatus.ReauthenticationRequired)
-            }
+            is AppResult.Failure -> handleRenewalFailure(profileId, renewed)
 
             is AppResult.Success -> {
                 // Re-resolved rather than reusing the cached origin: a renewal can follow a profile
@@ -300,6 +286,24 @@ class DefaultAuthRepository @Inject constructor(
                 AppResult.Success(SessionStatus.Active)
             }
         }
+    }
+
+    private suspend fun handleRenewalFailure(
+        profileId: ProfileId,
+        failure: AppResult.Failure,
+    ): AppResult<SessionStatus> {
+        val error = failure.error
+        if (error !is AppError.Authentication && error !is AppError.Authorization) return failure
+        // A rejected refresh credential cannot recover on a later outbox attempt or app restart.
+        if (error is AppError.Authentication) sessionTokens.clear(profileId)
+        logger.info(
+            LogCategory.Auth,
+            "Session renewal was refused",
+            LogField.Identifier("profile", profileId.value),
+            LogField.Public("errorCode", error.code),
+        )
+        markReauthenticationRequired(profileId, reason = "renewal refused")
+        return AppResult.Success(SessionStatus.ReauthenticationRequired)
     }
 
     /**
