@@ -266,10 +266,11 @@ class HomeViewModel @Inject constructor(
         observeSyncState(),
         attempt,
         view,
-    ) { (profile, childMode), rows, syncState, (refresh, isOnline, genreEdit, check), current ->
+    ) { (profile, childMode), rows, syncState, attempt, current ->
         val loaded = rows[current.controls.axis]
+        val refresh = attempt.refresh
         HomeUiState(
-            isOffline = !isOnline,
+            isOffline = !attempt.isOnline,
             profile = profile,
             childMode = childMode,
             // The visible axis's rows come out of the same map the pages read, so the state cannot be
@@ -313,8 +314,8 @@ class HomeViewModel @Inject constructor(
             // A live error from the user's own refresh wins: it is the newer fact, and it is the one they
             // are waiting for an answer to.
             error = refresh.lastError ?: syncState?.lastError,
-            serverStatus = serverStatusOf(isOnline, profile?.id, check),
-            genreEdit = genreEdit,
+            serverStatus = serverStatusOf(attempt.isOnline, profile?.id, attempt.check),
+            genreEdit = attempt.genreEdit,
             // PRODUCT_SPEC LIB-001 — "the home screen can render partial cached content while sync
             // continues", and sync status is "visible but non-blocking".
             //
