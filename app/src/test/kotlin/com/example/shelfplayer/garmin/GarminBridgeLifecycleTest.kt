@@ -179,7 +179,6 @@ class GarminBridgeLifecycleTest {
         val bridge = GarminBridge(
             sdk, GarminSnapshotProjector(clock), GarminPrivacyPolicy(),
             GarminDeliverySession(GarminMessageCodec(clock), GarminSnapshotSendPolicy(), clock),
-            GarminFaceDelivery(clock),
             playback, profiles, locks, scope.backgroundScope, StandardTestDispatcher(scope.testScheduler),
         )
 

@@ -27,7 +27,6 @@ class GarminBridge @Inject internal constructor(
     private val projector: GarminSnapshotProjector,
     private val privacyPolicy: GarminPrivacyPolicy,
     private val delivery: GarminDeliverySession,
-    private val faceDelivery: GarminFaceDelivery,
     private val playback: GarminPlaybackSource,
     private val profiles: ProfileRepository,
     private val locks: ProfileLockRepository,
@@ -44,7 +43,7 @@ class GarminBridge @Inject internal constructor(
         jobs = listOf(
             applicationScope.launch(dispatcher) {
                 sdk.faceAvailable.collect {
-                    faceDelivery.reset()
+                    delivery.face.reset()
                     if (it) refreshProjection()
                 }
             },
@@ -101,8 +100,8 @@ class GarminBridge @Inject internal constructor(
         jobs = emptyList()
         input = null
         delivery.stop()
-        if (sdk.faceAvailable.value) faceDelivery.update(null, sdk::sendFace, force = true)
-        faceDelivery.reset()
+        if (sdk.faceAvailable.value) delivery.face.update(null, sdk::sendFace, force = true)
+        delivery.face.reset()
         sdk.shutdown()
         publish()
     }
@@ -121,7 +120,7 @@ class GarminBridge @Inject internal constructor(
             null
         }
         delivery.select(snapshot, generation, sdk::send)
-        if (sdk.faceAvailable.value) faceDelivery.update(snapshot, sdk::sendFace, forceFace)
+        if (sdk.faceAvailable.value) delivery.face.update(snapshot, sdk::sendFace, forceFace)
     }
 
     private fun publish() {

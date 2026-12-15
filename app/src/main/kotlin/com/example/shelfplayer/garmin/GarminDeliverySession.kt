@@ -5,7 +5,7 @@ import javax.inject.Inject
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
-/** Phase 2 delivery only. Owns no playback, credentials, server state or progress reconciliation. */
+/** Owns outbound Garmin delivery while playback and reconciliation remain with their existing owners. */
 internal class GarminDeliverySession @Inject constructor(
     private val codec: GarminMessageCodec,
     private val policy: GarminSnapshotSendPolicy,
@@ -22,6 +22,7 @@ internal class GarminDeliverySession @Inject constructor(
     private var helloAttempts = 0
     private var helloAt = Duration.ZERO
     private var incompatible = false
+    val face = GarminFaceDelivery(clock)
     var state: GarminBridgeState = GarminBridgeState.SdkUnavailable("NOT_STARTED")
         private set
 
