@@ -1,5 +1,10 @@
 # BookWave state for a future watch face
 
+The Mileage First development face also receives an optional phone-only projection over Garmin's
+background phone-message event. It receives percentages and display state for its own app ID.
+The existing protected Complications remain the provider path and the fallback on older Android
+builds. See the [Garmin test instructions](https://github.com/AlexanderWilhelmsenBerg/Bookwave-garmin/pull/25).
+
 **Classification:** Accepted owner requirement and architecture; publisher implemented; consumer/watch face deferred; physical acceptance pending.
 **Updated:** 2026-10-08. Delivery tracker: [Garmin #8](https://github.com/AlexanderWilhelmsenBerg/Bookwave-garmin/issues/8); Android
 [umbrella #119](https://github.com/AlexanderWilhelmsenBerg/Audiobookshelf-Manager-Claude/issues/119).

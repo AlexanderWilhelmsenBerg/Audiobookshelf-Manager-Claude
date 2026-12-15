@@ -1,5 +1,14 @@
 # Android ↔ Garmin integration status
 
+**Mileage First background phone progress:** The face registers for Garmin’s background phone-message
+event when selected. Android resolves the face's own Connect IQ app ID and sends only the book and
+chapter percentages, play/pause, and a timestamp through the existing Garmin Connect Mobile SDK.
+This lane works independently of the Companion handshake and uses the same active-profile and lock
+gate. Play, pause, seek, and chapter changes send on transition, with a checkpoint every 30 seconds
+while playing. The face rejects stale updates and keeps a newer clear across restarts. The existing
+Companion and Audio Provider Complications feeds remain available. Physical delivery on fēnix 8 is
+pending in [Garmin #25](https://github.com/AlexanderWilhelmsenBerg/Bookwave-garmin/pull/25).
+
 **Current hardware follow-up — 2026-10-09:** Owner confirms watch download admission/transfer and Android
 inventory/phone initiation now work. A transfer was interrupted at 25%; Companion state and visual
 acceptance failed. Channel-registration recovery, dual Force sync, scoped explicit resume and named
