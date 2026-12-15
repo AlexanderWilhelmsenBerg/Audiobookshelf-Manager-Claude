@@ -27,6 +27,7 @@ class GarminBridge @Inject internal constructor(
     private val projector: GarminSnapshotProjector,
     private val privacyPolicy: GarminPrivacyPolicy,
     private val delivery: GarminDeliverySession,
+    private val faceDelivery: GarminFaceDelivery,
     private val playback: GarminPlaybackSource,
     private val profiles: ProfileRepository,
     private val locks: ProfileLockRepository,
@@ -41,6 +42,12 @@ class GarminBridge @Inject internal constructor(
     fun start() {
         if (jobs.isNotEmpty()) return
         jobs = listOf(
+            applicationScope.launch(dispatcher) {
+                sdk.faceAvailable.collect {
+                    faceDelivery.reset()
+                    if (it) refreshProjection()
+                }
+            },
             applicationScope.launch(dispatcher) {
                 sdk.state.collect { next ->
                     refreshProjection()
@@ -83,7 +90,7 @@ class GarminBridge @Inject internal constructor(
     fun forceSync() {
         if (jobs.isEmpty()) return
         applicationScope.launch(dispatcher) {
-            refreshProjection()
+            refreshProjection(forceFace = true)
             delivery.retry(sdk::send)
             publish()
         }
@@ -94,11 +101,13 @@ class GarminBridge @Inject internal constructor(
         jobs = emptyList()
         input = null
         delivery.stop()
+        if (sdk.faceAvailable.value) faceDelivery.update(null, sdk::sendFace, force = true)
+        faceDelivery.reset()
         sdk.shutdown()
         publish()
     }
 
-    private suspend fun refreshProjection() {
+    private suspend fun refreshProjection(forceFace: Boolean = false) {
         val current = input
         val generation = profiles.activeProfileGeneration()
         val profile = current?.profile
@@ -112,6 +121,7 @@ class GarminBridge @Inject internal constructor(
             null
         }
         delivery.select(snapshot, generation, sdk::send)
+        if (sdk.faceAvailable.value) faceDelivery.update(snapshot, sdk::sendFace, forceFace)
     }
 
     private fun publish() {

@@ -8,6 +8,7 @@ import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.ProfileRole
 import com.example.shelfplayer.core.model.Server
 import com.example.shelfplayer.core.model.ServerId
+import com.example.shelfplayer.core.model.library.Chapter
 import com.example.shelfplayer.core.model.lock.ProfileLockState
 import com.example.shelfplayer.domain.repository.ProfileLockRepository
 import com.example.shelfplayer.domain.repository.ProfileRepository
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
@@ -31,6 +33,42 @@ import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class GarminBridgeLifecycleTest {
+    @Test
+    fun faceReceivesLiveProgressWithoutCompanionHandshakeAndClearsOnLock() = runTest {
+        val f = Fixture(this)
+        f.playbackState.value = f.playbackState.value.copy(
+            isPlaying = true,
+            currentChapter = Chapter(
+                f.profile.serverId,
+                LibraryItemId("book-a"),
+                1,
+                "Private chapter",
+                10.seconds,
+                20.seconds,
+            ),
+        )
+        f.bridge.start()
+        runCurrent()
+        val active = f.sdk.faceSent.last()
+        assertEquals(setOf("v", "at", "clear", "book", "chapter", "playing"), active.keys)
+        assertEquals(12, active["book"])
+        assertEquals(20, active["chapter"])
+        assertEquals(true, active["playing"])
+        assertTrue(f.sdk.sent.none { it["t"] == "snapshot" })
+
+        val sentCount = f.sdk.faceSent.size
+        advanceTimeBy(1_000)
+        f.playbackState.value = f.playbackState.value.copy(position = 13.seconds)
+        runCurrent()
+        assertEquals(sentCount, f.sdk.faceSent.size)
+        f.lock.value = ProfileLockState.Locked(f.profile.id)
+        runCurrent()
+        val clear = f.sdk.faceSent.last()
+        assertEquals(setOf("v", "at", "clear"), clear.keys)
+        assertEquals(true, clear["clear"])
+        f.bridge.stop()
+    }
+
     @Test
     fun lockCancelsPendingPrivateDeliveryAndOldAckCannotReleaseIt() = runTest {
         val f = Fixture(this)
@@ -141,6 +179,7 @@ class GarminBridgeLifecycleTest {
         val bridge = GarminBridge(
             sdk, GarminSnapshotProjector(clock), GarminPrivacyPolicy(),
             GarminDeliverySession(GarminMessageCodec(clock), GarminSnapshotSendPolicy(), clock),
+            GarminFaceDelivery(clock),
             playback, profiles, locks, scope.backgroundScope, StandardTestDispatcher(scope.testScheduler),
         )
 
@@ -181,13 +220,17 @@ class GarminBridgeLifecycleTest {
         override val state = MutableStateFlow<GarminSdkState>(GarminSdkState.Starting)
         override val incomingMessages = MutableSharedFlow<Any>(extraBufferCapacity = 32)
         override val lastSendStatus = MutableStateFlow<String?>(null)
+        override val faceAvailable = MutableStateFlow(false)
         val sent = mutableListOf<Map<String, Any>>()
+        val faceSent = mutableListOf<Map<String, Any>>()
         var starts = 0
         override fun start() {
             starts++
             state.value = GarminSdkState.AppAvailable(GarminDeviceRef(1, "Fixture watch"))
+            faceAvailable.value = true
         }
         override fun send(payload: Map<String, Any>): Boolean = sent.add(payload)
+        override fun sendFace(payload: Map<String, Any>): Boolean = faceAvailable.value && faceSent.add(payload)
         override fun shutdown() {
             state.value = GarminSdkState.Unavailable("SDK_STOPPED")
         }

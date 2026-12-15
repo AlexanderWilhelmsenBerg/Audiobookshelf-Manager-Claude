@@ -1234,7 +1234,10 @@ watch sessions require actual listening events. Unmodified WatchShelf exposes no
 interface in the inspected version. PD-008 selects a separate BookWave Audio Provider using existing
 WatchShelf Sidecar. Companion and provider must expose validated playback data to a future watch face
 through BookWave-published Garmin Complications, including source/freshness/privacy and actual listening
-time when known. The watch face remains later work and does not poll/authenticate to Audiobookshelf.
+time when known. The Mileage First development face may also receive a progress-only projection
+directly from the paired phone using the Connect IQ background inbox. The phone is the playback
+owner and applies the active-profile privacy checks before sending. The face does not poll or
+authenticate to Audiobookshelf.
 See [the device integration contract](docs/garmin-device-management.md) and
 [the future face feed plan](docs/garmin-watchface-state-plan.md).
 
