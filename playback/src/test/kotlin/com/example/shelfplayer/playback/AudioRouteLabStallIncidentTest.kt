@@ -121,6 +121,28 @@ class AudioRouteLabStallIncidentTest {
     }
 
     @Test
+    fun `sustained clock lag saves existing write and clock evidence without a listener marker`() = runTest {
+        val f = Fixture(this)
+        f.lab.start()
+        val trace = f.lab.outputWrites
+        val capture = requireNotNull(trace.active)
+        val output = trace.ClockSampler(AudioOutputWriteTrace.ClockStage.AudioOutput, 1)
+        f.lab.trackTiming(f.sample(0), f.snapshot)
+        for (second in 1..5) {
+            f.clock.advanceBy(1.seconds)
+            val position = second * 900_000L
+            output.sample(capture, position)
+            f.lab.trackTiming(f.sample(position), f.snapshot)
+        }
+
+        val report = f.lab.exportSnapshot()
+        assertEquals(1, report.entries.count { "trigger=OutputClockLag" in it })
+        assertTrue(report.entries.any { " audio-clock " in it && "positionUs=900000" in it })
+        assertTrue(report.entries.any { " audio-clock " in it && "positionUs=4500000" in it })
+        assertTrue(report.stallIncident.any { "event=OutputClockLag" in it && "lagUs=400000" in it })
+    }
+
+    @Test
     fun `transition retains denser samples briefly and pins the seek reason with listener marking`() = runTest {
         val f = Fixture(this)
         val atNs = f.clock.elapsed().inWholeNanoseconds

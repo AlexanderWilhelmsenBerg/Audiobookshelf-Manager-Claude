@@ -127,9 +127,14 @@ class AudioRouteLab @Inject constructor(
         record("observer-$event")
     }
 
-    internal fun trackTiming(sample: AudioTrackTimingSample, playback: AudioTrackPlaybackSnapshot? = null) {
+    internal fun trackTiming(sample: AudioTrackTimingSample?, playback: AudioTrackPlaybackSnapshot? = null) {
         if (!_state.value.recording) return
+        if (sample == null) {
+            frameProgress.invalidate()
+            return
+        }
         val generation = recordingGeneration.get()
+        val writeCapture = outputWrites.active
         val observation = frameProgress.observe(generation, sample, playback)
         val withinSampleWindow = lastTimingRow?.let {
             it.capture == generation && it.track == sample.observerEpoch &&
@@ -141,7 +146,19 @@ class AudioRouteLab @Inject constructor(
             val state = playback?.let { " ${it.timingEvidence()}" }.orEmpty()
             record(sample.evidence() + state, generation)
         }
-        observation?.let { record(it.evidence(), generation) }
+        observation?.let { recordTrackObservation(it, writeCapture, generation) }
+    }
+
+    private fun recordTrackObservation(
+        observation: AudioTrackProgressEvidence.Observation,
+        capture: AudioOutputWriteTrace.Capture?,
+        generation: Long,
+    ) {
+        val sample = observation.sample
+        if (observation.kind.captureWrites && capture != null && sample.monotonicNs >= capture.atNs) {
+            outputWrites.mark(observation.kind.name, sample.observerEpoch, capture = capture)
+        }
+        record(observation.evidence(), generation)
     }
 
     private fun isNearTimingBoundary(generation: Long, sampleAtNs: Long): Boolean =
@@ -164,6 +181,7 @@ class AudioRouteLab @Inject constructor(
 
     internal fun playerDiscontinuity(reason: Int, previousMs: Long, nextMs: Long, sameItem: Boolean) {
         if (!_state.value.recording) return
+        frameProgress.invalidate()
         val atNs = clock.elapsed().inWholeNanoseconds
         record(
             "player-discontinuity reasonCode=$reason previousMs=$previousMs nextMs=$nextMs " +
