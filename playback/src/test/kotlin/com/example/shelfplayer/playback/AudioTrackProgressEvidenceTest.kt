@@ -66,6 +66,37 @@ class AudioTrackProgressEvidenceTest {
         assertEquals(AudioTrackProgressEvidence.Kind.Baseline, observe(500, 10)?.kind)
     }
 
+    @Test
+    fun `an advancing clock at ninety percent reports one gap until it recovers`() {
+        observe(0, 0)
+        assertEquals(AudioTrackProgressEvidence.Kind.Advancing, observe(1_000, 900_000)?.kind)
+        assertNull(observe(2_000, 1_800_000))
+        assertNull(observe(3_000, 2_700_000))
+        val lag = observe(4_000, 3_600_000)
+        assertEquals(AudioTrackProgressEvidence.Kind.OutputClockLag, lag?.kind)
+        assertEquals(400_000L, lag?.lagUs)
+        assertNull(observe(5_000, 4_500_000))
+        assertEquals(AudioTrackProgressEvidence.Kind.Advancing, observe(6_000, 5_500_000)?.kind)
+    }
+
+    @Test
+    fun `a gap between sampling bursts does not contribute to sustained lag`() {
+        observe(0, 0)
+        observe(1_000, 900_000)
+        observe(2_000, 1_800_000)
+        observe(3_000, 2_700_000)
+        assertNull(observe(10_000, 9_000_000))
+        assertNull(observe(11_000, 9_900_000))
+    }
+
+    @Test
+    fun `nonunit speed does not report rate based lag`() {
+        val slower = playing.copy(speed = 0.9f)
+        observe(0, 0, slower)
+        assertEquals(AudioTrackProgressEvidence.Kind.Advancing, observe(1_000, 900_000, slower)?.kind)
+        for (second in 2..6) assertNull(observe(second * 1_000L, second * 900_000L, slower))
+    }
+
     private fun observe(
         ms: Long,
         positionUs: Long?,

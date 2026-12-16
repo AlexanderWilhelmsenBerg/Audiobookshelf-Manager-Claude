@@ -1,7 +1,9 @@
 package com.example.shelfplayer.playback
 
 import androidx.media3.common.C
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioOutput
 import com.example.shelfplayer.core.testing.TestAppClock
 import org.junit.Test
@@ -172,6 +174,35 @@ class AudioOutputWriteTraceTest {
 
         val row = trace.entries().last { " audio-write " in it }
         assertTrue("gapUs=515000 delegateUs=15000 outsideWriteUs=500000 zeroWrites=2" in row, row)
+    }
+
+    @Test
+    fun `current player underrun captures writes before and after the callback`() {
+        val clock = TestAppClock()
+        val trace = AudioOutputWriteTrace(clock)
+        val output = output(trace, pcm, ::consume)
+        val listener = StartupTraceListener(trace) { true }
+        val retired = StartupTraceListener(trace) { false }
+        val event = AnalyticsListener.EventTime(2_500, Timeline.EMPTY, 0, null, 0, Timeline.EMPTY, 0, null, 123, 90_000)
+        listener.onAudioUnderrun(event, 12, 500, 800)
+        trace.start()
+        output.write(ByteBuffer.allocateDirect(4), 1, 10)
+        clock.advanceBy(1.seconds)
+        retired.onAudioUnderrun(event, 34, 500, 900)
+        assertFalse(trace.entries().any { " audio-underrun " in it || " audio-write " in it })
+        listener.onAudioUnderrun(event, 96_000, 500, 800)
+        clock.advanceBy(1.seconds)
+        output.write(ByteBuffer.allocateDirect(4), 1, 20)
+        clock.advanceBy(2.seconds)
+        output.write(ByteBuffer.allocateDirect(4), 1, 30)
+        trace.stop()
+
+        val rows = trace.entries()
+        val underrun = rows.single { " audio-underrun " in it }
+        assertTrue("bufferBytes=96000 bufferMs=500 elapsedSinceLastFeedMs=800" in underrun, underrun)
+        assertTrue("eventElapsedRealtimeMs=2500 bookPositionMs=123 sourceBufferedMs=90000" in underrun, underrun)
+        assertEquals(2, rows.count { " audio-write " in it })
+        assertTrue(rows.none { "ptsUs=30 " in it })
     }
 
     @Test

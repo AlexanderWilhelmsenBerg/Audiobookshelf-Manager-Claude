@@ -555,7 +555,8 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
   Diagnostics must never request an extra native playback-head position or audio timestamp.
   Position discontinuities record the public reason code and numeric positions without media identifiers.
 - Opt-in playback diagnostics retain bounded windows of Media3 audio writes around measured route
-  changes, route safety pauses, projection departures and listener reports of skipping or silence.
+  changes, route safety pauses, projection departures, reported output underruns, observed clock
+  interruptions, and listener reports of skipping or silence.
   Use the route trace's monotonic clock and output epoch for presentation timestamps, accepted
   byte and PCM frame counts, and output flush or replacement events. Measure time inside and between
   output write calls and count write retries that accept no audio. Restart the timing after a flush

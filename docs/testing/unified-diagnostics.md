@@ -55,10 +55,16 @@ It measures from the first or last recorded event. Exporting leaves the recorded
   `player-discontinuity` records the public reason code and the numeric positions on either side.
   Use the item index and book generation before comparing position deltas across rows.
 - The audio-write probe keeps up to six in-memory windows with up to six seconds before and two
-  seconds after a measured route change, route safety pause, confirmed Auto departure, or
-  **Skipping** or **Silence** marker. Busy windows also have a row cap. Export while BookWave is
-  still running. These windows join the same timeline and survive stopping the capture until
+  seconds after a measured route change, route safety pause, confirmed Auto departure, output underrun,
+  observed output-clock interruption, or **Skipping** or **Silence** marker. Busy windows also have a row cap.
+  Export while BookWave is still running. These windows join the same timeline and survive stopping the capture until
   Clear all or process exit. Use **Save JSON file** for reports that are too large to copy.
+- `audio-underrun` records the buffer size and time since the last audio write reported by Media3,
+  along with the book position, amount of source audio buffered, and Media3's elapsed-realtime timestamp.
+  Use the surrounding PCM writes to identify the track epoch. During timing samples, a backward
+  output position, stationary clock, or sustained lag at 1× can also retain a write window.
+  `OutputClockLag` records at least 400 ms of lost clock advancement over three or more seconds
+  of consecutive slow samples. Use listener observations to establish audibility.
 - In those windows, `audio-write` reports `ptsUs`, the offset into the buffer, the bytes accepted
   by Media3's output, and the corresponding whole PCM frames when known. Retries of a partially
   accepted buffer reuse its presentation timestamp. Encoded output reports bytes, and a missing
