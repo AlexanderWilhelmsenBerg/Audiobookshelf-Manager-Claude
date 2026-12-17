@@ -64,6 +64,7 @@ internal fun validateTvPairingServer(candidate: ServerCandidate): AppResult<Serv
     val version = ServerVersion.parse(candidate.probe.serverVersion)
     return when {
         candidate.isCleartext -> AppError.Security(summary = "TV pairing requires an HTTPS server address.").asFailure()
+
         version == null || version < minimumPairingVersion -> AppError.ApiCompatibility(
             summary = "TV pairing requires Audiobookshelf $minimumPairingVersion or newer.",
         ).asFailure()

@@ -2,6 +2,7 @@ package com.example.shelfplayer.feature.tvpairing
 
 import com.example.shelfplayer.core.model.auth.AuthToken
 import com.example.shelfplayer.core.testing.TestAppClock
+import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -12,7 +13,6 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.time.Instant
 import java.util.Base64
-import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -59,7 +59,7 @@ class TvPairingTransportProtocolTest {
             qr.replace("45678", "0"),
             qr.replace("45678", "65536"),
             "${qr.dropLast(1)}=",
-            "${qr}#extra",
+            "$qr#extra",
         )
         rejected.forEach { assertNull(readTvPairingCode(it)) }
         assertNotNull(readTvPairingAddress("10.0.0.1"))

@@ -75,10 +75,8 @@ internal fun pinnedTvPairingContext(certificatePin: ByteArray, clock: AppClock):
         init(null, arrayOf(TvPairingPinnedCertificate(certificatePin, clock)), null)
     }
 
-private class TvPairingServerKey(
-    private val certificate: X509Certificate,
-    private val key: PrivateKey,
-) : X509KeyManager {
+private class TvPairingServerKey(private val certificate: X509Certificate, private val key: PrivateKey) :
+    X509KeyManager {
     override fun chooseServerAlias(keyType: String?, issuers: Array<out Principal>?, socket: Socket?): String? =
         KEY_ALIAS.takeIf { keyType == certificate.publicKey.algorithm }
 
@@ -111,9 +109,8 @@ internal class TvPairingPinnedCertificate(private val pin: ByteArray, private va
         certificate.checkValidity(Date.from(clock.now()))
     }
 
-    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?): Unit =
         throw CertificateException("Client certificates are not used for pairing.")
-    }
 
     override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
 }

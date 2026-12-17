@@ -84,7 +84,6 @@ internal class PairTvViewModel @Inject constructor(
         viewModelScope.launch {
             when (val result = coordinator.probeServer(address.trim())) {
                 is AppResult.Failure -> state.update { it.copy(isBusy = false, message = addressError(result.error)) }
-
                 is AppResult.Success -> acceptServer(result.value)
             }
         }
@@ -92,8 +91,11 @@ internal class PairTvViewModel @Inject constructor(
 
     private fun addressError(error: AppError): PairTvMessage = when (error) {
         is AppError.Security -> PairTvMessage.SecureAddressRequired
+
         is AppError.ApiCompatibility -> PairTvMessage.CompatibleServerRequired
+
         is AppError.Network, is AppError.Timeout -> PairTvMessage.AddressUnavailable
+
         is AppError.Authentication, is AppError.Authorization, is AppError.Validation,
         is AppError.Server, is AppError.Storage, is AppError.Download, is AppError.Playback,
         is AppError.Conflict, is AppError.Canceled, is AppError.Unknown,
@@ -135,7 +137,6 @@ internal class PairTvViewModel @Inject constructor(
         viewModelScope.launch {
             when (val result = coordinator.send(qr, candidate.serverUrl, current.username.trim(), password)) {
                 is AppResult.Success -> finishPairing(PairTvState(step = PairTvStep.Complete))
-
                 is AppResult.Failure -> handlePairingFailure(result.error)
             }
         }

@@ -53,11 +53,7 @@ internal fun BookWaveTvPairingRoute(
 }
 
 @Composable
-internal fun BookWaveTvPairingScreen(
-    state: TvPairingScreenState,
-    onRetry: () -> Unit,
-    onCancel: () -> Unit,
-) {
+internal fun BookWaveTvPairingScreen(state: TvPairingScreenState, onRetry: () -> Unit, onCancel: () -> Unit) {
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(48.dp),

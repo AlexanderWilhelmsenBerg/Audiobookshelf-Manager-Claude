@@ -120,12 +120,10 @@ internal fun DataInputStream.hasTvPairingChallenge(expected: ByteArray): Boolean
 internal fun isTvPairingSessionValid(serverUrl: String, refreshToken: AuthToken): Boolean =
     serverUrl.isPairingUrl() && refreshToken.value.isPairingToken()
 
-private fun String.isPairingUrl(): Boolean =
-    length in 1..MAX_SERVER_URL_BYTES && !isBlank() &&
-        none(Char::isISOControl) && toByteArray().size <= MAX_SERVER_URL_BYTES
+private fun String.isPairingUrl(): Boolean = length in 1..MAX_SERVER_URL_BYTES && !isBlank() &&
+    none(Char::isISOControl) && toByteArray().size <= MAX_SERVER_URL_BYTES
 
-private fun String.isPairingToken(): Boolean =
-    length in 1..MAX_TOKEN_BYTES && all { it in '!'..'~' }
+private fun String.isPairingToken(): Boolean = length in 1..MAX_TOKEN_BYTES && all { it in '!'..'~' }
 
 internal fun DataOutputStream.writeTvPairingSession(
     serverUrl: String,
