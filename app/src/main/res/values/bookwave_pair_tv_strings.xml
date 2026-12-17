@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pair_tv_title">Pair a TV</string>
+    <string name="pair_tv_scan_prompt">Open BookWave on your TV and choose Pair with phone. Connect both devices to the same local network.</string>
+    <string name="pair_tv_scan">Scan QR code</string>
+    <string name="pair_tv_compare">Check that this code matches the one on your TV.</string>
+    <string name="pair_tv_code_matches">The codes match</string>
+    <string name="pair_tv_scan_again">Start over</string>
+    <string name="pair_tv_server_prompt">Choose a saved Audiobookshelf server or enter its HTTPS address.</string>
+    <string name="pair_tv_sign_in_prompt">Sign in to %1$s to give your TV its own session.</string>
+    <string name="pair_tv_submit">Sign in on TV</string>
+    <string name="pair_tv_complete">Your TV is signed in. Continue on the TV.</string>
+    <string name="pair_tv_done">Done</string>
+    <string name="pair_tv_scanner_unavailable">Can’t open the QR scanner. Check that Google Play services are available, then try again.</string>
+    <string name="pair_tv_invalid_qr">This QR code isn’t for BookWave TV pairing. Scan the code shown in BookWave on your TV.</string>
+    <string name="pair_tv_https_required">TV pairing requires an HTTPS server address with a trusted certificate.</string>
+    <string name="pair_tv_compatible_server_required">TV pairing requires Audiobookshelf 2.35.1 or later.</string>
+    <string name="pair_tv_address_unavailable">Couldn’t reach Audiobookshelf. Check the server address and your connection.</string>
+    <string name="pair_tv_invalid_address">Check that the address points to your Audiobookshelf server.</string>
+    <string name="pair_tv_credentials_rejected">Check your Audiobookshelf username and password, then try again.</string>
+    <string name="pair_tv_connection_lost">Pairing couldn’t finish. Check that both devices are on the same local network and scan a fresh code from the TV.</string>
+    <string name="pair_tv_restart">Pairing couldn’t finish. Start pairing again on the TV and scan the new code.</string>
+</resources>

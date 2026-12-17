@@ -3,8 +3,10 @@ package com.example.shelfplayer.feature.tv
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -33,11 +35,11 @@ import javax.inject.Inject
 @AndroidEntryPoint
 class BookWaveTvActivity : ComponentActivity() {
     @Inject lateinit var playback: PlaybackController
+    private val pairing: BookWaveTvPairingViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val mode = resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK
-        if (BuildConfig.BOOKWAVE_COMPANION || mode != Configuration.UI_MODE_TYPE_TELEVISION) {
+        if (!isTvEntryAvailable()) {
             finish()
             return
         }
@@ -46,27 +48,53 @@ class BookWaveTvActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { playback.observeExistingSessions() }
         }
-        setContent { TvContent(onOpenLibrary = { startActivity(Intent(this, MainActivity::class.java)) }) }
+        setContent {
+            TvContent(
+                pairing = pairing,
+                window = window,
+                onOpenLibrary = { startActivity(Intent(this, MainActivity::class.java)) },
+            )
+        }
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations && isTvEntryAvailable()) pairing.onActivityStopped()
+        super.onStop()
+    }
+
+    private fun isTvEntryAvailable(): Boolean {
+        val mode = resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK
+        return !BuildConfig.BOOKWAVE_COMPANION && mode == Configuration.UI_MODE_TYPE_TELEVISION
     }
 }
 
 @Composable
 private fun TvContent(
+    pairing: BookWaveTvPairingViewModel,
+    window: Window,
     onOpenLibrary: () -> Unit,
     app: AppViewModel = hiltViewModel(),
     lock: LockViewModel = hiltViewModel(),
 ) {
     val appearance by app.state.collectAsStateWithLifecycle()
     val protection by lock.state.collectAsStateWithLifecycle()
+    val pairingState by pairing.state.collectAsStateWithLifecycle()
     AppLocale(appearance.language) {
         ShelfPlayerTheme(darkTheme = true, dynamicColor = false, design = BookWaveDesign.Editorial) {
             when {
+                pairingState != TvPairingScreenState.Idle -> BookWaveTvPairingRoute(
+                    state = pairingState,
+                    viewModel = pairing,
+                    window = window,
+                    onPaired = onOpenLibrary,
+                )
+
                 !protection.isResolved -> TvLoading()
 
                 protection.locked != null -> LockCurtain(viewModel = lock)
 
                 else -> CompositionLocalProvider(LocalCoverUrls provides coverUrlsFor(appearance.serverBaseUrls)) {
-                    BookWaveTvRoute(onOpenLibrary = onOpenLibrary)
+                    BookWaveTvRoute(onOpenLibrary = onOpenLibrary, onPairWithPhone = pairing::start)
                 }
             }
         }

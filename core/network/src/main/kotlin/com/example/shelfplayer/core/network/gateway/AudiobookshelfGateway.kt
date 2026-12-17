@@ -321,6 +321,10 @@ interface AuthApi {
     suspend fun currentAccount(serverUrl: String, accessToken: AuthToken): AppResult<AccountState>
 
     suspend fun signOut(serverUrl: String, accessToken: AuthToken): AppResult<Unit>
+
+    /** Revokes an unclaimed TV enrollment session by the refresh credential issued for it. */
+    suspend fun revokePairingSession(serverUrl: String, refreshToken: AuthToken): AppResult<Unit> =
+        AppResult.Failure(AppError.ApiCompatibility(summary = "This server does not support revoking a TV session."))
 }
 
 /**

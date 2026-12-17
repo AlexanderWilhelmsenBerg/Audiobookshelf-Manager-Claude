@@ -88,6 +88,11 @@ internal class AbsAuthApi @Inject constructor(
             service.logout(bearerOf(accessToken.value)).toResult { AppResult.Success(Unit) }
         }
 
+    override suspend fun revokePairingSession(serverUrl: String, refreshToken: AuthToken): AppResult<Unit> =
+        call(serverUrl) { service ->
+            service.logout(refreshToken = refreshToken.value).toResult { AppResult.Success(Unit) }
+        }
+
     private inline fun <T, R> Response<T>.toResult(onSuccess: (T?) -> AppResult<R>): AppResult<R> = if (isSuccessful) {
         onSuccess(body())
     } else {

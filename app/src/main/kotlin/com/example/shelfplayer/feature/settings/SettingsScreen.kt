@@ -1,5 +1,6 @@
 package com.example.shelfplayer.feature.settings
 
+import android.content.Intent
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -37,6 +38,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -63,6 +66,8 @@ import com.example.shelfplayer.feature.lock.ProfileLockActions
 import com.example.shelfplayer.feature.lock.ProfileLockViewModel
 import com.example.shelfplayer.feature.lock.profileLockSection
 import com.example.shelfplayer.feature.loopbound.LoopboundUpdateSettings
+import com.example.shelfplayer.feature.tvpairing.PairTvActivity
+import com.example.shelfplayer.feature.tvpairing.supportsTvPairingFrom
 import com.example.shelfplayer.launcher.LauncherIcon
 import com.example.shelfplayer.ui.gesture.PAGE_EDGE_INSET
 import com.example.shelfplayer.ui.gesture.offscreenPage
@@ -390,6 +395,14 @@ fun SettingsScreen(
 private fun LazyListScope.serverTab(uiState: SettingsUiState, inputs: ServerTabInputs) {
     item { SectionHeader(text = stringResource(R.string.settings_section_server)) }
     uiState.server?.let { server -> serverInfoRows(server) }
+    item(key = "server-pair-tv") {
+        if (supportsTvPairingFrom(LocalConfiguration.current.uiMode)) {
+            val context = LocalContext.current
+            ActionRow(label = stringResource(R.string.pair_tv_title), onClick = {
+                context.startActivity(Intent(context, PairTvActivity::class.java))
+            })
+        }
+    }
 
     // PRODUCT_SPEC 5.1 / USER-001 — who is signed in, what they may do, and the administrators-only screen.
     accountSection(inputs.account, inputs.onManageServerUsers)

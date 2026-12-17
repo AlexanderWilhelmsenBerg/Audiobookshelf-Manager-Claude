@@ -109,6 +109,11 @@
             android:exported="true"
             android:permission="${applicationId}.permission.COMPANION_LINK" />
 
+        <activity
+            android:name=".feature.tvpairing.PairTvActivity"
+            android:enabled="${bookwavePhoneTvPairing}"
+            android:exported="false" />
+
         <provider
             android:name=".companion.CompanionLinkProvider"
             android:authorities="${applicationId}.companion-link"

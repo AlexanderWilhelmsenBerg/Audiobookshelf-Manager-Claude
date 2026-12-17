@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pair_tv_title">Koble til en TV</string>
+    <string name="pair_tv_scan_prompt">Åpne BookWave på TV-en og velg Koble til med telefon. Koble begge enhetene til samme lokalnett.</string>
+    <string name="pair_tv_scan">Skann QR-koden</string>
+    <string name="pair_tv_compare">Sjekk at denne koden er den samme som den på TV-en.</string>
+    <string name="pair_tv_code_matches">Kodene er like</string>
+    <string name="pair_tv_scan_again">Start på nytt</string>
+    <string name="pair_tv_server_prompt">Velg en lagret Audiobookshelf-server eller skriv inn HTTPS-adressen.</string>
+    <string name="pair_tv_sign_in_prompt">Logg inn på %1$s for å gi TV-en sin egen økt.</string>
+    <string name="pair_tv_submit">Logg inn på TV-en</string>
+    <string name="pair_tv_complete">TV-en er logget inn. Fortsett på TV-en.</string>
+    <string name="pair_tv_done">Ferdig</string>
+    <string name="pair_tv_scanner_unavailable">Kan ikke åpne QR-skanneren. Sjekk at Google Play-tjenester er tilgjengelig, og prøv igjen.</string>
+    <string name="pair_tv_invalid_qr">Dette er ikke en QR-kode for TV-tilkobling i BookWave. Skann koden som vises i BookWave på TV-en.</string>
+    <string name="pair_tv_https_required">TV-tilkobling krever en HTTPS-adresse med et klarert sertifikat.</string>
+    <string name="pair_tv_compatible_server_required">TV-tilkobling krever Audiobookshelf 2.35.1 eller nyere.</string>
+    <string name="pair_tv_address_unavailable">Kunne ikke nå Audiobookshelf. Sjekk serveradressen og tilkoblingen.</string>
+    <string name="pair_tv_invalid_address">Sjekk at adressen peker til Audiobookshelf-serveren din.</string>
+    <string name="pair_tv_credentials_rejected">Kontroller brukernavnet og passordet for Audiobookshelf, og prøv igjen.</string>
+    <string name="pair_tv_connection_lost">Kunne ikke fullføre tilkoblingen. Sjekk at begge enhetene er på samme lokalnett, og skann en ny kode fra TV-en.</string>
+    <string name="pair_tv_restart">Kunne ikke fullføre tilkoblingen. Start tilkoblingen på nytt på TV-en, og skann den nye koden.</string>
+</resources>

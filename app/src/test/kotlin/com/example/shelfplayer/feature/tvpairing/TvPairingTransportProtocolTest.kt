@@ -1,0 +1,150 @@
+package com.example.shelfplayer.feature.tvpairing
+
+import com.example.shelfplayer.core.model.auth.AuthToken
+import com.example.shelfplayer.core.testing.TestAppClock
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.security.MessageDigest
+import java.security.cert.CertificateException
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.time.Instant
+import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class TvPairingTransportProtocolTest {
+    private val nonce = ByteArray(32) { it.toByte() }
+    private val pin = ByteArray(32) { (it + 1).toByte() }
+    private val target = TvPairingTarget(
+        address = assertNotNull(readTvPairingAddress("192.168.10.20")),
+        port = 45678,
+        certificatePin = pin,
+        nonce = nonce,
+    )
+
+    @Test
+    fun `QR round trips without a lookup and ties comparison code to this certificate`() {
+        val offer = target.publicOffer()
+        val parsed = assertNotNull(readTvPairingTarget(offer.qrValue))
+        assertEquals(target.address, parsed.address)
+        assertEquals(target.port, parsed.port)
+        assertTrue(pin.contentEquals(parsed.certificatePin))
+        assertTrue(nonce.contentEquals(parsed.nonce))
+        assertEquals(offer.confirmationCode, readTvPairingCode(offer.qrValue))
+        assertTrue(offer.confirmationCode.matches(Regex("[0-9]{6}")))
+        val otherIdentity = TvPairingTarget(target.address, target.port, ByteArray(32), nonce)
+        assertFalse(offer.confirmationCode == otherIdentity.comparisonCode())
+        assertFalse(offer.toString().contains(offer.qrValue))
+    }
+
+    @Test
+    fun `scanner rejects public addresses links version changes and ambiguous representations`() {
+        val qr = target.publicOffer().qrValue
+        val rejected = listOf(
+            "https://example.invalid/",
+            qr.replace("/v1/", "/v2/"),
+            qr.replace("192.168.10.20", "8.8.8.8"),
+            qr.replace("192.168.10.20", "127.0.0.1"),
+            qr.replace("192.168.10.20", "169.254.10.20"),
+            qr.replace("192.168.10.20", "172.32.10.20"),
+            qr.replace("192.168.10.20", "192.168.010.20"),
+            qr.replace("45678", "0"),
+            qr.replace("45678", "65536"),
+            "${qr.dropLast(1)}=",
+            "${qr}#extra",
+        )
+        rejected.forEach { assertNull(readTvPairingCode(it)) }
+        assertNotNull(readTvPairingAddress("10.0.0.1"))
+        assertNotNull(readTvPairingAddress("172.16.0.1"))
+        assertNotNull(readTvPairingAddress("172.31.255.254"))
+    }
+
+    @Test
+    fun `proof is bound to the current challenge`() {
+        val encoded = ByteArrayOutputStream()
+        DataOutputStream(encoded).writeTvPairingChallenge(nonce)
+
+        assertTrue(DataInputStream(ByteArrayInputStream(encoded.toByteArray())).hasTvPairingChallenge(nonce))
+        assertFalse(DataInputStream(ByteArrayInputStream(encoded.toByteArray())).hasTvPairingChallenge(pin))
+    }
+
+    @Test
+    fun `TLS trust requires the exact scanned certificate and a valid date`() {
+        val certificate = CertificateFactory.getInstance("X.509")
+            .generateCertificate(TEST_CERTIFICATE.byteInputStream()) as X509Certificate
+        val expectedPin = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
+        val clock = TestAppClock()
+        val trust = TvPairingPinnedCertificate(expectedPin, clock)
+
+        trust.checkServerTrusted(arrayOf(certificate), "EC")
+        assertFailsWith<CertificateException> {
+            TvPairingPinnedCertificate(pin, clock).checkServerTrusted(arrayOf(certificate), "EC")
+        }
+        clock.setWallClock(Instant.parse("2080-01-01T00:00:00Z"))
+        assertFailsWith<CertificateException> { trust.checkServerTrusted(arrayOf(certificate), "EC") }
+    }
+
+    @Test
+    fun `session credentials round trip only after the transfer callback`() {
+        val encoded = ByteArrayOutputStream()
+        val url = "https://audiobooks.example.invalid/path"
+        val token = AuthToken("example-refresh-credential")
+        var starting = false
+        DataOutputStream(encoded).writeTvPairingSession(url, token) {
+            assertFalse(String(encoded.toByteArray()).contains(token.value))
+            starting = true
+        }
+        assertTrue(starting)
+
+        val received = assertNotNull(DataInputStream(ByteArrayInputStream(encoded.toByteArray())).readTvPairingSession())
+        assertEquals(url, received.serverUrl)
+        assertEquals(token, received.refreshToken)
+        assertFalse(received.toString().contains(token.value))
+        assertFalse(received.toString().contains(url))
+    }
+
+    @Test
+    fun `session rejects out of bounds and malformed lengths and invalid UTF-8`() {
+        val malformed = listOf(
+            encodedFrame { writeInt(-1) },
+            encodedFrame { writeInt(Int.MAX_VALUE) },
+            encodedFrame {
+                writeInt(1)
+                writeByte(0xFF)
+            },
+            encodedFrame {
+                writeInt(1)
+                writeByte('x'.code)
+                writeInt(0)
+            },
+        )
+
+        malformed.forEach { assertNull(DataInputStream(ByteArrayInputStream(it)).readTvPairingSession()) }
+    }
+
+    private fun encodedFrame(write: DataOutputStream.() -> Unit): ByteArray {
+        val encoded = ByteArrayOutputStream()
+        DataOutputStream(encoded).write()
+        return encoded.toByteArray()
+    }
+}
+
+private const val TEST_CERTIFICATE = """
+-----BEGIN CERTIFICATE-----
+MIIBUjCB+aADAgECAghGlekHKDVk+zAKBggqhkjOPQQDAzAdMRswGQYDVQQDExJC
+b29rV2F2ZSBUZXN0IE9ubHkwIBcNMTkxMjMxMjMwMDAwWhgPMjA2OTEyMzAyMzAw
+MDBaMB0xGzAZBgNVBAMTEkJvb2tXYXZlIFRlc3QgT25seTBZMBMGByqGSM49AgEG
+CCqGSM49AwEHA0IABEoMC4QpgFYNeDz/vY1Ho1b/YPrw+xHW9NHXIZCzmR+JSdsc
+er0E5nDz4gPp82/FMNv3XZ0CLv+8jOeUGC9Y7jyjITAfMB0GA1UdDgQWBBS+PaNY
+80sytcdl95dV6xyJkKS9xzAKBggqhkjOPQQDAwNIADBFAiAmwgW9hoITfoPTmH0J
+Uq+QZdASncTKr8e9t/uUwuLCaQIhAJCayQ3+974bOxJtv5NIQ1AIQJSr8FL0Ig9R
+sclh/1qI
+-----END CERTIFICATE-----
+"""

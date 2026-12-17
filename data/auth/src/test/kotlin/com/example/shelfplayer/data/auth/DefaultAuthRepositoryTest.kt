@@ -23,6 +23,7 @@ import com.example.shelfplayer.core.model.ProfileRole
 import com.example.shelfplayer.core.model.ServerCandidate
 import com.example.shelfplayer.core.model.ServerProbe
 import com.example.shelfplayer.core.model.asFailure
+import com.example.shelfplayer.core.model.auth.AuthToken
 import com.example.shelfplayer.core.model.auth.SessionIdentity
 import com.example.shelfplayer.core.model.auth.SessionStatus
 import com.example.shelfplayer.core.model.lock.ProfileLockState
@@ -199,6 +200,53 @@ class DefaultAuthRepositoryTest {
         assertEquals("access-1", tokens.accessTokenFor(profile.id)?.value)
         assertNull(tokens.current())
         assertNull(settings.activeProfileId.first())
+    }
+
+    @Test
+    fun `a TV pairing exchanges the offered token and stores only the rotated session`() = runTest {
+        val profile = assertIs<AppResult.Success<Profile>>(
+            repository.importTvPairingSession("books.example", AuthToken("pairing-refresh")),
+        ).value
+
+        assertEquals(listOf(FakeAuthGateway.Refresh("https://books.example", "pairing-refresh")), gateway.refreshCalls)
+        assertEquals("access-1", tokens.accessTokenFor(profile.id)?.value)
+        assertEquals("refresh-1", tokens.refreshTokenFor(profile.id)?.value)
+        assertTrue(gateway.signInCalls.isEmpty())
+        assertNull(settings.activeProfileId.first())
+    }
+
+    @Test
+    fun `a pairing failure revokes the temporary session only before transfer begins`() = runTest {
+        val phone = successfulSignIn()
+        gateway.signInResult = AppResult.Success(FakeAuthGateway.session(refreshToken = "tv-refresh"))
+        val issuer = TvPairingSessionIssuer(gateway, repository)
+        val error = AppError.Security(summary = "Pairing failed.")
+        val beforeTransfer = issuer.issue("books.example", "ada", "pw") { _, token, _ ->
+            assertEquals(AuthToken("tv-refresh"), token)
+            error.asFailure()
+        }
+        val afterTransfer = issuer.issue("books.example", "ada", "pw") { _, _, started ->
+            started()
+            error.asFailure()
+        }
+
+        assertEquals(error, assertIs<AppResult.Failure>(beforeTransfer).error)
+        assertEquals(error, assertIs<AppResult.Failure>(afterTransfer).error)
+        assertEquals(listOf(FakeAuthGateway.Refresh("https://books.example", "tv-refresh")), gateway.pairingRevocations)
+        assertEquals(phone.id, settings.activeProfileId.first())
+        assertEquals("refresh-1", tokens.refreshTokenFor(phone.id)?.value)
+    }
+
+    @Test
+    fun `an older server cannot issue a separate TV session`() = runTest {
+        val probe = assertIs<AppResult.Success<ServerProbe>>(gateway.probeResult).value
+        gateway.probeResult = AppResult.Success(probe.copy(serverVersion = "2.35.0"))
+        val issuer = TvPairingSessionIssuer(gateway, repository)
+
+        val result = issuer.issue("books.example", "ada", "pw") { _, _, _ -> error("must not transfer") }
+
+        assertIs<AppError.ApiCompatibility>(assertIs<AppResult.Failure>(result).error)
+        assertTrue(gateway.signInCalls.isEmpty())
     }
 
     /** PRODUCT_SPEC AUTH-001 — the password is used and dropped; only the token is stored. */

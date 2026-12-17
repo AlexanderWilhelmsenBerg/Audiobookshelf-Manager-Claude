@@ -1,0 +1,184 @@
+package com.example.shelfplayer.feature.tvpairing
+
+import androidx.annotation.StringRes
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.shelfplayer.R
+import com.example.shelfplayer.core.model.AppError
+import com.example.shelfplayer.core.model.AppResult
+import com.example.shelfplayer.core.model.ServerCandidate
+import com.example.shelfplayer.domain.repository.ProfileRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+/** AUTH-001/002 — setup issues a separate TV session. The password travels directly from the form to send. */
+@HiltViewModel
+internal class PairTvViewModel @Inject constructor(
+    profiles: ProfileRepository,
+    private val coordinator: TvPairingCoordinator,
+) : ViewModel() {
+    private val state = MutableStateFlow(PairTvState())
+    val uiState = state.asStateFlow()
+
+    private var pairingQr: String? = null
+
+    val savedServers = combine(profiles.observeServers(), profiles.observeProfiles()) { servers, accounts ->
+        val usernamesByServer = accounts.filterNot { it.isFixture }.groupBy { it.serverId }
+        servers.filterNot { it.isFixture }.map { server ->
+            PairTvSavedServer(
+                address = server.baseUrl,
+                usernames = usernamesByServer[server.id].orEmpty().map { it.username }.distinct().sorted(),
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(), emptyList())
+
+    fun startScan(): Boolean {
+        val current = state.value
+        if (current.step != PairTvStep.Scan || current.isBusy) return false
+        state.value = current.copy(isBusy = true, message = null)
+        return true
+    }
+
+    fun onScanned(raw: String?) {
+        if (!isScanning()) return
+        val code = raw?.let(::readTvPairingCode)
+        if (code == null) {
+            onScanClosed(PairTvMessage.InvalidQr)
+        } else {
+            pairingQr = raw
+            state.value = PairTvState(step = PairTvStep.Confirm, code = code)
+        }
+    }
+
+    fun onScanClosed(message: PairTvMessage? = null) {
+        if (isScanning()) state.value = PairTvState(message = message)
+    }
+
+    private fun isScanning() = state.value.step == PairTvStep.Scan && state.value.isBusy
+
+    fun confirmCode() = state.update {
+        if (it.step == PairTvStep.Confirm) it.copy(step = PairTvStep.Server, code = null) else it
+    }
+
+    fun reset() {
+        if (state.value.isBusy) return
+        pairingQr = null
+        state.value = PairTvState()
+    }
+
+    fun changeAddress(address: String) = state.update {
+        if (it.step == PairTvStep.Server && !it.isBusy) it.copy(address = address, message = null) else it
+    }
+
+    fun checkAddress(address: String = state.value.address) {
+        val current = state.value
+        if (current.step != PairTvStep.Server || current.isBusy || address.isBlank()) return
+        state.value = current.copy(address = address, isBusy = true, message = null)
+        viewModelScope.launch {
+            when (val result = coordinator.probeServer(address.trim())) {
+                is AppResult.Failure -> state.update { it.copy(isBusy = false, message = addressError(result.error)) }
+
+                is AppResult.Success -> acceptServer(result.value)
+            }
+        }
+    }
+
+    private fun addressError(error: AppError): PairTvMessage = when (error) {
+        is AppError.Security -> PairTvMessage.SecureAddressRequired
+        is AppError.ApiCompatibility -> PairTvMessage.CompatibleServerRequired
+        is AppError.Network, is AppError.Timeout -> PairTvMessage.AddressUnavailable
+        else -> PairTvMessage.InvalidAddress
+    }
+
+    private fun acceptServer(candidate: ServerCandidate) {
+        val known = savedServers.value.firstOrNull { it.address == candidate.serverUrl }
+        state.update {
+            it.copy(
+                step = PairTvStep.SignIn,
+                address = candidate.serverUrl,
+                username = known?.usernames?.singleOrNull().orEmpty(),
+                candidate = candidate,
+                isBusy = false,
+            )
+        }
+    }
+
+    fun changeServer() = state.update {
+        if (it.step == PairTvStep.SignIn && !it.isBusy) {
+            it.copy(step = PairTvStep.Server, candidate = null, username = "", message = null)
+        } else {
+            it
+        }
+    }
+
+    fun changeUsername(username: String) = state.update {
+        if (it.step == PairTvStep.SignIn && !it.isBusy) it.copy(username = username, message = null) else it
+    }
+
+    fun pair(password: String) {
+        val current = state.value
+        val qr = pairingQr ?: return
+        val candidate = current.candidate ?: return
+        if (current.step != PairTvStep.SignIn || current.isBusy) return
+        if (current.username.isBlank() || password.isEmpty()) return
+        state.value = current.copy(isBusy = true, message = null)
+        viewModelScope.launch {
+            when (val result = coordinator.send(qr, candidate.serverUrl, current.username.trim(), password)) {
+                is AppResult.Success -> finishPairing(PairTvState(step = PairTvStep.Complete))
+
+                is AppResult.Failure -> handlePairingFailure(result.error)
+            }
+        }
+    }
+
+    private fun handlePairingFailure(error: AppError) {
+        when (error) {
+            is AppError.Authentication -> state.update {
+                it.copy(isBusy = false, message = PairTvMessage.Authentication)
+            }
+
+            is AppError.Network, is AppError.Timeout ->
+                finishPairing(PairTvState(message = PairTvMessage.ConnectionLost))
+
+            else -> finishPairing(PairTvState(message = PairTvMessage.Restart))
+        }
+    }
+
+    private fun finishPairing(finalState: PairTvState) {
+        pairingQr = null
+        state.value = finalState
+    }
+}
+
+internal enum class PairTvStep { Scan, Confirm, Server, SignIn, Complete }
+
+internal data class PairTvState(
+    val step: PairTvStep = PairTvStep.Scan,
+    val code: String? = null,
+    val address: String = "",
+    val candidate: ServerCandidate? = null,
+    val username: String = "",
+    val isBusy: Boolean = false,
+    val message: PairTvMessage? = null,
+)
+
+internal data class PairTvSavedServer(val address: String, val usernames: List<String>)
+
+internal enum class PairTvMessage(@param:StringRes val label: Int) {
+    ScannerUnavailable(R.string.pair_tv_scanner_unavailable),
+    InvalidQr(R.string.pair_tv_invalid_qr),
+    SecureAddressRequired(R.string.pair_tv_https_required),
+    CompatibleServerRequired(R.string.pair_tv_compatible_server_required),
+    AddressUnavailable(R.string.pair_tv_address_unavailable),
+    InvalidAddress(R.string.pair_tv_invalid_address),
+    Authentication(R.string.pair_tv_credentials_rejected),
+    ConnectionLost(R.string.pair_tv_connection_lost),
+    Restart(R.string.pair_tv_restart),
+}

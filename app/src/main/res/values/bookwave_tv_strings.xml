@@ -4,4 +4,14 @@
     <string name="tv_featured_book">Featured book</string>
     <string name="tv_open_library">Open library</string>
     <string name="tv_empty_shelf">Open the library to sync books from your server.</string>
+    <string name="tv_pair_title">Pair with phone</string>
+    <string name="tv_pair_preparing">Preparing pairing…</string>
+    <string name="tv_pair_phone_settings">On your phone, open BookWave and go to Settings → Server → Pair a TV. Scan this QR code.</string>
+    <string name="tv_pair_same_network">Connect your phone and TV to the same local network.</string>
+    <string name="tv_pair_compare">Confirm this code on your phone</string>
+    <string name="tv_pair_qr_description">TV pairing QR code</string>
+    <string name="tv_pair_expired">Pairing timed out. Get a new code and try again.</string>
+    <string name="tv_pair_failed">Pairing failed. Check your connection, then get a new code.</string>
+    <string name="tv_pair_new_code">New code</string>
+    <string name="tv_pair_cancel">Cancel</string>
 </resources>

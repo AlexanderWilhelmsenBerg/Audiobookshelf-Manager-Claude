@@ -47,14 +47,18 @@ import com.example.shelfplayer.feature.browse.BookCover
 import com.example.shelfplayer.playback.PlaybackUiState
 
 @Composable
-internal fun BookWaveTvRoute(onOpenLibrary: () -> Unit, viewModel: BookWaveTvViewModel = hiltViewModel()) {
+internal fun BookWaveTvRoute(
+    onOpenLibrary: () -> Unit,
+    onPairWithPhone: () -> Unit,
+    viewModel: BookWaveTvViewModel = hiltViewModel(),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val playbackFailure by viewModel.playbackFailure.collectAsStateWithLifecycle()
 
     when (val current = state) {
         TvHomeState.Loading -> TvLoading()
 
-        TvHomeState.SignedOut -> TvSignInHome(onSignIn = onOpenLibrary)
+        TvHomeState.SignedOut -> TvSignInHome(onPairWithPhone = onPairWithPhone, onSignIn = onOpenLibrary)
 
         is TvHomeState.Library -> TvLibraryHome(
             library = current,
@@ -73,7 +77,7 @@ internal fun TvLoading() {
 }
 
 @Composable
-private fun TvSignInHome(onSignIn: () -> Unit) {
+internal fun TvSignInHome(onPairWithPhone: () -> Unit, onSignIn: () -> Unit) {
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -82,7 +86,10 @@ private fun TvSignInHome(onSignIn: () -> Unit) {
         ) {
             TvHeading(stringResource(R.string.app_name))
             Text(text = stringResource(R.string.profiles_empty_body), style = MaterialTheme.typography.titleLarge)
-            TvAction(stringResource(R.string.sign_in_title), onSignIn, initialFocus = true)
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                TvAction(stringResource(R.string.tv_pair_title), onPairWithPhone, initialFocus = true)
+                TvAction(stringResource(R.string.sign_in_title), onSignIn)
+            }
         }
     }
 }
@@ -215,12 +222,12 @@ private fun TvBookRow(title: String, books: List<Book>, onPlay: (Book) -> Unit) 
 }
 
 @Composable
-private fun TvHeading(text: String) {
+internal fun TvHeading(text: String) {
     Text(text, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
 }
 
 @Composable
-private fun TvAction(label: String, onClick: () -> Unit, initialFocus: Boolean = false) {
+internal fun TvAction(label: String, onClick: () -> Unit, initialFocus: Boolean = false) {
     val shape = RoundedCornerShape(6.dp)
     val focus = remember { FocusRequester() }
     Button(

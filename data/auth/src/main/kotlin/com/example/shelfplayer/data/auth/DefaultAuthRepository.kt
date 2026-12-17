@@ -19,6 +19,7 @@ import com.example.shelfplayer.core.model.ServerCandidate
 import com.example.shelfplayer.core.model.asFailure
 import com.example.shelfplayer.core.model.auth.AccountState
 import com.example.shelfplayer.core.model.auth.AuthSession
+import com.example.shelfplayer.core.model.auth.AuthToken
 import com.example.shelfplayer.core.model.auth.SessionIdentity
 import com.example.shelfplayer.core.model.auth.SessionStatus
 import com.example.shelfplayer.core.model.flatMap
@@ -110,6 +111,25 @@ class DefaultAuthRepository @Inject constructor(
                     // Reached only for an accepted credential, so nothing below can leave a profile
                     // behind for a failed sign-in (PRODUCT_SPEC AUTH-001).
                     AppResult.Success(persist(normalized, session))
+                }
+            }
+        }
+
+    override suspend fun importTvPairingSession(serverUrl: String, refreshToken: AuthToken): AppResult<Profile> =
+        withContext(ioDispatcher) {
+            if (sessionTokens.linkedCredentials != null) return@withContext importRequired()
+            if (settings.activeProfileId.first() != null) {
+                return@withContext AppError.Security(summary = "The TV is already signed in.").asFailure()
+            }
+            probeServer(serverUrl).flatMap(::validateTvPairingServer).flatMap { candidate ->
+                gateway.auth.refresh(candidate.serverUrl, refreshToken).flatMap { session ->
+                    if (session.refreshToken == null) {
+                        unrenewableTvPairingSession()
+                    } else {
+                        urlNormalizer.normalize(candidate.serverUrl).flatMap { normalized ->
+                            AppResult.Success(persist(normalized, session))
+                        }
+                    }
                 }
             }
         }

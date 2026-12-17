@@ -18,6 +18,7 @@ android {
         val installId = requireNotNull(applicationId)
         resValue("string", "system_action_package", installId)
         buildConfigField("boolean", "BOOKWAVE_COMPANION", companion.toString())
+        manifestPlaceholders["bookwavePhoneTvPairing"] = !companion
         manifestPlaceholders["bookwaveInstallLabel"] =
             if (companion) "@string/companion_app_name" else "@string/app_name"
         manifestPlaceholders["bookwaveInstallIcon"] =
@@ -120,8 +121,10 @@ dependencies {
     implementation(libs.androidx.hilt.work)
     ksp(libs.androidx.hilt.compiler)
     implementation(libs.coil.compose)
+    implementation(libs.google.code.scanner)
     implementation(libs.haze)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.zxing.core)
     // Garmin Connect IQ Mobile SDK; exact version pinned in the catalog. Garmin Connect Mobile is
     // still the wireless transport service at runtime and its absence is exposed by GarminBridge.
     implementation(libs.garmin.connectiq)

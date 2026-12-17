@@ -189,6 +189,20 @@ class AbsAuthContractTest {
         val request = server.takeRequest()
         assertEquals("/logout", request.path)
         assertEquals("Bearer that-profiles-token", request.getHeader("Authorization"))
+        assertNull(request.getHeader("x-refresh-token"))
+    }
+
+    @Test
+    fun `revoking an untransferred TV session uses only its own refresh token`() = runTest {
+        server.enqueue(ContractFixtures.response("logout"))
+
+        assertIs<AppResult.Success<*>>(api.revokePairingSession(baseUrl(), AuthToken("unused-tv-refresh")))
+
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/logout", request.path)
+        assertEquals("unused-tv-refresh", request.getHeader("x-refresh-token"))
+        assertNull(request.getHeader("Authorization"))
     }
 
     // --- Base URL handling ------------------------------------------------------------------------

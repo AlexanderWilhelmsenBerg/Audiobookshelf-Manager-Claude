@@ -86,7 +86,10 @@ internal interface AuthService {
     suspend fun metadataProviders(@Header(AUTHORIZATION) bearer: String): Response<MetadataProvidersDto>
 
     @POST("logout")
-    suspend fun logout(@Header(AUTHORIZATION) bearer: String): Response<Unit>
+    suspend fun logout(
+        @Header(AUTHORIZATION) bearer: String? = null,
+        @Header("x-refresh-token") refreshToken: String? = null,
+    ): Response<Unit>
 }
 
 /**

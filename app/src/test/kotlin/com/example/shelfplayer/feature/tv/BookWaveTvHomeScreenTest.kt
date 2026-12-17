@@ -1,10 +1,15 @@
 package com.example.shelfplayer.feature.tv
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
@@ -67,6 +72,50 @@ class BookWaveTvHomeScreenTest {
             pressKey(Key.DirectionCenter)
         }
         assertEquals(1, opened)
+    }
+
+    @Test
+    fun `the TV remote can start phone pairing or move right to manual sign-in`() {
+        var pairRequests = 0
+        var signIns = 0
+        compose.setContent {
+            MaterialTheme {
+                TvSignInHome(onPairWithPhone = { pairRequests++ }, onSignIn = { signIns++ })
+            }
+        }
+
+        compose.onNodeWithText(label(R.string.tv_pair_title)).assertIsFocused().performKeyInput {
+            pressKey(Key.DirectionCenter)
+            pressKey(Key.DirectionRight)
+        }
+        compose.onNodeWithText(label(R.string.sign_in_title)).assertIsFocused().performKeyInput {
+            pressKey(Key.DirectionCenter)
+        }
+        assertEquals(1, pairRequests)
+        assertEquals(1, signIns)
+    }
+
+    @Test
+    fun `expiry removes the QR and lets the TV remote request a new code`() {
+        val code = "012345"
+        var state: TvPairingScreenState by mutableStateOf(TvPairingScreenState.Ready(ImageBitmap(16, 16), code))
+        var retries = 0
+        compose.setContent {
+            MaterialTheme {
+                BookWaveTvPairingScreen(state = state, onRetry = { retries++ }, onCancel = {})
+            }
+        }
+
+        compose.onNodeWithContentDescription(label(R.string.tv_pair_qr_description)).assertExists()
+        compose.onNodeWithText(code).assertExists()
+        compose.runOnIdle { state = TvPairingScreenState.Expired }
+
+        compose.onNodeWithContentDescription(label(R.string.tv_pair_qr_description)).assertDoesNotExist()
+        compose.onNodeWithText(code).assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.tv_pair_new_code)).assertIsFocused().performKeyInput {
+            pressKey(Key.DirectionCenter)
+        }
+        assertEquals(1, retries)
     }
 
     private fun library(shelves: HomeShelves) = TvHomeState.Library(

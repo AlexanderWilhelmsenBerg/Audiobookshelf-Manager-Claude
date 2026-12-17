@@ -1,6 +1,6 @@
 # BookWave on Android TV, Google Cast, and household voice playback
 
-Implementation has started with the TV launcher and phone output entry. Native Cast, QR pairing, TV updates, and voice playback each have a separate acceptance gate.
+Implementation has started with the TV launcher, phone output entry, and QR sign-in. Native Cast, QR pairing, TV updates, and voice playback each have a separate acceptance gate.
 
 The verified GitHub `main` baseline is `4644611b`. The implementation worktree is based on `e77788b1`. The signed debug delivery branch layers this slice on build 2364 source `5cb605e7`. The phone proof must also cover BookWave Companion on the same handset. Primary ownership belongs to Android System & Auto, with UI & Experience, Playback & Lifecycle, Security & Privacy, Build & Dependencies, and Test & Acceptance reviewing their respective boundaries.
 
@@ -42,6 +42,8 @@ Before adding the SDK, verify its resolved runtime graph against the stable Goog
 See [Android TV setup](https://developer.android.com/training/tv/get-started/create), [Cast device registration](https://developers.google.com/cast/docs/registration), and [Cast Connect receiver integration](https://developers.google.com/cast/docs/android_tv_receiver/core_features).
 
 ### 2. Standalone TV playback and QR sign-in
+
+The QR sign-in entry is **Pair with phone** on the TV and **Settings → Server → Pair a TV** in the main Android app. The phone must have Google Play services for scanning and be on the same private Wi-Fi or Ethernet network as the TV. After comparing the six-digit code, the parent selects a saved server or types its address on the phone, then signs in there. QR sign-in requires HTTPS and Audiobookshelf 2.35.1 or newer for independent refresh tokens. The link expires after three minutes or when the pairing screen closes. Manual server sign-in remains available on the TV.
 
 1. Build an accessible TV Home, Library, Book Details, Now Playing and Settings using the existing Room-backed repositories, playback controller, and access rules. Serve one explicitly selected listener profile at launch. Respect the profile lock before showing any library or playback metadata.
 2. Show a versioned, high-entropy, expiring, single-use pairing challenge and receiver key fingerprint in the TV QR. The main BookWave app scans it, confirms the matching code and TV, and establishes a pinned encrypted connection on the local network. Only a pairing screen opens the listener, and expiry or cancel closes it. Handle local-network permission, isolation, hostname resolution, and the TV's ability to reach the selected Audiobookshelf server.

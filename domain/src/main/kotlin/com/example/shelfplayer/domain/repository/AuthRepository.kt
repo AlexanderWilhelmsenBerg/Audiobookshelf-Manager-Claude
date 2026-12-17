@@ -1,10 +1,12 @@
 package com.example.shelfplayer.domain.repository
 
+import com.example.shelfplayer.core.model.AppError
 import com.example.shelfplayer.core.model.AppResult
 import com.example.shelfplayer.core.model.Profile
 import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.ServerCandidate
 import com.example.shelfplayer.core.model.auth.AccountState
+import com.example.shelfplayer.core.model.auth.AuthToken
 import com.example.shelfplayer.core.model.auth.SessionStatus
 
 /**
@@ -41,6 +43,10 @@ interface AuthRepository {
      * that profile's downloads and progress (PRODUCT_SPEC AUTH-004).
      */
     suspend fun signIn(serverUrl: String, username: String, password: String): AppResult<Profile>
+
+    /** First-time TV setup redeems a fresh, independently issued server session. */
+    suspend fun importTvPairingSession(serverUrl: String, refreshToken: AuthToken): AppResult<Profile> =
+        AppResult.Failure(AppError.Security(summary = "TV pairing is unavailable for this installation."))
 
     /**
      * Makes [profileId]'s stored credential the one outgoing requests use.

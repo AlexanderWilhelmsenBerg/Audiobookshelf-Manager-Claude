@@ -4,4 +4,14 @@
     <string name="tv_featured_book">Utvalgt bok</string>
     <string name="tv_open_library">Åpne biblioteket</string>
     <string name="tv_empty_shelf">Åpne biblioteket for å synkronisere bøker fra serveren.</string>
+    <string name="tv_pair_title">Koble til med telefonen</string>
+    <string name="tv_pair_preparing">Gjør klar tilkoblingen…</string>
+    <string name="tv_pair_phone_settings">Åpne BookWave på telefonen og gå til Innstillinger → Server → Koble til en TV. Skann denne QR-koden.</string>
+    <string name="tv_pair_same_network">Koble telefonen og TV-en til det samme lokale nettverket.</string>
+    <string name="tv_pair_compare">Bekreft denne koden på telefonen</string>
+    <string name="tv_pair_qr_description">QR-kode for TV-tilkobling</string>
+    <string name="tv_pair_expired">Tilkoblingen ble tidsavbrutt. Hent en ny kode og prøv igjen.</string>
+    <string name="tv_pair_failed">Kunne ikke koble til. Sjekk tilkoblingen og hent en ny kode.</string>
+    <string name="tv_pair_new_code">Ny kode</string>
+    <string name="tv_pair_cancel">Avbryt</string>
 </resources>

@@ -54,6 +54,8 @@ retrofit = "3.0.0"
 # Images / visual effects
 coil = "2.7.0"
 haze = "1.6.10"
+googleCodeScanner = "16.1.0"
+zxing = "3.5.4"
 
 # Test
 junit4 = "4.13.2"
@@ -134,6 +136,8 @@ retrofit-kotlinx-serialization = { group = "com.squareup.retrofit2", name = "con
 # --- Images / visual effects ---------------------------------------------------------------------
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
 haze = { group = "dev.chrisbanes.haze", name = "haze", version.ref = "haze" }
+google-code-scanner = { group = "com.google.android.gms", name = "play-services-code-scanner", version.ref = "googleCodeScanner" }
+zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 
 # --- Test ----------------------------------------------------------------------------------------
 androidx-test-core = { group = "androidx.test", name = "core-ktx", version.ref = "androidxTestCore" }

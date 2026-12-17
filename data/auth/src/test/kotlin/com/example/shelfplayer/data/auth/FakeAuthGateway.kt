@@ -70,6 +70,7 @@ internal class FakeAuthGateway :
     val signInCalls = mutableListOf<SignIn>()
     val signOutCalls = mutableListOf<SignOut>()
     val refreshCalls = mutableListOf<Refresh>()
+    val pairingRevocations = mutableListOf<Refresh>()
     val currentAccountCalls = mutableListOf<CurrentAccount>()
 
     override val auth: AuthApi get() = this
@@ -97,6 +98,11 @@ internal class FakeAuthGateway :
     override suspend fun signOut(serverUrl: String, accessToken: AuthToken): AppResult<Unit> {
         signOutCalls += SignOut(serverUrl, accessToken.value)
         return signOutResult
+    }
+
+    override suspend fun revokePairingSession(serverUrl: String, refreshToken: AuthToken): AppResult<Unit> {
+        pairingRevocations += Refresh(serverUrl, refreshToken.value)
+        return AppResult.Success(Unit)
     }
 
     // The remaining sub-APIs are not part of what these tests exercise. They fail loudly rather than

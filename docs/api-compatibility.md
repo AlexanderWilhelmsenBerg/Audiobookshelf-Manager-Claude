@@ -186,8 +186,13 @@ something the adapter may assume:
 | Health | `GET /healthcheck`, `GET /ping` | Readiness only. |
 | First-run setup | `POST /init` | Creates the root user. Used by the contract fixture container, never by the app. |
 | Login | `POST /login` | See the token note below. |
-| Token refresh | `POST /auth/refresh` | What `AUTH-004` needs to extend a session without re-prompting. |
-| Logout | `POST /logout` | |
+| Token refresh | `POST /auth/refresh` | Extends an existing BookWave session or exchanges the TV pairing credential for its own rotated tokens. |
+| Logout | `POST /logout` | TV pairing uses `x-refresh-token` to revoke a newly issued session when transfer never starts. |
+
+Phone-assisted TV sign-in requires HTTPS and Audiobookshelf 2.35.1 or newer. The phone uses
+`POST /login` with `x-return-tokens: true` to request a separate session for the TV. Audiobookshelf
+2.35.1 fixed duplicate refresh tokens across sessions.
+[Audiobookshelf 2.35.1 release](https://github.com/advplyr/audiobookshelf/releases/tag/v2.35.1)
 | Token → user | `POST /api/authorize` | The cold-start exchange that turns a stored token into a user and permissions. |
 
 ### The mobile token model
