@@ -26,12 +26,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -230,6 +233,7 @@ internal fun TvHeading(text: String) {
 internal fun TvAction(label: String, onClick: () -> Unit, initialFocus: Boolean = false) {
     val shape = RoundedCornerShape(6.dp)
     val focus = remember { FocusRequester() }
+    val inputMode = LocalInputModeManager.current
     Button(
         onClick = onClick,
         modifier = Modifier.heightIn(min = 56.dp).focusRequester(focus).tvFocusOutline(shape),
@@ -237,7 +241,14 @@ internal fun TvAction(label: String, onClick: () -> Unit, initialFocus: Boolean 
     ) {
         Text(label, style = MaterialTheme.typography.titleMedium)
     }
-    if (initialFocus) LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(initialFocus) {
+        if (initialFocus) {
+            // The target can be composed before the window finishes its first TV layout.
+            withFrameNanos { }
+            inputMode.requestInputMode(InputMode.Keyboard)
+            focus.requestFocus()
+        }
+    }
 }
 
 @Composable

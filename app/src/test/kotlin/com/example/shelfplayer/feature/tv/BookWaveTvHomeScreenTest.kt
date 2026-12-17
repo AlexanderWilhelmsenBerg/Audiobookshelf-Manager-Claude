@@ -24,6 +24,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
@@ -75,6 +76,7 @@ class BookWaveTvHomeScreenTest {
     }
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun `the TV remote can start phone pairing or move right to manual sign-in`() {
         var pairRequests = 0
         var signIns = 0
@@ -96,6 +98,7 @@ class BookWaveTvHomeScreenTest {
     }
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun `expiry removes the QR and lets the TV remote request a new code`() {
         val code = "012345"
         var state: TvPairingScreenState by mutableStateOf(TvPairingScreenState.Ready(ImageBitmap(16, 16), code))

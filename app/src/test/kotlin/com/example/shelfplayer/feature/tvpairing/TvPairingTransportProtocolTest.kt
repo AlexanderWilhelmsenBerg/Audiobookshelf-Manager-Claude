@@ -11,6 +11,7 @@ import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.time.Instant
+import java.util.Base64
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -41,7 +42,7 @@ class TvPairingTransportProtocolTest {
         assertTrue(offer.confirmationCode.matches(Regex("[0-9]{6}")))
         val otherIdentity = TvPairingTarget(target.address, target.port, ByteArray(32), nonce)
         assertFalse(offer.confirmationCode == otherIdentity.comparisonCode())
-        assertFalse(offer.toString().contains(offer.qrValue))
+        assertEquals("TvPairingOffer(<redacted>)", "$offer")
     }
 
     @Test
@@ -77,8 +78,9 @@ class TvPairingTransportProtocolTest {
 
     @Test
     fun `TLS trust requires the exact scanned certificate and a valid date`() {
+        val encoded = Base64.getMimeDecoder().decode(TEST_CERTIFICATE)
         val certificate = CertificateFactory.getInstance("X.509")
-            .generateCertificate(TEST_CERTIFICATE.byteInputStream()) as X509Certificate
+            .generateCertificate(encoded.inputStream()) as X509Certificate
         val expectedPin = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
         val clock = TestAppClock()
         val trust = TvPairingPinnedCertificate(expectedPin, clock)
@@ -103,11 +105,12 @@ class TvPairingTransportProtocolTest {
         }
         assertTrue(starting)
 
-        val received = assertNotNull(DataInputStream(ByteArrayInputStream(encoded.toByteArray())).readTvPairingSession())
+        val input = DataInputStream(ByteArrayInputStream(encoded.toByteArray()))
+        val received = assertNotNull(input.readTvPairingSession())
         assertEquals(url, received.serverUrl)
         assertEquals(token, received.refreshToken)
-        assertFalse(received.toString().contains(token.value))
-        assertFalse(received.toString().contains(url))
+        assertFalse("$received".contains(token.value))
+        assertFalse("$received".contains(url))
     }
 
     @Test
@@ -137,7 +140,6 @@ class TvPairingTransportProtocolTest {
 }
 
 private const val TEST_CERTIFICATE = """
------BEGIN CERTIFICATE-----
 MIIBUjCB+aADAgECAghGlekHKDVk+zAKBggqhkjOPQQDAzAdMRswGQYDVQQDExJC
 b29rV2F2ZSBUZXN0IE9ubHkwIBcNMTkxMjMxMjMwMDAwWhgPMjA2OTEyMzAyMzAw
 MDBaMB0xGzAZBgNVBAMTEkJvb2tXYXZlIFRlc3QgT25seTBZMBMGByqGSM49AgEG
@@ -146,5 +148,4 @@ er0E5nDz4gPp82/FMNv3XZ0CLv+8jOeUGC9Y7jyjITAfMB0GA1UdDgQWBBS+PaNY
 80sytcdl95dV6xyJkKS9xzAKBggqhkjOPQQDAwNIADBFAiAmwgW9hoITfoPTmH0J
 Uq+QZdASncTKr8e9t/uUwuLCaQIhAJCayQ3+974bOxJtv5NIQ1AIQJSr8FL0Ig9R
 sclh/1qI
------END CERTIFICATE-----
 """

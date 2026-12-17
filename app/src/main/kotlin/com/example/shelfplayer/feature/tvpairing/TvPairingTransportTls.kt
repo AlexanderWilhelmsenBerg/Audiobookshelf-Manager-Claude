@@ -1,5 +1,6 @@
 package com.example.shelfplayer.feature.tvpairing
 
+import android.annotation.SuppressLint
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import com.example.shelfplayer.core.common.time.AppClock
@@ -99,6 +100,8 @@ private class TvPairingServerKey(
 }
 
 /** This trust manager is created solely for one QR offer. The scanned pin identifies the TV's TLS leaf. */
+// Pairing uses an ephemeral self-signed leaf. Only the exact scanned certificate is trusted, within its validity dates.
+@SuppressLint("CustomX509TrustManager")
 internal class TvPairingPinnedCertificate(private val pin: ByteArray, private val clock: AppClock) : X509TrustManager {
     override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
         val certificate = chain?.singleOrNull() ?: throw CertificateException("Expected one pairing certificate.")
