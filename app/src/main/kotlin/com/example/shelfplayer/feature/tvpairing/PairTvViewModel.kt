@@ -94,7 +94,10 @@ internal class PairTvViewModel @Inject constructor(
         is AppError.Security -> PairTvMessage.SecureAddressRequired
         is AppError.ApiCompatibility -> PairTvMessage.CompatibleServerRequired
         is AppError.Network, is AppError.Timeout -> PairTvMessage.AddressUnavailable
-        else -> PairTvMessage.InvalidAddress
+        is AppError.Authentication, is AppError.Authorization, is AppError.Validation,
+        is AppError.Server, is AppError.Storage, is AppError.Download, is AppError.Playback,
+        is AppError.Conflict, is AppError.Canceled, is AppError.Unknown,
+        -> PairTvMessage.InvalidAddress
     }
 
     private fun acceptServer(candidate: ServerCandidate) {
@@ -147,7 +150,10 @@ internal class PairTvViewModel @Inject constructor(
             is AppError.Network, is AppError.Timeout ->
                 finishPairing(PairTvState(message = PairTvMessage.ConnectionLost))
 
-            else -> finishPairing(PairTvState(message = PairTvMessage.Restart))
+            is AppError.Authorization, is AppError.Validation, is AppError.Server,
+            is AppError.ApiCompatibility, is AppError.Storage, is AppError.Download, is AppError.Playback,
+            is AppError.Security, is AppError.Conflict, is AppError.Canceled, is AppError.Unknown,
+            -> finishPairing(PairTvState(message = PairTvMessage.Restart))
         }
     }
 

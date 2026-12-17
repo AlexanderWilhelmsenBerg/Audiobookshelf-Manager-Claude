@@ -12,6 +12,8 @@ import java.util.Base64
 
 private const val OFFER_PREFIX = "bookwave-tv://pair/v1/"
 private const val OFFER_FIELDS = 4
+private const val CERTIFICATE_FIELD = 2
+private const val CHALLENGE_FIELD = 3
 private const val MAX_OFFER_LENGTH = 144
 private const val MAX_PORT = 65535
 private const val MAX_OCTET = 255
@@ -68,16 +70,14 @@ internal fun readTvPairingTarget(raw: String): TvPairingTarget? {
 }
 
 private fun readTvPairingTarget(fields: List<String>): TvPairingTarget? {
-    val (host, rawPort, rawPin, rawNonce) = fields
+    val (host, rawPort) = fields
     val port = rawPort.toIntOrNull()?.takeIf { it in 1..MAX_PORT && it.toString() == rawPort }
     val address = readTvPairingAddress(host)
-    val pin = decodeOfferChunk(rawPin)
-    val nonce = decodeOfferChunk(rawNonce)
-    return if (address == null || port == null || pin == null || nonce == null) {
-        null
-    } else {
-        TvPairingTarget(address, port, pin, nonce)
-    }
+    if (port == null || address == null) return null
+
+    val pin = decodeOfferChunk(fields[CERTIFICATE_FIELD])
+    val nonce = decodeOfferChunk(fields[CHALLENGE_FIELD])
+    return if (pin == null || nonce == null) null else TvPairingTarget(address, port, pin, nonce)
 }
 
 private fun decodeOfferChunk(raw: String): ByteArray? = raw

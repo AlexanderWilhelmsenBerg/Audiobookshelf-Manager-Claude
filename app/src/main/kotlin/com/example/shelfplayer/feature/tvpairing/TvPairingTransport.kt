@@ -120,15 +120,15 @@ internal class TvPairingTransport @Inject constructor(
         while (true) {
             currentCoroutineContext().ensureActive()
             val peer = server.accept() as SSLSocket
-            val received = peer.use {
-                try {
+            val received = try {
+                peer.use {
                     peer.withTvPairingDeadline(EXCHANGE_TIMEOUT_MILLIS) {
                         receiveSession(peer, server, nonce, onSession)
                     }
-                } catch (_: IOException) {
-                    currentCoroutineContext().ensureActive()
-                    if (server.isClosed) connectionFailed() else null
                 }
+            } catch (_: IOException) {
+                currentCoroutineContext().ensureActive()
+                if (server.isClosed) connectionFailed() else null
             }
             if (received != null) return received
             if (server.isClosed) return AppError.Timeout("The phone did not finish pairing in time.").asFailure()

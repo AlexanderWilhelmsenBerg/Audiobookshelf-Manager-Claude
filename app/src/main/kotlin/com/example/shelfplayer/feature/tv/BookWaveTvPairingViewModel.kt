@@ -40,7 +40,7 @@ internal class BookWaveTvPairingViewModel @Inject constructor(
         when (state.value) {
             TvPairingScreenState.Idle, TvPairingScreenState.Expired, TvPairingScreenState.Failed -> Unit
 
-            else -> return
+            TvPairingScreenState.Preparing, is TvPairingScreenState.Ready, TvPairingScreenState.Completed -> return
         }
         val previous = attempt
         _state.value = TvPairingScreenState.Preparing
