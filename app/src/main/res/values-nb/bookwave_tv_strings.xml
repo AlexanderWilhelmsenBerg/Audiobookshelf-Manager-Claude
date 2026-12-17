@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tv_now_playing">Spilles nå</string>
+    <string name="tv_featured_book">Utvalgt bok</string>
+    <string name="tv_open_library">Åpne biblioteket</string>
+    <string name="tv_empty_shelf">Åpne biblioteket for å synkronisere bøker fra serveren.</string>
+</resources>

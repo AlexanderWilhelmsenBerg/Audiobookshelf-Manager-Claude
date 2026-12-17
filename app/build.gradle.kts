@@ -10,6 +10,7 @@ plugins {
 
 val companion = providers.gradleProperty("bookwave.companion").map(String::toBooleanStrict).orElse(false).get()
 val githubRelease = providers.gradleProperty("bookwave.githubRelease").map(String::toBooleanStrict).orElse(companion)
+val tvPrototype = providers.gradleProperty("bookwave.tvPrototype").map(String::toBooleanStrict).orElse(true)
 
 android {
     defaultConfig {
@@ -30,6 +31,7 @@ android {
     }
     buildTypes.named("debug") {
         resValue("string", "system_action_package", "${android.defaultConfig.applicationId}.debug")
+        manifestPlaceholders["bookwaveTvPrototype"] = !companion && tvPrototype.get()
     }
 
     namespace = "com.example.shelfplayer"

@@ -1,11 +1,23 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <!-- Manual system-route experiment only. Never invoke scanning or request location. -->
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"
         tools:targetApi="s" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- The media service and its search/browse filters merge from :playback, as in the main app manifest. -->
     <application tools:ignore="MissingMediaBrowserServiceIntentFilter,MissingIntentFilterForMediaSearch">
+        <activity
+            android:name=".feature.tv.BookWaveTvActivity"
+            android:banner="@drawable/bookwave_tv_banner"
+            android:enabled="${bookwaveTvPrototype}"
+            android:exported="${bookwaveTvPrototype}">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
         <provider
             android:name=".updates.UpdateApkProvider"
             android:authorities="${applicationId}.updates"

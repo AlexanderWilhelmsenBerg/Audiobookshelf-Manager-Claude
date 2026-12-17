@@ -14,6 +14,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
@@ -23,11 +26,13 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
+import com.example.shelfplayer.BuildConfig
 import com.example.shelfplayer.R
 import com.example.shelfplayer.core.model.playback.AudioOutput
 import com.example.shelfplayer.core.model.playback.AudioOutputActivitySource
@@ -53,6 +58,46 @@ import kotlin.test.assertTrue
 class AudioOutputLockChooserScreenTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun `output entry reports the heard route and opens the existing picker`() {
+        val requested = AudioOutput("speaker", "Phone speaker", DeviceKind.Speaker)
+        val selections = mutableListOf<String?>()
+        var expanded by mutableStateOf(false)
+        compose.setContent {
+            MaterialTheme {
+                AudioOutputAction(
+                    controls = OutputControls(
+                        outputs = listOf(requested, output),
+                        selectedId = requested.id,
+                        onSelect = { selections += it },
+                        presentation = AudioOutputPresentation(
+                            requested = OutputDestination.Output,
+                            requestedOutputId = requested.id,
+                            measurement = OutputMeasurement.Endpoint,
+                            measuredOutputId = output.id,
+                        ),
+                    ),
+                    expanded = expanded,
+                    onExpandedChange = { expanded = it },
+                )
+            }
+        }
+
+        val measuredLabel = label(R.string.player_output_playing_here, output.displayName)
+        val trigger = if (BuildConfig.BOOKWAVE_COMPANION) {
+            compose.onNodeWithContentDescription(label(R.string.player_output_current, requested.displayName))
+        } else {
+            compose.onNodeWithText(label(R.string.player_listen_on)).assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, measuredLabel),
+            )
+        }
+        trigger.performClick()
+
+        compose.onNodeWithText(requested.displayName).assertIsSelected()
+        compose.onNodeWithText(measuredLabel).assertIsNotSelected().performClick()
+        assertEquals(listOf<String?>(output.id), selections)
+    }
 
     @Test
     fun `ineligible unlocked output offers neither Keep nor Release`() {

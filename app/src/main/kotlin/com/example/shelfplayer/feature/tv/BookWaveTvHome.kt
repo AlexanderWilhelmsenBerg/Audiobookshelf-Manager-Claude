@@ -1,0 +1,241 @@
+package com.example.shelfplayer.feature.tv
+
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.shelfplayer.R
+import com.example.shelfplayer.core.model.library.Book
+import com.example.shelfplayer.feature.browse.BookCover
+import com.example.shelfplayer.playback.PlaybackUiState
+
+@Composable
+internal fun BookWaveTvRoute(onOpenLibrary: () -> Unit, viewModel: BookWaveTvViewModel = hiltViewModel()) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val playbackFailure by viewModel.playbackFailure.collectAsStateWithLifecycle()
+
+    when (val current = state) {
+        TvHomeState.Loading -> TvLoading()
+
+        TvHomeState.SignedOut -> TvSignInHome(onSignIn = onOpenLibrary)
+
+        is TvHomeState.Library -> TvLibraryHome(
+            library = current,
+            showPlaybackFailure = playbackFailure == current.profileId,
+            onPlay = { viewModel.playOrPause(current.profileId, it) },
+            onOpenLibrary = onOpenLibrary,
+        )
+    }
+}
+
+@Composable
+internal fun TvLoading() {
+    Surface(modifier = Modifier.fillMaxSize()) {
+        Box(contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+    }
+}
+
+@Composable
+private fun TvSignInHome(onSignIn: () -> Unit) {
+    Surface(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        ) {
+            TvHeading(stringResource(R.string.app_name))
+            Text(text = stringResource(R.string.profiles_empty_body), style = MaterialTheme.typography.titleLarge)
+            TvAction(stringResource(R.string.sign_in_title), onSignIn, initialFocus = true)
+        }
+    }
+}
+
+@Composable
+internal fun TvLibraryHome(
+    library: TvHomeState.Library,
+    showPlaybackFailure: Boolean,
+    onPlay: (Book) -> Unit,
+    onOpenLibrary: () -> Unit,
+) {
+    val featured = library.nowPlaying ?: library.shelves.continueListening.firstOrNull()
+        ?: library.shelves.recentlyAdded.firstOrNull()
+        ?: library.shelves.discover.firstOrNull()
+        ?: library.shelves.listenAgain.firstOrNull()
+    Surface(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            contentPadding = PaddingValues(horizontal = 48.dp, vertical = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TvHeading(stringResource(R.string.app_name))
+                    TvAction(stringResource(R.string.tv_open_library), onOpenLibrary, initialFocus = featured == null)
+                }
+            }
+            if (featured != null) {
+                item {
+                    TvFeaturedBook(
+                        book = featured,
+                        player = library.playback,
+                        onPlay = { onPlay(featured) },
+                    )
+                }
+            } else {
+                item {
+                    Text(stringResource(R.string.home_empty_title), style = MaterialTheme.typography.headlineMedium)
+                    Text(stringResource(R.string.tv_empty_shelf), style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+            if (showPlaybackFailure || library.playback?.hasFailed == true) item { TvPlaybackNotice() }
+            if (library.shelves.recentlyAdded.isNotEmpty()) {
+                item {
+                    TvBookRow(
+                        title = stringResource(R.string.shelf_recently_added),
+                        books = library.shelves.recentlyAdded,
+                        onPlay = onPlay,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvFeaturedBook(book: Book, player: PlaybackUiState?, onPlay: () -> Unit) {
+    val action = when {
+        player?.playWhenReady == true -> R.string.player_pause
+        player != null || book.progress?.position?.isPositive() == true -> R.string.player_resume
+        else -> R.string.player_play
+    }
+    val heading = when {
+        player != null -> R.string.tv_now_playing
+        action == R.string.player_resume -> R.string.shelf_continue_listening
+        else -> R.string.tv_featured_book
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        TvHeading(stringResource(heading))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BookCover(book, modifier = Modifier.width(156.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    book.title,
+                    style = MaterialTheme.typography.displaySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val subtitle = player?.currentChapter?.title ?: book.authors.firstOrNull()?.name
+                subtitle?.let { Text(it, style = MaterialTheme.typography.titleLarge) }
+                val progress = player?.fractionComplete ?: book.progress?.fractionComplete
+                if (progress != null) LinearProgressIndicator(progress = { progress })
+                TvAction(stringResource(action), onPlay, initialFocus = true)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvPlaybackNotice() {
+    Text(
+        text = stringResource(R.string.player_failed),
+        style = MaterialTheme.typography.bodyLarge,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
+@Composable
+private fun TvBookRow(title: String, books: List<Book>, onPlay: (Book) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        TvHeading(title)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(books, key = { it.id.value }) { book ->
+                val shape = RoundedCornerShape(6.dp)
+                Surface(
+                    onClick = { onPlay(book) },
+                    modifier = Modifier.width(168.dp).tvFocusOutline(shape),
+                    shape = shape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        BookCover(book, modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = book.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvHeading(text: String) {
+    Text(text, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
+}
+
+@Composable
+private fun TvAction(label: String, onClick: () -> Unit, initialFocus: Boolean = false) {
+    val shape = RoundedCornerShape(6.dp)
+    val focus = remember { FocusRequester() }
+    Button(
+        onClick = onClick,
+        modifier = Modifier.heightIn(min = 56.dp).focusRequester(focus).tvFocusOutline(shape),
+        shape = shape,
+    ) {
+        Text(label, style = MaterialTheme.typography.titleMedium)
+    }
+    if (initialFocus) LaunchedEffect(Unit) { focus.requestFocus() }
+}
+
+@Composable
+private fun Modifier.tvFocusOutline(shape: RoundedCornerShape): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    val color = if (focused) MaterialTheme.colorScheme.inverseSurface else Color.Transparent
+    return onFocusChanged { focused = it.isFocused }.border(3.dp, color, shape)
+}

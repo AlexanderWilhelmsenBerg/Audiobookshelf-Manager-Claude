@@ -1,8 +1,12 @@
 package com.example.shelfplayer.feature.player
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.Check
@@ -10,8 +14,10 @@ import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Headset
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Speaker
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -28,7 +34,9 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import com.example.shelfplayer.BuildConfig
 import com.example.shelfplayer.R
 import com.example.shelfplayer.core.model.playback.AudioOutput
 import com.example.shelfplayer.core.model.playback.AudioOutputLockStatus
@@ -65,7 +73,7 @@ internal fun AudioOutputAction(
 ) {
     var lockRefused by remember(expanded) { mutableStateOf(false) }
     Box(modifier = modifier) {
-        OutputChooserButton(selectedLabel = selectedOutputLabel(controls)) {
+        OutputChooserButton(controls) {
             onExpandedChange(true)
         }
         DropdownMenu(
@@ -85,12 +93,31 @@ internal fun AudioOutputAction(
 }
 
 @Composable
-private fun OutputChooserButton(selectedLabel: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick) {
+private fun OutputChooserButton(controls: OutputControls, onClick: () -> Unit) {
+    if (BuildConfig.BOOKWAVE_COMPANION) {
+        IconButton(onClick = onClick) {
+            Icon(
+                imageVector = Icons.Filled.BluetoothAudio,
+                contentDescription = stringResource(R.string.player_output_current, selectedOutputLabel(controls)),
+            )
+        }
+        return
+    }
+
+    val measuredStatus = measuredOutput(controls)?.let {
+        stringResource(R.string.player_output_playing_here, it.displayName)
+    }
+    FilledTonalButton(
+        onClick = onClick,
+        modifier = Modifier.semantics { measuredStatus?.let { stateDescription = it } },
+    ) {
         Icon(
-            imageVector = Icons.Filled.BluetoothAudio,
-            contentDescription = stringResource(R.string.player_output_current, selectedLabel),
+            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+            contentDescription = null,
+            modifier = Modifier.size(ButtonDefaults.IconSize),
         )
+        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+        Text(stringResource(R.string.player_listen_on))
     }
 }
 
@@ -109,9 +136,10 @@ private fun selectedOutputLabel(controls: OutputControls): String {
     }
 }
 
-private fun measuredOutput(controls: OutputControls) = controls.presentation?.measuredOutputId?.let { id ->
-    controls.outputs.singleOrNull { it.id == id }
-}
+private fun measuredOutput(controls: OutputControls) = controls.presentation
+    ?.takeIf { it.measurement == OutputMeasurement.Endpoint }
+    ?.measuredOutputId
+    ?.let { id -> controls.outputs.singleOrNull { it.id == id } }
 
 @Composable
 private fun RequestedDestinationRows(controls: OutputControls, onExpandedChange: (Boolean) -> Unit) {
@@ -190,8 +218,7 @@ private fun EndpointOutputRows(controls: OutputControls, onExpandedChange: (Bool
                 presentation.requested == OutputDestination.Output &&
                     output.id == presentation.requestedOutputId
             },
-            isRouted = presentation != null && output.id == measuredOutput?.id &&
-                presentation.measurement == OutputMeasurement.Endpoint,
+            isRouted = output.id == measuredOutput?.id,
             onClick = {
                 controls.onSelect(output.id)
                 onExpandedChange(false)
