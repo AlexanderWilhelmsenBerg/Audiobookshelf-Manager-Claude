@@ -42,6 +42,20 @@ For a cold start, press Play once from Android Auto and confirm the car book sta
 keeps playing on the headset. The first Play can restore its held position once and then verify the
 car output. Repeated `RouteCheckpoint` writes and AudioTrack releases for that one Play fail the check.
 
+### Start in the car, then join on the headset
+
+Use matching BookWave and Companion builds. Play a book on the dashboard while BookWave is closed.
+Connect the headset and press its Play button once. A recognized Play should resume BookWave's last
+book on the headset. Listen to confirm that the car book keeps playing and the phone speaker stays silent.
+Repeat with BookWave open and paused. If Android sends an anonymous toggle, verify that the car book
+keeps playing. In BookWave, use **Settings → About → Play in headset** to start the headset book.
+
+Pause and resume from the headset, then from the dashboard. Pause once from the in-app player of each
+app. Check each book's position and output independently. Use the focus capture helper to confirm that
+Companion releases its focus request before BookWave requests focus and that in-app Pause leaves the
+request with BookWave. Repeat the start with no identifiable headset and verify that Companion keeps
+playing. Disconnect the headset during route verification and verify that BookWave stays silent.
+
 ### Test a call with both outputs playing
 
 With BookWave set to **Pause on this output** in the headset and Companion set to **Pause** in the car,

@@ -20,6 +20,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowAudioManager
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.startCoroutine
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertSame
@@ -31,6 +35,28 @@ import kotlin.test.assertTrue
 @Config(sdk = [34])
 @LooperMode(LooperMode.Mode.PAUSED)
 class PlaybackFocusMedia3Test {
+    @Test
+    fun `the car can abandon Media3 focus before acknowledging without pausing its track`() {
+        Fixture().use { f ->
+            f.start()
+            val carRequest = f.audio.lastAudioFocusRequest.audioFocusRequest
+            val acknowledgement = AtomicReference<Result<Boolean>>()
+            val relinquish: suspend () -> Boolean = { releaseMedia3FocusForHeadset(f.player) }
+            relinquish.startCoroutine(object : Continuation<Boolean> {
+                override val context = EmptyCoroutineContext
+
+                override fun resumeWith(result: Result<Boolean>) {
+                    acknowledgement.set(result)
+                }
+            })
+            f.await { acknowledgement.get() != null }
+            assertTrue(requireNotNull(acknowledgement.get()).getOrThrow())
+            assertSame(carRequest, f.audio.lastAbandonedAudioFocusRequest)
+            assertTrue(f.player.playWhenReady)
+            assertTrue(f.player.isPlaying)
+        }
+    }
+
     @Test
     fun `speech duck request is observed as suppression and gain resumes through Media3 alone`() {
         Fixture().use { f ->

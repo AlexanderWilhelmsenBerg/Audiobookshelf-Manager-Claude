@@ -47,6 +47,9 @@ internal class ServiceButtonRouting(
         if (enabled && sonyEnabled && carPresent()) requests.sonyTap(id, currentScope(), now())
     }
 
+    fun takePairedHeadsetTap(id: String): Boolean =
+        sony?.canUseTap(id) == true && requests.takePhysicalTap(id, currentScope(), now())
+
     fun key(session: MediaSession, controller: MediaSession.ControllerInfo, event: KeyEvent?) {
         observePauseRelay(session, controller, event)
         if (event?.action == KeyEvent.ACTION_UP && !event.isCanceled) return

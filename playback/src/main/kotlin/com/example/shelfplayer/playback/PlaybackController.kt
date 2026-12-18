@@ -180,6 +180,12 @@ class PlaybackController @Inject constructor(
 
     /** Authorized operations shared by Android entry points. */
     inner class SystemAccess internal constructor() {
+        /** Uses the same route-verified start as a headset key from the approved Companion. */
+        suspend fun playInHeadset(): Boolean = withContext(mainDispatcher) {
+            val current = connect() ?: return@withContext false
+            PairedPlayback.send(current, PairedPlayback.LOCAL_PLAY, android.os.Bundle.EMPTY)
+        }
+
         /** PLAY-001 / AUTH-005. Preserve the profile and permission that authorized an external start. */
         suspend fun open(
             bookId: LibraryItemId,

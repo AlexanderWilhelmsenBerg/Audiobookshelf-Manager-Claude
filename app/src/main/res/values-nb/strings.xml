@@ -26,6 +26,8 @@
     <string name="companion_approve_empty">Aktiver barnemodus for en ulåst lytterprofil på en HTTPS-server i BookWave, og prøv på nytt. Profiler med kode forblir i BookWave.</string>
     <string name="companion_cancel">Avbryt</string>
     <string name="companion_unlink">Koble fra BookWave Companion</string>
+    <string name="companion_play_in_headset">Spill av i hodetelefonene</string>
+    <string name="companion_headset_unavailable">Kunne ikke starte avspilling i hodetelefonene. Sjekk at ett hodesett er tilkoblet og at Companion spiller i Android Auto.</string>
     <string name="companion_profile_managed">Administrer den tilkoblede profilen i BookWave.</string>
     <string name="companion_back">Tilbake</string>
     <string name="tile_bookwave_action">BookWave, %1$s</string>

@@ -26,6 +26,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -34,7 +37,10 @@ import androidx.lifecycle.viewModelScope
 import com.example.shelfplayer.BuildConfig
 import com.example.shelfplayer.R
 import com.example.shelfplayer.core.designsystem.layout.contentWidth
+import com.example.shelfplayer.playback.PlaybackController
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -144,13 +150,43 @@ internal fun CompanionLinkSetting() {
     val viewModel: CompanionLinkSettingsViewModel = hiltViewModel()
     val linked by viewModel.linked.collectAsStateWithLifecycle()
     if (linked) {
+        val state by viewModel.headsetStart.collectAsStateWithLifecycle()
+        CompanionHeadsetPlay(state, viewModel::playInHeadset)
         TextButton(onClick = viewModel::revoke) { Text(stringResource(R.string.companion_unlink)) }
     }
 }
 
+@Composable
+internal fun CompanionHeadsetPlay(state: HeadsetStart, onPlay: () -> Unit) {
+    TextButton(onClick = onPlay, enabled = state != HeadsetStart.Starting) {
+        Text(stringResource(R.string.companion_play_in_headset))
+    }
+    if (state == HeadsetStart.Unavailable) {
+        Text(
+            text = stringResource(R.string.companion_headset_unavailable),
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    }
+}
+
+internal enum class HeadsetStart { Idle, Starting, Unavailable }
+
 @HiltViewModel
-internal class CompanionLinkSettingsViewModel @Inject constructor(private val host: CompanionLinkHost) : ViewModel() {
+internal class CompanionLinkSettingsViewModel @Inject constructor(
+    private val host: CompanionLinkHost,
+    private val playback: PlaybackController,
+) : ViewModel() {
     val linked = host.isLinked
+    private val _headsetStart = MutableStateFlow(HeadsetStart.Idle)
+    val headsetStart = _headsetStart.asStateFlow()
+
+    fun playInHeadset() {
+        if (!linked.value || _headsetStart.value == HeadsetStart.Starting) return
+        _headsetStart.value = HeadsetStart.Starting
+        viewModelScope.launch {
+            _headsetStart.value = if (playback.system.playInHeadset()) HeadsetStart.Idle else HeadsetStart.Unavailable
+        }
+    }
 
     fun revoke() {
         viewModelScope.launch { host.revoke() }

@@ -43,6 +43,12 @@ internal class ButtonPlayRequests {
         tap = Tap(id, scope, now)
     }
 
+    fun takePhysicalTap(id: String, scope: ButtonPlayScope, now: Long): Boolean {
+        val physical = tap ?: return false
+        tap = null
+        return physical.id == id && physical.scope == scope && now - physical.at in 0..TAP_WINDOW_MS
+    }
+
     fun down(key: ButtonDown): Claim? {
         val physical = tap
         clear()

@@ -471,6 +471,10 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
   focus request for the verified original output. Resume there once Android returns focus and the
   interruption clears. An unclassified permanent loss or an unverified original output requires listener Play.
   Focus decisions never select a destination.
+- During approved Companion playback on a verified Android Auto route, starting BookWave on a separate
+  verified headset transfers the media focus request to BookWave without pausing Companion. A listener
+  Pause on either player leaves the other player and the focus request alone while the paired session is active.
+  Both players yield to a call when Android reports call mode. Android chooses the call endpoint.
 - The default **Lock headset while playing** setting protects a verified automatic headset output on supported
   Android versions. Connection alone cannot select a replacement. Turn the setting off to release that automatic
   protection. Explicit output choices, explicit locks and route-loss safety remain available.
@@ -755,6 +759,10 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - Optional WF-1000XM6 tap detection defaults off. BookWave must leave the Sony control channel alone whenever
   Sony Sound Connect is installed and enabled. A tap can supply identity to the pending key but cannot start
   playback. All transfers use the existing output handoff and actual-track verification.
+- Recognized headset Play, Pause and toggles target BookWave while Companion plays through Android Auto.
+  Verified dashboard controls target Companion. If a virtual toggle cannot be attributed, keep the car
+  playing. **Play in headset** in the linked Companion settings starts BookWave through the same guarded
+  route, including when its player has no book loaded.
 - Playback resumption metadata is published for Android system media controls.
 - When a Media3 playback service is recreated with no current item, BookWave may publish the active profile's
   last resumable book as an idle current item without opening a server playback session or starting audio.

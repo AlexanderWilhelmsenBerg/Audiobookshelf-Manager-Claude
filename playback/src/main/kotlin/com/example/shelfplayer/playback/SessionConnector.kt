@@ -2,6 +2,7 @@ package com.example.shelfplayer.playback
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.shelfplayer.core.common.log.LogCategory
@@ -48,6 +49,12 @@ class SessionConnector @Inject constructor(
         listener = listener,
     )
 
+    internal suspend fun connectPeer(packageName: String, hints: Bundle): MediaController? = connect(
+        token = SessionToken(context, ComponentName(packageName, PlaybackService::class.java.name)),
+        listener = object : MediaController.Listener {},
+        hints = hints,
+    )
+
     /**
      * Issue #75 — attaches only when [PlaybackService] has already published a live direct-session token.
      *
@@ -65,38 +72,42 @@ class SessionConnector @Inject constructor(
         return connect(token, listener)
     }
 
-    private suspend fun connect(token: SessionToken, listener: MediaController.Listener): MediaController? =
-        suspendCancellableCoroutine { continuation ->
-            val future = MediaController.Builder(context, token)
-                .setListener(listener)
-                .buildAsync()
-            future.addListener(
-                {
-                    val media = try {
-                        future.get()
-                    } catch (failure: ExecutionException) {
-                        connectionFailed(failure)
-                        null
-                    } catch (failure: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        connectionFailed(failure)
-                        null
-                    }
-                    if (continuation.isActive) continuation.resume(media)
-                },
-                MoreExecutors.directExecutor(),
+    private suspend fun connect(
+        token: SessionToken,
+        listener: MediaController.Listener,
+        hints: Bundle = Bundle.EMPTY,
+    ): MediaController? = suspendCancellableCoroutine { continuation ->
+        val future = MediaController.Builder(context, token)
+            .setListener(listener)
+            .setConnectionHints(hints)
+            .buildAsync()
+        future.addListener(
+            {
+                val media = try {
+                    future.get()
+                } catch (failure: ExecutionException) {
+                    connectionFailed(failure)
+                    null
+                } catch (failure: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    connectionFailed(failure)
+                    null
+                }
+                if (continuation.isActive) continuation.resume(media)
+            },
+            MoreExecutors.directExecutor(),
+        )
+        continuation.invokeOnCancellation {
+            // Media3 owns the future/controller hand-off. Releasing through its helper covers both
+            // cases: a controller that already completed and one that completes after this requester
+            // disappeared. That closes the Activity-destruction race without leaking an orphan client.
+            MediaController.releaseFuture(future)
+            logger.debug(
+                LogCategory.Playback,
+                "Released a session connection after its requester was cancelled",
             )
-            continuation.invokeOnCancellation {
-                // Media3 owns the future/controller hand-off. Releasing through its helper covers both
-                // cases: a controller that already completed and one that completes after this requester
-                // disappeared. That closes the Activity-destruction race without leaking an orphan client.
-                MediaController.releaseFuture(future)
-                logger.debug(
-                    LogCategory.Playback,
-                    "Released a session connection after its requester was cancelled",
-                )
-            }
         }
+    }
 
     private fun connectionFailed(failure: Throwable) {
         // The cause's class, not its message: a session-build failure can carry a component name and a

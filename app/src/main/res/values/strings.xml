@@ -41,6 +41,8 @@
     <string name="companion_approve_empty">Set up an unlocked Child mode listener profile on an HTTPS server in BookWave, then try again. Profiles protected by a passcode stay in BookWave.</string>
     <string name="companion_cancel">Cancel</string>
     <string name="companion_unlink">Unlink BookWave Companion</string>
+    <string name="companion_play_in_headset">Play in headset</string>
+    <string name="companion_headset_unavailable">Couldn’t start headset playback. Check that one headset is connected and Companion is playing in Android Auto.</string>
     <string name="companion_profile_managed">Manage the linked profile in BookWave.</string>
     <string name="companion_back">Back</string>
 

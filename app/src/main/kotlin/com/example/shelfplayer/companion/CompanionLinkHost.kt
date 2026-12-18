@@ -40,6 +40,9 @@ internal class CompanionLinkHost @Inject constructor(
     private val _isLinked = MutableStateFlow(storage.contains(GRANT))
     val isLinked = _isLinked.asStateFlow()
 
+    fun playbackInstallation(): String? =
+        CompanionLinkProtocol.installation(storage.getString(GRANT, null)?.substringBefore(':'))
+
     suspend fun eligibleProfiles(): List<ProfileEntity> = withContext(io) {
         if (activeLock.isActiveProfileLocked()) return@withContext emptyList()
         profiles.observeProfiles().first().filter { eligible(it) && snapshot(it) != null }
