@@ -7,6 +7,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.net.URI
 import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
@@ -43,6 +44,32 @@ class TvPairingTransportProtocolTest {
         val otherIdentity = TvPairingTarget(target.address, target.port, ByteArray(32), nonce)
         assertFalse(offer.confirmationCode == otherIdentity.comparisonCode())
         assertEquals("TvPairingOffer(<redacted>)", "$offer")
+    }
+
+    @Test
+    fun `camera links carry the offer in the fragment and preserve the code across channels`() {
+        val offer = target.publicOffer()
+        listOf(false, true).forEach { debug ->
+            val link = tvPairingAppLink(offer.qrValue, debug)
+            val url = URI(link)
+            assertEquals("https", url.scheme)
+            assertNull(url.query)
+            assertNull(readTvPairingCode(link.substringBefore('#')))
+            assertEquals(offer.confirmationCode, readTvPairingCode(link))
+            assertEquals(offer.qrValue, tvPairingLinkPayload(link))
+            assertNull(readTvPairingCode(link.replace(url.host, "${url.host}.example.invalid")))
+            assertNull(readTvPairingCode(link.replace("/pair-tv", "/unrelated")))
+        }
+    }
+
+    @Test
+    fun `a saved password identity belongs to one server path and username`() {
+        val server = "https://books.example/library"
+        val user = "Alex as Sam"
+        val id = pairTvCredentialId(server, user)
+        assertFalse(id == pairTvCredentialId("https://books.example", user))
+        assertFalse(id == pairTvCredentialId(server, "Alex"))
+        assertFalse(id == pairTvCredentialId("$server as Alex", "Sam"))
     }
 
     @Test

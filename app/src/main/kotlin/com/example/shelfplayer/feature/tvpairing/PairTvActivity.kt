@@ -38,6 +38,7 @@ internal fun supportsTvPairingFrom(uiMode: Int): Boolean = !BuildConfig.BOOKWAVE
 @AndroidEntryPoint
 class PairTvActivity : ComponentActivity() {
     private val pairing: PairTvViewModel by viewModels()
+    private val passwords by lazy { PairTvPasswordManager(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,7 +47,9 @@ class PairTvActivity : ComponentActivity() {
             return
         }
         if (RecentsPrivacy.isSupported()) setRecentsScreenshotEnabled(false)
-        setContent { PairTvContent(pairing, onScan = ::scan, onClose = ::finish) }
+        intent.getStringExtra(TV_PAIRING_LINK_EXTRA)?.let(pairing::openLink)
+        intent.removeExtra(TV_PAIRING_LINK_EXTRA)
+        setContent { PairTvContent(pairing, passwords, onScan = ::scan, onClose = ::finish) }
     }
 
     private fun scan() {
@@ -70,6 +73,7 @@ class PairTvActivity : ComponentActivity() {
 @Composable
 private fun PairTvContent(
     pairing: PairTvViewModel,
+    passwords: PairTvPasswordManager,
     onScan: () -> Unit,
     onClose: () -> Unit,
     app: AppViewModel = hiltViewModel(),
@@ -93,7 +97,7 @@ private fun PairTvContent(
 
                 protection.locked != null -> LockCurtain(viewModel = lock)
 
-                else -> PairTvRoute(pairing, onScan, onClose)
+                else -> PairTvRoute(pairing, passwords, onScan, onClose)
             }
         }
     }

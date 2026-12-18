@@ -1,0 +1,22 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "org.homebord.bookwave",
+      "sha256_cert_fingerprints": [
+        "C6:3C:72:CB:2C:4B:32:A8:ED:37:75:E4:CC:0B:57:54:AB:F0:6B:5B:EB:44:81:EA:5A:8F:5C:5C:0D:D9:21:7C"
+      ]
+    }
+  },
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "org.homebord.bookwave.debug",
+      "sha256_cert_fingerprints": [
+        "C6:3C:72:CB:2C:4B:32:A8:ED:37:75:E4:CC:0B:57:54:AB:F0:6B:5B:EB:44:81:EA:5A:8F:5C:5C:0D:D9:21:7C"
+      ]
+    }
+  }
+]

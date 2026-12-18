@@ -11,6 +11,7 @@ plugins {
 val companion = providers.gradleProperty("bookwave.companion").map(String::toBooleanStrict).orElse(false).get()
 val githubRelease = providers.gradleProperty("bookwave.githubRelease").map(String::toBooleanStrict).orElse(companion)
 val tvPrototype = providers.gradleProperty("bookwave.tvPrototype").map(String::toBooleanStrict).orElse(true)
+val tvPairingHost = providers.gradleProperty("bookwave.tvPairingHost").orElse("alexanderwilhelmsenberg.github.io")
 
 android {
     defaultConfig {
@@ -18,7 +19,15 @@ android {
         val installId = requireNotNull(applicationId)
         resValue("string", "system_action_package", installId)
         buildConfigField("boolean", "BOOKWAVE_COMPANION", companion.toString())
+        buildConfigField("String", "BOOKWAVE_TV_PAIRING_HOST", "\"${tvPairingHost.get()}\"")
+        resValue(
+            "string",
+            "asset_statements",
+            """[{\"include\":\"https://${tvPairingHost.get()}/.well-known/assetlinks.json\"}]""",
+        )
         manifestPlaceholders["bookwavePhoneTvPairing"] = !companion
+        manifestPlaceholders["bookwaveTvPairingHost"] = tvPairingHost.get()
+        manifestPlaceholders["bookwaveTvPairingPath"] = "/pair-tv"
         manifestPlaceholders["bookwaveInstallLabel"] =
             if (companion) "@string/companion_app_name" else "@string/app_name"
         manifestPlaceholders["bookwaveInstallIcon"] =
@@ -33,6 +42,7 @@ android {
     buildTypes.named("debug") {
         resValue("string", "system_action_package", "${android.defaultConfig.applicationId}.debug")
         manifestPlaceholders["bookwaveTvPrototype"] = !companion && tvPrototype.get()
+        manifestPlaceholders["bookwaveTvPairingPath"] = "/pair-tv/debug"
     }
 
     namespace = "com.example.shelfplayer"
@@ -122,6 +132,8 @@ dependencies {
     ksp(libs.androidx.hilt.compiler)
     implementation(libs.coil.compose)
     implementation(libs.google.code.scanner)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services.auth)
     implementation(libs.haze)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.zxing.core)

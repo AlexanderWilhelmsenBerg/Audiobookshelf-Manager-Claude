@@ -6,7 +6,7 @@
     <string name="tv_empty_shelf">Åpne biblioteket for å synkronisere bøker fra serveren.</string>
     <string name="tv_pair_title">Koble til med telefonen</string>
     <string name="tv_pair_preparing">Gjør klar tilkoblingen…</string>
-    <string name="tv_pair_phone_settings">Åpne BookWave på telefonen og gå til Innstillinger → Server → Koble til en TV. Skann denne QR-koden.</string>
+    <string name="tv_pair_phone_settings">Skann koden med kameraet på telefonen og åpne BookWave. Du kan også skanne fra Innstillinger → Server → Koble til en TV.</string>
     <string name="tv_pair_same_network">Koble telefonen og TV-en til det samme lokale nettverket.</string>
     <string name="tv_pair_compare">Bekreft denne koden på telefonen</string>
     <string name="tv_pair_qr_description">QR-kode for TV-tilkobling</string>

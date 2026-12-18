@@ -10,7 +10,8 @@ import java.nio.charset.CharacterCodingException
 import java.security.MessageDigest
 import java.util.Base64
 
-private const val OFFER_PREFIX = "bookwave-tv://pair/v1/"
+internal const val TV_PAIRING_SCHEME = "bookwave-tv://pair/"
+private const val OFFER_PREFIX = TV_PAIRING_SCHEME + "v1/"
 private const val OFFER_FIELDS = 4
 private const val CERTIFICATE_FIELD = 2
 private const val CHALLENGE_FIELD = 3
@@ -63,8 +64,9 @@ internal class TvPairingSession(val serverUrl: String, val refreshToken: AuthTok
 internal fun readTvPairingCode(raw: String): String? = readTvPairingTarget(raw)?.comparisonCode()
 
 internal fun readTvPairingTarget(raw: String): TvPairingTarget? {
-    if (raw.length > MAX_OFFER_LENGTH || !raw.startsWith(OFFER_PREFIX)) return null
-    val fields = raw.removePrefix(OFFER_PREFIX).split('/')
+    val payload = tvPairingLinkPayload(raw)
+    if (payload.length > MAX_OFFER_LENGTH || !payload.startsWith(OFFER_PREFIX)) return null
+    val fields = payload.removePrefix(OFFER_PREFIX).split('/')
     if (fields.size != OFFER_FIELDS) return null
     return readTvPairingTarget(fields)
 }

@@ -11,6 +11,7 @@ import com.example.shelfplayer.core.common.dispatcher.ShelfDispatcher
 import com.example.shelfplayer.core.model.AppError
 import com.example.shelfplayer.core.model.AppResult
 import com.example.shelfplayer.feature.tvpairing.TvPairingCoordinator
+import com.example.shelfplayer.feature.tvpairing.tvPairingAppLink
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.WriterException
 import com.google.zxing.qrcode.QRCodeWriter
@@ -48,7 +49,7 @@ internal class BookWaveTvPairingViewModel @Inject constructor(
             previous?.join()
             val result = try {
                 coordinator.listen { offer ->
-                    val qr = withContext(defaultDispatcher) { pairingQr(offer.qrValue) }
+                    val qr = withContext(defaultDispatcher) { pairingQr(tvPairingAppLink(offer.qrValue)) }
                     withContext(mainDispatcher) {
                         _state.value = TvPairingScreenState.Ready(qr, offer.confirmationCode)
                     }

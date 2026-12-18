@@ -88,7 +88,8 @@ class LauncherIconsTest {
      * Android 13's themed icons need a real monochrome layer, not merely a differently named bitmap.
      * Check both resources used by every alias because launchers may prefer `roundIcon` independently.
      */
-    @SuppressLint("UseSdkSuppress") // The runner-filter artifact is intentionally absent from JVM tests.
+    // The system launcher reads the platform drawable. This JVM test also deliberately uses no SDK-filter artifact.
+    @SuppressLint("UseSdkSuppress", "UseCompatLoadingForDrawables")
     @RequiresApi(33)
     @Test
     fun `every normal and round adaptive icon supplies a monochrome layer`() {

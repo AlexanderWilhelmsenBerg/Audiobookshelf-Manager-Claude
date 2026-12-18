@@ -7,6 +7,11 @@
     <string name="pair_tv_code_matches">The codes match</string>
     <string name="pair_tv_scan_again">Start over</string>
     <string name="pair_tv_server_prompt">Choose a saved Audiobookshelf server or enter its HTTPS address.</string>
+    <string name="pair_tv_saved_accounts">Use an account from this phone</string>
+    <string name="pair_tv_use_saved_password">Use saved password</string>
+    <string name="pair_tv_save_password">Save this password in your phone’s password manager</string>
+    <string name="pair_tv_password_needed">Enter the password once to create a separate sign-in for your TV.</string>
+    <string name="pair_tv_profile_locked">Unlock this profile in BookWave to use its saved password.</string>
     <string name="pair_tv_sign_in_prompt">Sign in to %1$s to give your TV its own session.</string>
     <string name="pair_tv_submit">Sign in on TV</string>
     <string name="pair_tv_complete">Your TV is signed in. Continue on the TV.</string>

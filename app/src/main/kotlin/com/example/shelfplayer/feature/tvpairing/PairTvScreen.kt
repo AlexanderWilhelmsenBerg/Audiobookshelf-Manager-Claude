@@ -3,17 +3,20 @@ package com.example.shelfplayer.feature.tvpairing
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -31,8 +34,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.autofill.contentType
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -45,7 +51,12 @@ import com.example.shelfplayer.core.designsystem.layout.contentWidth
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun PairTvRoute(viewModel: PairTvViewModel, onScan: () -> Unit, onClose: () -> Unit) {
+internal fun PairTvRoute(
+    viewModel: PairTvViewModel,
+    passwords: PairTvPasswordManager,
+    onScan: () -> Unit,
+    onClose: () -> Unit,
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val savedServers by viewModel.savedServers.collectAsStateWithLifecycle()
     Scaffold(
@@ -77,12 +88,18 @@ internal fun PairTvRoute(viewModel: PairTvViewModel, onScan: () -> Unit, onClose
                         viewModel::reset,
                     )
 
-                    PairTvStep.Server -> PairTvAddress(state, savedServers, viewModel)
+                    PairTvStep.Server -> PairTvAddress(
+                        state,
+                        savedServers,
+                        viewModel,
+                        onAccount = { viewModel.useSavedAccount(it, passwords::lookup) },
+                    )
 
                     PairTvStep.SignIn -> PairTvCredentials(
                         state,
-                        savedServers.firstOrNull { it.address == state.address }?.usernames.orEmpty(),
+                        savedServers.firstOrNull { it.address == state.address }?.accounts.orEmpty(),
                         viewModel,
+                        passwords,
                     )
 
                     PairTvStep.Complete -> PairTvComplete(onClose)
@@ -114,7 +131,13 @@ private fun PairTvConfirm(code: String, onConfirm: () -> Unit, onReset: () -> Un
 }
 
 @Composable
-private fun PairTvAddress(state: PairTvState, saved: List<PairTvSavedServer>, viewModel: PairTvViewModel) {
+private fun PairTvAddress(
+    state: PairTvState,
+    saved: List<PairTvSavedServer>,
+    viewModel: PairTvViewModel,
+    onAccount: (PairTvSavedAccount) -> Unit,
+) {
+    SavedAccounts(saved.flatMap(PairTvSavedServer::accounts), state.isBusy, onAccount)
     Text(stringResource(R.string.pair_tv_server_prompt))
     val canCheck = state.address.isNotBlank() && !state.isBusy
     OutlinedTextField(
@@ -145,13 +168,37 @@ private fun PairTvAddress(state: PairTvState, saved: List<PairTvSavedServer>, vi
 }
 
 @Composable
-private fun PairTvCredentials(state: PairTvState, savedUsernames: List<String>, viewModel: PairTvViewModel) {
+private fun SavedAccounts(
+    accounts: List<PairTvSavedAccount>,
+    isBusy: Boolean,
+    onAccount: (PairTvSavedAccount) -> Unit,
+) {
+    if (accounts.isEmpty()) return
+    Text(stringResource(R.string.pair_tv_saved_accounts), style = MaterialTheme.typography.titleMedium)
+    accounts.sortedByDescending(PairTvSavedAccount::isActive).forEach { account ->
+        TextButton(onClick = { onAccount(account) }, enabled = !isBusy) {
+            Column {
+                Text(account.username, style = MaterialTheme.typography.titleMedium)
+                Text(account.address, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PairTvCredentials(
+    state: PairTvState,
+    savedAccounts: List<PairTvSavedAccount>,
+    viewModel: PairTvViewModel,
+    passwords: PairTvPasswordManager,
+) {
     // The secret stays in the visible form until submission and never enters a saved-state bundle or the
     // view model's UI state. Clearing it at submit also leaves failed authentication ready for a fresh entry.
     var password by remember { mutableStateOf("") }
+    var savePassword by remember { mutableStateOf(false) }
     val canPair = state.username.isNotBlank() && password.isNotEmpty() && !state.isBusy
     val submit = {
-        viewModel.pair(password)
+        viewModel.pair(password, save = if (savePassword) passwords::save else null)
         password = ""
     }
     Text(stringResource(R.string.pair_tv_sign_in_prompt, state.address))
@@ -163,12 +210,12 @@ private fun PairTvCredentials(state: PairTvState, savedUsernames: List<String>, 
         singleLine = true,
         enabled = !state.isBusy,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().contentType(ContentType.Username + saveSuppressionHint),
     )
-    if (savedUsernames.size > 1) {
-        savedUsernames.forEach { username ->
-            TextButton(onClick = { viewModel.changeUsername(username) }, enabled = !state.isBusy) {
-                Text(username)
+    if (savedAccounts.size > 1) {
+        savedAccounts.forEach { account ->
+            TextButton(onClick = { viewModel.changeUsername(account.username) }, enabled = !state.isBusy) {
+                Text(account.username)
             }
         }
     }
@@ -181,8 +228,30 @@ private fun PairTvCredentials(state: PairTvState, savedUsernames: List<String>, 
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
         keyboardActions = KeyboardActions(onGo = { if (canPair) submit() }),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().contentType(ContentType.Password + saveSuppressionHint),
     )
+    TextButton(
+        onClick = {
+            password = ""
+            viewModel.useSavedPassword(passwords::lookup)
+        },
+        enabled = state.username.isNotBlank() && !state.isBusy,
+    ) {
+        Text(stringResource(R.string.pair_tv_use_saved_password))
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().toggleable(
+            value = savePassword,
+            enabled = !state.isBusy,
+            role = Role.Checkbox,
+            onValueChange = { savePassword = it },
+        ),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = savePassword, onCheckedChange = null, enabled = !state.isBusy)
+        Text(stringResource(R.string.pair_tv_save_password))
+    }
     Button(onClick = submit, enabled = canPair, modifier = Modifier.fillMaxWidth()) {
         Text(stringResource(R.string.pair_tv_submit))
     }
@@ -207,9 +276,15 @@ private fun PairTvFeedback(state: PairTvState) {
     state.message?.let { error ->
         Text(
             text = stringResource(error.label),
-            color = MaterialTheme.colorScheme.error,
+            color = if (error == PairTvMessage.PasswordNeeded) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.error
+            },
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
         )
     }
     if (state.isBusy) CircularProgressIndicator()
 }
+
+private val saveSuppressionHint = ContentType("saveSuppressionCredential")

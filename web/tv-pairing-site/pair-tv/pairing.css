@@ -1,0 +1,33 @@
+:root {
+    color-scheme: light dark;
+    font-family: system-ui, sans-serif;
+    line-height: 1.55;
+}
+
+body {
+    background: Canvas;
+    color: CanvasText;
+    margin: 0;
+    padding: 2rem 1.25rem;
+}
+
+main {
+    margin: 8vh auto;
+    max-width: 33rem;
+}
+
+a {
+    color: LinkText;
+}
+
+#open-bookwave {
+    border: 1px solid currentColor;
+    border-radius: 0.4rem;
+    display: inline-block;
+    font-weight: 600;
+    padding: 0.7rem 1rem;
+}
+
+#open-bookwave[hidden] {
+    display: none;
+}

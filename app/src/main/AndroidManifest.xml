@@ -81,6 +81,10 @@
         android:theme="@style/Theme.ShelfPlayer"
         tools:targetApi="33">
 
+        <meta-data
+            android:name="asset_statements"
+            android:resource="@string/asset_statements" />
+
         <!-- No android:label: the activity inherits the application's, and repeating it is the
              RedundantLabel lint error. -->
         <!--
@@ -113,6 +117,30 @@
             android:name=".feature.tvpairing.PairTvActivity"
             android:enabled="${bookwavePhoneTvPairing}"
             android:exported="false" />
+
+        <activity
+            android:name=".feature.tvpairing.TvPairingLinkActivity"
+            android:enabled="${bookwavePhoneTvPairing}"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="${bookwaveTvPairingHost}"
+                    android:path="${bookwaveTvPairingPath}"
+                    android:scheme="https" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:host="pair" android:pathPrefix="/v1/" android:scheme="bookwave-tv" />
+            </intent-filter>
+        </activity>
 
         <provider
             android:name=".companion.CompanionLinkProvider"
