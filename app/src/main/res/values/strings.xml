@@ -1067,7 +1067,7 @@
     <string name="book_remove_server_cancel">Cancel</string>
 
     <!-- PRODUCT_SPEC EPIC USER - server account management. -->
-    <string name="users_title">Server accounts</string>
+    <string name="users_title">Users</string>
     <string name="users_refresh">Refresh</string>
     <string name="users_state_active">Active</string>
     <string name="users_state_disabled">Disabled</string>
@@ -1080,10 +1080,20 @@
     <string name="users_create_title">Add an account</string>
     <string name="users_username">Username</string>
     <string name="users_password">Password</string>
+    <string name="users_set_password">Set password</string>
+    <string name="users_change_password">Change password</string>
+    <string name="users_set_password_for">Set password for %1$s</string>
+    <string name="users_current_password">Current password</string>
+    <string name="users_new_password">New password</string>
+    <string name="users_confirm_new_password">Confirm new password</string>
+    <string name="users_passwords_differ">Passwords don’t match.</string>
+    <string name="users_password_sessions_notice">This changes the local Audiobookshelf password. The user may need to sign in again on their other devices.</string>
+    <string name="users_password_changed">Password changed.</string>
+    <string name="users_password_cancel">Cancel</string>
     <string name="users_username_required">Enter a username.</string>
     <string name="users_password_required">Enter a password.</string>
     <string name="users_create">Create account</string>
-    <string name="settings_server_users">Manage server accounts</string>
+    <string name="settings_server_users">Users</string>
     <string name="edit_metadata_match_empty">No results from this source. Try another one above.</string>
 
     <!-- Phase 5 defect fixes: self-lockout, stale save, blocked action, removal confirmation. -->

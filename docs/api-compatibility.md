@@ -136,6 +136,8 @@ physical evidence; earlier phone acceptance does not verify these new behaviors.
 | Server version | Date verified | Auth mode | Websocket | Notes |
 | --- | --- | --- | --- | --- |
 | 2.36.0 | 2026-08-05 | local (`authMethods: ["local"]`) | not verified | Login, refresh-token behaviour and API-key bearer auth observed directly. Contract capture in CI runs against the same version. |
+| 2.36.0 | 2026-12-21 | local | not exercised | Verified account-management permissions, old-password rejection, session revocation, and usable replacement tokens for a self-change on a disposable stock server. |
+| 3.0.0 | 2026-12-21 | local | not exercised | Repeated the user listing and password-reset checks, including an administrator's own password change, on a disposable stock server. |
 
 The app now makes these calls and has signed in/synchronized against real servers on hardware. The table's
 date remains the date the server version and contract were explicitly recorded; the private signed-in UI
@@ -1319,6 +1321,21 @@ USER-002 therefore cannot report "user created" and stop. Either the request has
 the screen has to say that somebody still needs to activate the account — and which of those is right
 depends on whether the server accepts the field, which this capture does not answer because it did not
 send one.
+
+### Password changes in Server settings
+
+**Settings → Server → Users** uses the stock Audiobookshelf API. For another account the app sends
+`PATCH /api/users/{id}` with only `password`. The response's `success` field confirms the write.
+The server enforces administrator access and protects the root account. The response can include a
+legacy token, which the app does not deserialize.
+
+Changing the signed-in account uses `PATCH /api/me/password` with the current `password` and
+`newPassword`. BookWave sends the current profile's refresh token to its issuer. A JSON success
+can return replacement session tokens, which BookWave stores under the existing profile with the
+same serialization used for renewal. A plain `200 OK` confirms the change and requires a fresh
+sign-in. The server invalidates other sessions for the affected account. The app discards the form
+values, and transports neither password through Android's save-password flow. OpenID Connect users
+change their identity provider password at the provider.
 
 ### Three endpoints answer `text/plain`
 

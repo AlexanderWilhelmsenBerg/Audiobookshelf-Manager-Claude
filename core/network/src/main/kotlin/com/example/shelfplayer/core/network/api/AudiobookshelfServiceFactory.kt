@@ -47,6 +47,16 @@ class AudiobookshelfServiceFactory @Inject constructor(
     internal fun authService(baseUrl: String): AuthService =
         retrofitFor(baseUrl, unauthenticatedClient).create(AuthService::class.java)
 
+    private val passwordClient by lazy {
+        unauthenticatedClient.newBuilder()
+            .followRedirects(false)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+
+    internal fun passwordService(baseUrl: String): PasswordService =
+        retrofitFor(baseUrl, passwordClient).create(PasswordService::class.java)
+
     /**
      * The library reads, on the authenticated client.
      *

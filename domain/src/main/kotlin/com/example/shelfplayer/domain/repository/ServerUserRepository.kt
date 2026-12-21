@@ -2,6 +2,7 @@ package com.example.shelfplayer.domain.repository
 
 import com.example.shelfplayer.core.model.AppResult
 import com.example.shelfplayer.core.model.NewServerUser
+import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.ServerUser
 
 /**
@@ -23,7 +24,7 @@ import com.example.shelfplayer.core.model.ServerUser
  */
 interface ServerUserRepository {
     /** PRODUCT_SPEC USER-001 — a fresh read, every time. Admin or root only; the server enforces it too. */
-    suspend fun list(): AppResult<List<ServerUser>>
+    suspend fun list(profileId: ProfileId): AppResult<ServerUserDirectory>
 
     /**
      * PRODUCT_SPEC USER-002 — create an account.
@@ -31,7 +32,7 @@ interface ServerUserRepository {
      * The password travels through this call and is not retained anywhere afterwards: it exists in the
      * request body and in whatever transient state the caller held, which USER-002 requires be cleared.
      */
-    suspend fun create(user: NewServerUser): AppResult<ServerUser>
+    suspend fun create(profileId: ProfileId, user: NewServerUser): AppResult<ServerUser>
 
     /**
      * PRODUCT_SPEC USER-003 — disable or re-enable an account.
@@ -39,5 +40,15 @@ interface ServerUserRepository {
      * Deleting a user is deliberately not here. USER-003 puts it in later scope "unless thoroughly
      * contract-tested", disabling is what it prefers where the server supports it, and this server does.
      */
-    suspend fun setActive(userId: String, isActive: Boolean): AppResult<Unit>
+    suspend fun setActive(profileId: ProfileId, userId: String, isActive: Boolean): AppResult<Unit>
+
+    /** For the current account, supply its current password so the server can rotate its session. */
+    suspend fun setPassword(
+        profileId: ProfileId,
+        userId: String,
+        newPassword: String,
+        currentPassword: String?,
+    ): AppResult<Unit>
 }
+
+data class ServerUserDirectory(val currentUserId: String?, val users: List<ServerUser>)

@@ -815,7 +815,7 @@
     <string name="book_remove_server_cancel">Avbryt</string>
 
     <!-- PRODUCT_SPEC EPIC USER - server account management. -->
-    <string name="users_title">Serverkontoer</string>
+    <string name="users_title">Brukere</string>
     <string name="users_refresh">Oppdater</string>
     <string name="users_state_active">Aktiv</string>
     <string name="users_state_disabled">Deaktivert</string>
@@ -828,10 +828,20 @@
     <string name="users_create_title">Legg til en konto</string>
     <string name="users_username">Brukernavn</string>
     <string name="users_password">Passord</string>
+    <string name="users_set_password">Angi passord</string>
+    <string name="users_change_password">Endre passord</string>
+    <string name="users_set_password_for">Angi passord for %1$s</string>
+    <string name="users_current_password">Nåværende passord</string>
+    <string name="users_new_password">Nytt passord</string>
+    <string name="users_confirm_new_password">Bekreft nytt passord</string>
+    <string name="users_passwords_differ">Passordene er ikke like.</string>
+    <string name="users_password_sessions_notice">Dette endrer det lokale Audiobookshelf-passordet. Brukeren må kanskje logge inn på nytt på andre enheter.</string>
+    <string name="users_password_changed">Passordet er endret.</string>
+    <string name="users_password_cancel">Avbryt</string>
     <string name="users_username_required">Skriv inn et brukernavn.</string>
     <string name="users_password_required">Skriv inn et passord.</string>
     <string name="users_create">Opprett konto</string>
-    <string name="settings_server_users">Administrer serverkontoer</string>
+    <string name="settings_server_users">Brukere</string>
     <string name="edit_metadata_match_empty">Ingen treff fra denne kilden. Pr\u00f8v en annen ovenfor.</string>
 
     <!-- Phase 5 defect fixes: self-lockout, stale save, blocked action, removal confirmation. -->

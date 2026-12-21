@@ -3,12 +3,17 @@ package com.example.shelfplayer.core.network.api
 import com.example.shelfplayer.core.model.AppError
 import com.example.shelfplayer.core.model.AppResult
 import com.example.shelfplayer.core.model.ServerProbe
+import com.example.shelfplayer.core.model.asFailure
 import com.example.shelfplayer.core.model.auth.AccountState
 import com.example.shelfplayer.core.model.auth.AuthSession
 import com.example.shelfplayer.core.model.auth.AuthToken
+import com.example.shelfplayer.core.model.flatMap
 import com.example.shelfplayer.core.model.resultOf
 import com.example.shelfplayer.core.network.gateway.AuthApi
+import com.example.shelfplayer.core.network.gateway.PasswordChangeSession
 import com.example.shelfplayer.core.network.http.NetworkErrorMapper
+import kotlinx.serialization.json.Json
+import okhttp3.ResponseBody
 import retrofit2.Response
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -26,6 +31,7 @@ import javax.inject.Singleton
 internal class AbsAuthApi @Inject constructor(
     private val services: AudiobookshelfServiceFactory,
     private val errors: NetworkErrorMapper,
+    private val json: Json,
 ) : AuthApi {
 
     override suspend fun probe(serverUrl: String): AppResult<ServerProbe> = call(serverUrl) { service ->
@@ -88,6 +94,57 @@ internal class AbsAuthApi @Inject constructor(
             service.logout(bearerOf(accessToken.value)).toResult { AppResult.Success(Unit) }
         }
 
+    override suspend fun changeOwnPassword(
+        serverUrl: String,
+        accessToken: AuthToken,
+        refreshToken: AuthToken?,
+        currentPassword: String,
+        newPassword: String,
+    ): AppResult<PasswordChangeSession?> = resultOf(onError = errors::fromThrowable) {
+        val response = services.passwordService(serverUrl).changeOwnPassword(
+            bearer = bearerOf(accessToken.value),
+            refreshToken = refreshToken?.value,
+            request = ChangeOwnPasswordDto(currentPassword, newPassword),
+        )
+        when (response.code()) {
+            HTTP_BAD_REQUEST -> {
+                response.errorBody()?.close()
+                AppError.Validation(
+                    summary = "The server rejected the password change. Check your current password.",
+                ).asFailure()
+            }
+
+            else -> {
+                response.errorBody()?.close()
+                response.toResult(::readPasswordChange)
+            }
+        }
+    }.flatMap { it }
+
+    private fun readPasswordChange(body: ResponseBody?): AppResult<PasswordChangeSession?> {
+        val reply = body?.use {
+            when (it.contentType()?.subtype) {
+                "json" -> json.decodeFromString<ChangePasswordResponseDto>(it.string())
+                "plain" -> ChangePasswordResponseDto(success = it.string() == "OK")
+                else -> null
+            }
+        }
+        if (reply?.success != true) {
+            return AppError.ApiCompatibility(summary = "The server did not confirm the password change.").asFailure()
+        }
+        val access = reply.user?.accessToken?.takeIf(String::isNotBlank)
+        val refresh = reply.user?.refreshToken?.takeIf(String::isNotBlank)
+        return AppResult.Success(
+            if (access != null &&
+                refresh != null
+            ) {
+                PasswordChangeSession(AuthToken(access), AuthToken(refresh))
+            } else {
+                null
+            },
+        )
+    }
+
     override suspend fun revokePairingSession(serverUrl: String, refreshToken: AuthToken): AppResult<Unit> =
         call(serverUrl) { service ->
             service.logout(refreshToken = refreshToken.value).toResult { AppResult.Success(Unit) }
@@ -130,6 +187,7 @@ internal class AbsAuthApi @Inject constructor(
 
     private companion object {
         const val AUDIOBOOKSHELF = "audiobookshelf"
+        const val HTTP_BAD_REQUEST = 400
 
         /**
          * Names both possibilities, because the server does not say which.

@@ -6,13 +6,18 @@ import com.example.shelfplayer.core.model.AppError
 import com.example.shelfplayer.core.model.AppResult
 import com.example.shelfplayer.core.model.NewServerUser
 import com.example.shelfplayer.core.model.NewUserError
+import com.example.shelfplayer.core.model.ProfileId
+import com.example.shelfplayer.core.model.ProfileRole
 import com.example.shelfplayer.core.model.ServerUser
+import com.example.shelfplayer.domain.repository.ProfileRepository
 import com.example.shelfplayer.domain.repository.ServerUserRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -35,28 +40,54 @@ import javax.inject.Inject
  * USER-002's "success refreshes the user list" exists to prevent.
  */
 @HiltViewModel
-class ServerUsersViewModel @Inject constructor(private val users: ServerUserRepository) : ViewModel() {
+class ServerUsersViewModel @Inject constructor(private val users: ServerUserRepository, profiles: ProfileRepository) :
+    ViewModel() {
 
     private val _uiState = MutableStateFlow(ServerUsersUiState())
     val uiState: StateFlow<ServerUsersUiState> = _uiState.asStateFlow()
 
     init {
-        refresh()
+        viewModelScope.launch {
+            profiles.observeActiveProfile()
+                .map { profile ->
+                    profile?.takeIf { it.role == ProfileRole.Admin && !it.requiresReauthentication }?.id
+                }
+                .distinctUntilChanged()
+                .collectLatest { profileId ->
+                    _uiState.value = ServerUsersUiState(profileId = profileId, isLoading = profileId != null)
+                    if (profileId != null) loadUsers(profileId)
+                }
+        }
     }
 
     fun refresh() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorSummary = null) }
-            when (val listed = users.list()) {
-                is AppResult.Failure -> _uiState.update {
-                    it.copy(isLoading = false, errorSummary = listed.error.summary)
-                }
+        val state = uiState.value
+        val profileId = state.profileId ?: return
+        if (state.isLoading || state.isSavingPassword) return
+        viewModelScope.launch { loadUsers(profileId) }
+    }
 
-                is AppResult.Success -> _uiState.update {
-                    it.copy(isLoading = false, users = listed.value)
-                }
+    private suspend fun loadUsers(profileId: ProfileId) {
+        updateFor(profileId) { it.copy(isLoading = true, errorSummary = null) }
+        when (val listed = users.list(profileId)) {
+            is AppResult.Failure -> updateFor(profileId) {
+                it.copy(
+                    isLoading = false,
+                    users = emptyList(),
+                    currentUserId = null,
+                    passwordTarget = null,
+                    errorSummary = listed.error.summary,
+                )
+            }
+
+            is AppResult.Success -> updateFor(profileId) {
+                it.copy(isLoading = false, users = listed.value.users, currentUserId = listed.value.currentUserId)
             }
         }
+    }
+
+    private fun updateFor(profileId: ProfileId, update: (ServerUsersUiState) -> ServerUsersUiState) {
+        _uiState.update { if (it.profileId == profileId) update(it) else it }
     }
 
     fun usernameChanged(username: String) {
@@ -80,6 +111,8 @@ class ServerUsersViewModel @Inject constructor(private val users: ServerUserRepo
      */
     fun createUser() {
         val state = _uiState.value
+        val profileId = state.profileId ?: return
+        if (state.isCreating || state.isSavingPassword) return
         val request = NewServerUser(
             username = state.username.trim(),
             password = state.password,
@@ -91,14 +124,14 @@ class ServerUsersViewModel @Inject constructor(private val users: ServerUserRepo
             return
         }
         viewModelScope.launch {
-            _uiState.update { it.copy(isCreating = true, errorSummary = null) }
-            val created = users.create(request)
+            updateFor(profileId) { it.copy(isCreating = true, errorSummary = null, password = "") }
+            val created = users.create(profileId, request)
             // Cleared on every path, not only on success. See the class comment.
             val failure = (created as? AppResult.Failure)?.error
             // PRODUCT_SPEC USER-002 — a taken username belongs against the field, not in a banner: the
             // user has to change *that box*, and a page-level card does not say which one.
             val takenUsername = (failure as? AppError.Validation)?.fieldErrors?.containsKey("username") == true
-            _uiState.update {
+            updateFor(profileId) {
                 it.copy(
                     isCreating = false,
                     password = "",
@@ -107,7 +140,7 @@ class ServerUsersViewModel @Inject constructor(private val users: ServerUserRepo
                     errorSummary = failure?.summary?.takeUnless { takenUsername },
                 )
             }
-            if (created is AppResult.Success) refresh()
+            if (created is AppResult.Success && uiState.value.profileId == profileId) loadUsers(profileId)
         }
     }
 
@@ -127,22 +160,50 @@ class ServerUsersViewModel @Inject constructor(private val users: ServerUserRepo
      * are holding is not one, and offering it politely would be offering a trap with a handrail.
      */
     fun setActive(user: ServerUser, isActive: Boolean) {
-        val signedInAs = _uiState.value.signedInAs
-        if (!isActive && signedInAs.isNotEmpty() && user.username == signedInAs) {
+        val state = _uiState.value
+        val profileId = state.profileId ?: return
+        if (state.isSavingPassword || state.users.none { it.id == user.id }) return
+        if (!isActive && user.id == state.currentUserId) {
             _uiState.update { it.copy(selfDisableRefused = true) }
             return
         }
         viewModelScope.launch {
-            _uiState.update { it.copy(errorSummary = null) }
-            when (val changed = users.setActive(user.id, isActive)) {
-                is AppResult.Failure -> _uiState.update { it.copy(errorSummary = changed.error.summary) }
-                is AppResult.Success -> refresh()
+            updateFor(profileId) { it.copy(errorSummary = null) }
+            when (val changed = users.setActive(profileId, user.id, isActive)) {
+                is AppResult.Failure -> updateFor(profileId) { it.copy(errorSummary = changed.error.summary) }
+                is AppResult.Success -> if (uiState.value.profileId == profileId) loadUsers(profileId)
             }
         }
     }
 
     fun acknowledgeSelfDisable() {
         _uiState.update { it.copy(selfDisableRefused = false) }
+    }
+
+    fun openPasswordEditor(userId: String) = _uiState.update { state ->
+        if (state.isSavingPassword || state.isCreating || state.isLoading) return@update state
+        val target = state.rows.firstOrNull { it.user.id == userId && it.canSetPassword } ?: return@update state
+        state.copy(passwordTarget = target, passwordChanged = false, errorSummary = null)
+    }
+
+    fun closePasswordEditor() = _uiState.update { it.copy(passwordTarget = null) }
+
+    fun setPassword(newPassword: String, currentPassword: String?) {
+        val state = uiState.value
+        val profileId = state.profileId ?: return
+        val target = state.passwordTarget ?: return
+        if (state.isSavingPassword || newPassword.isBlank() || (currentPassword != null) != target.isCurrentUser) return
+        _uiState.value = state.copy(passwordTarget = null, isSavingPassword = true)
+        viewModelScope.launch {
+            val result = users.setPassword(profileId, target.user.id, newPassword, currentPassword)
+            updateFor(profileId) {
+                it.copy(
+                    isSavingPassword = false,
+                    passwordChanged = result is AppResult.Success,
+                    errorSummary = (result as? AppResult.Failure)?.error?.summary,
+                )
+            }
+        }
     }
 }
 
@@ -154,6 +215,7 @@ class ServerUsersViewModel @Inject constructor(private val users: ServerUserRepo
  * offline viewing by default" expressed as an absence rather than as a policy somebody has to remember.
  */
 data class ServerUsersUiState(
+    val profileId: ProfileId? = null,
     val isLoading: Boolean = true,
     val isCreating: Boolean = false,
     val users: List<ServerUser> = emptyList(),
@@ -163,17 +225,24 @@ data class ServerUsersUiState(
     val accountType: String = NewServerUser.ACCOUNT_TYPES.first(),
     val fieldErrors: Set<NewUserError> = emptySet(),
     val errorSummary: String? = null,
-    /** PRODUCT_SPEC USER-003 — the signed-in account's username, so its own row can be marked and guarded. */
-    val signedInAs: String = "",
+    val currentUserId: String? = null,
     /** Set when the user tried to disable their own account, which this screen refuses. */
     val selfDisableRefused: Boolean = false,
+    val passwordTarget: ServerUserRow? = null,
+    val isSavingPassword: Boolean = false,
+    val passwordChanged: Boolean = false,
 ) {
     /** The rows, each knowing whether it is the account currently holding this session. */
     val rows: List<ServerUserRow>
         get() = users.map { user ->
-            ServerUserRow(user = user, isCurrentUser = signedInAs.isNotEmpty() && user.username == signedInAs)
+            val isCurrentUser = user.id == currentUserId
+            ServerUserRow(
+                user = user,
+                isCurrentUser = isCurrentUser,
+                canSetPassword = currentUserId != null && (user.accountType != "root" || isCurrentUser),
+            )
         }
 }
 
 /** One account, plus the one thing the list knows that the account itself does not. */
-data class ServerUserRow(val user: ServerUser, val isCurrentUser: Boolean)
+data class ServerUserRow(val user: ServerUser, val isCurrentUser: Boolean, val canSetPassword: Boolean)

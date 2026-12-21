@@ -27,6 +27,7 @@ import com.example.shelfplayer.core.model.auth.AuthToken
 import com.example.shelfplayer.core.model.auth.SessionIdentity
 import com.example.shelfplayer.core.model.auth.SessionStatus
 import com.example.shelfplayer.core.model.lock.ProfileLockState
+import com.example.shelfplayer.core.network.gateway.PasswordChangeSession
 import com.example.shelfplayer.core.network.http.ServerUrlNormalizer
 import com.example.shelfplayer.core.testing.RecordingLogSink
 import com.example.shelfplayer.core.testing.TestAppClock
@@ -260,6 +261,37 @@ class DefaultAuthRepositoryTest {
         assertFalse(storedBytes.contains("correct-horse-battery-staple"))
         val storedSettings = settingsFile.takeIf(File::isFile)?.readBytes()?.decodeToString().orEmpty()
         assertFalse(storedSettings.contains("correct-horse-battery-staple"))
+    }
+
+    @Test
+    fun `changing your password adopts the new session for only the named profile`() = runTest {
+        val other = successfulSignIn()
+        gateway.signInResult = AppResult.Success(
+            FakeAuthGateway.session(userId = "remote-user-2", username = "grace"),
+        )
+        val active = successfulSignIn(username = "grace")
+        gateway.ownPasswordChange = AppResult.Success(
+            PasswordChangeSession(AuthToken("replacement-access"), AuthToken("replacement-refresh")),
+        )
+
+        assertEquals(AppResult.Success(Unit), repository.changeOwnPassword(active.id, "old", "new"))
+
+        assertEquals("replacement-access", tokens.current()?.token)
+        assertEquals("replacement-refresh", tokens.refreshTokenFor(active.id)?.value)
+        assertEquals("refresh-1", tokens.refreshTokenFor(other.id)?.value)
+        assertEquals(active.id, settings.activeProfileId.first())
+        assertFalse(checkNotNull(database.profileDao().findProfile(active.id.value)).requiresReauthentication)
+    }
+
+    @Test
+    fun `a confirmed password change without replacement tokens requires sign-in again`() = runTest {
+        val profile = successfulSignIn()
+
+        assertEquals(AppResult.Success(Unit), repository.changeOwnPassword(profile.id, "old", "new"))
+
+        assertNull(tokens.current())
+        assertNull(tokens.refreshTokenFor(profile.id))
+        assertTrue(checkNotNull(database.profileDao().findProfile(profile.id.value)).requiresReauthentication)
     }
 
     /** PRODUCT_SPEC AUTH-001 — "given an invalid login, then no credential material is persisted". */

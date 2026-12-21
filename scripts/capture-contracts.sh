@@ -1304,6 +1304,31 @@ else
   log "the non-admin account could not sign in; the refusal shapes were not captured"
 fi
 
+# USER-003 — password updates against a disposable local user, after the refusal probes that used
+# its original session. The reset invalidates that session, so sign in again before the own-password call.
+if [ -n "$ACTIVE_USER_ID" ]; then
+  capture user-update-password PATCH "/api/users/$ACTIVE_USER_ID" \
+    -H 'Content-Type: application/json' -H "$AUTH_HEADER" -d '{"password":"contract-reset-password"}'
+
+  mapfile -t PASSWORD_CHANGE_SESSION < <(curl -fsS -X POST "$BASE_URL/login" \
+    -H 'Content-Type: application/json' -H 'x-return-tokens: true' \
+    -d '{"username":"contractactive","password":"contract-reset-password"}' |
+    python3 -c 'import json,sys
+user = (json.load(sys.stdin) or {}).get("user") or {}
+print(user.get("accessToken") or "")
+print(user.get("refreshToken") or "")')
+
+  if [ -n "${PASSWORD_CHANGE_SESSION[0]:-}" ] && [ -n "${PASSWORD_CHANGE_SESSION[1]:-}" ]; then
+    capture user-change-own-password PATCH /api/me/password \
+      -H 'Content-Type: application/json' \
+      -H "Authorization: Bearer ${PASSWORD_CHANGE_SESSION[0]}" \
+      -H "x-refresh-token: ${PASSWORD_CHANGE_SESSION[1]}" \
+      -d '{"password":"contract-reset-password","newPassword":"contract-changed-password"}'
+  else
+    log "the reset user could not sign in with their new password"
+  fi
+fi
+
 # MGR-005 — **the destructive one, last.** Removing the item from the database is what the requirement is
 # about, and its response is the only thing that can tell the app whether a removal actually happened.
 #

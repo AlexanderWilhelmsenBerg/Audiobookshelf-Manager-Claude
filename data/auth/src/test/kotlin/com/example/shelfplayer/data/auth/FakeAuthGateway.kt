@@ -34,6 +34,7 @@ import com.example.shelfplayer.core.network.gateway.DownloadApi
 import com.example.shelfplayer.core.network.gateway.FileTransfer
 import com.example.shelfplayer.core.network.gateway.LibraryApi
 import com.example.shelfplayer.core.network.gateway.ManagementApi
+import com.example.shelfplayer.core.network.gateway.PasswordChangeSession
 import com.example.shelfplayer.core.network.gateway.PlaybackApi
 import java.io.OutputStream
 
@@ -66,6 +67,8 @@ internal class FakeAuthGateway :
 
     var currentAccountResult: AppResult<AccountState> = AppResult.Success(account())
 
+    var ownPasswordChange: AppResult<PasswordChangeSession?> = AppResult.Success(null)
+
     val probedUrls = mutableListOf<String>()
     val signInCalls = mutableListOf<SignIn>()
     val signOutCalls = mutableListOf<SignOut>()
@@ -89,6 +92,14 @@ internal class FakeAuthGateway :
         refreshCalls += Refresh(serverUrl, refreshToken.value)
         return refreshResult
     }
+
+    override suspend fun changeOwnPassword(
+        serverUrl: String,
+        accessToken: AuthToken,
+        refreshToken: AuthToken?,
+        currentPassword: String,
+        newPassword: String,
+    ): AppResult<PasswordChangeSession?> = ownPasswordChange
 
     override suspend fun currentAccount(serverUrl: String, accessToken: AuthToken): AppResult<AccountState> {
         currentAccountCalls += CurrentAccount(serverUrl, accessToken.value)

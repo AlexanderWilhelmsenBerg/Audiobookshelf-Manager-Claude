@@ -19,7 +19,7 @@ import com.example.shelfplayer.core.model.ProfileRole
  *
  * ### Why this section exists
  *
- * Because *Manage server accounts* used to be absent for a non-admin, and a row that is absent is
+ * Because *Users* used to be absent for a non-admin, and a row that is absent is
  * indistinguishable from a row that was never built. A device run reported exactly that — "there is no
  * manage server" — for an account that was working correctly and simply was not an administrator.
  *
@@ -67,8 +67,12 @@ internal fun LazyListScope.accountSection(profile: Profile?, onManageServerUsers
         SettingsNavigationRow(
             label = stringResource(R.string.settings_server_users),
             onClick = onManageServerUsers,
-            enabled = isAdmin,
-            supportingText = if (isAdmin) null else stringResource(R.string.settings_server_users_blocked),
+            enabled = isAdmin && !profile.requiresReauthentication,
+            supportingText = when {
+                !isAdmin -> stringResource(R.string.settings_server_users_blocked)
+                profile.requiresReauthentication -> stringResource(R.string.profiles_sign_in_again)
+                else -> null
+            },
         )
     }
 }

@@ -249,6 +249,28 @@ class AbsManagementContractTest {
         assertEquals("""{"isActive":true}""", server.takeRequest().body.readUtf8())
     }
 
+    @Test
+    fun `resetting a password patches only the selected account password`() = runTest {
+        server.enqueue(ContractFixtures.response("user-update-password"))
+
+        assertEquals(AppResult.Success(Unit), api().setUserPassword(PROFILE, USER, "new-test-password"))
+        val request = server.takeRequest()
+        assertEquals("PATCH", request.method)
+        assertEquals("/api/users/$USER", request.path)
+        assertEquals("Bearer $TOKEN", request.getHeader("Authorization"))
+        assertEquals("""{"password":"new-test-password"}""", request.body.readUtf8())
+        assertFalse(sink.text.contains("new-test-password"))
+    }
+
+    @Test
+    fun `a password reset cannot follow a redirect`() = runTest {
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(307).setHeader("Location", "/elsewhere"))
+        server.enqueue(ContractFixtures.response("user-update-password"))
+
+        assertIs<AppResult.Failure>(api().setUserPassword(PROFILE, USER, "new-test-password"))
+        assertEquals(1, server.requestCount)
+    }
+
     /**
      * **The response carries a live token, and the app must never read it.**
      *

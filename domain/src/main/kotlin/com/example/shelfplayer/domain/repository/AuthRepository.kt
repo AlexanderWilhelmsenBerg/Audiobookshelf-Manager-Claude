@@ -44,6 +44,10 @@ interface AuthRepository {
      */
     suspend fun signIn(serverUrl: String, username: String, password: String): AppResult<Profile>
 
+    /** Changes the profile's own password and takes custody of any replacement session. */
+    suspend fun changeOwnPassword(profileId: ProfileId, currentPassword: String, newPassword: String): AppResult<Unit> =
+        AppResult.Failure(AppError.ApiCompatibility(summary = "Changing passwords is unavailable."))
+
     /** First-time TV setup redeems a fresh, independently issued server session. */
     suspend fun importTvPairingSession(serverUrl: String, refreshToken: AuthToken): AppResult<Profile> =
         AppResult.Failure(AppError.Security(summary = "TV pairing is unavailable for this installation."))

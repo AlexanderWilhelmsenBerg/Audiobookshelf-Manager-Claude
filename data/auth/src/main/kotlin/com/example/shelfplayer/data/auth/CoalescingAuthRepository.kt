@@ -36,6 +36,14 @@ internal class CoalescingAuthRepository(
     override suspend fun signIn(serverUrl: String, username: String, password: String): AppResult<Profile> =
         credentialGate.withLock { delegate.signIn(serverUrl, username, password) }
 
+    override suspend fun changeOwnPassword(
+        profileId: ProfileId,
+        currentPassword: String,
+        newPassword: String,
+    ): AppResult<Unit> = credentialGate.withLock {
+        delegate.changeOwnPassword(profileId, currentPassword, newPassword)
+    }
+
     override suspend fun importTvPairingSession(serverUrl: String, refreshToken: AuthToken): AppResult<Profile> =
         credentialGate.withLock { delegate.importTvPairingSession(serverUrl, refreshToken) }
 

@@ -28,6 +28,7 @@ import com.example.shelfplayer.core.network.http.NormalizedServerUrl
 import com.example.shelfplayer.core.network.http.ServerUrlNormalizer
 import com.example.shelfplayer.domain.repository.AuthRepository
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -114,6 +115,35 @@ class DefaultAuthRepository @Inject constructor(
                 }
             }
         }
+
+    override suspend fun changeOwnPassword(
+        profileId: ProfileId,
+        currentPassword: String,
+        newPassword: String,
+    ): AppResult<Unit> = withContext(ioDispatcher) {
+        if (sessionTokens.linkedCredentials != null) return@withContext importRequired()
+        val baseUrl = serverBaseUrlFor(profileId) ?: return@withContext AppError.Authentication().asFailure()
+        val access = sessionTokens.accessTokenFor(profileId)
+            ?: return@withContext AppError.Authentication().asFailure()
+        val refresh = sessionTokens.refreshTokenFor(profileId)
+        gateway.auth.changeOwnPassword(baseUrl, access, refresh, currentPassword, newPassword).flatMap { replacement ->
+            withContext(NonCancellable) {
+                if (replacement == null) {
+                    sessionTokens.clear(profileId)
+                    markReauthenticationRequired(profileId, reason = "password changed without a replacement session")
+                } else {
+                    sessionTokens.replaceCredentials(
+                        profileId,
+                        replacement.accessToken,
+                        replacement.refreshToken,
+                        baseUrl,
+                    )
+                    profileDao.setRequiresReauthentication(profileId.value, required = false)
+                }
+                AppResult.Success(Unit)
+            }
+        }
+    }
 
     override suspend fun importTvPairingSession(serverUrl: String, refreshToken: AuthToken): AppResult<Profile> =
         withContext(ioDispatcher) {
@@ -339,10 +369,8 @@ class DefaultAuthRepository @Inject constructor(
      * nothing about what the account may see, and blanking the grant would hide cached content the user
      * is entitled to browse offline.
      *
-     * An **authorization failure** is [AuthMapper.toAccountState]'s disabled-or-locked check. A device run
-     * found this one from the other side: disabling a user on the server did lock them out, while changing
-     * their password did not, because Audiobookshelf does not invalidate tokens on a password change. This
-     * is the call that notices either.
+     * An **authorization failure** is [AuthMapper.toAccountState]'s disabled-or-locked check.
+     * Password changes can invalidate the saved refresh session, which the renewal path handles.
      *
      * Anything **else** — a timeout, a 5xx, an unreachable host — changes nothing. Offline is not a
      * permission change, and treating it as one would revoke a user's library every time they walked into

@@ -10,6 +10,7 @@ import com.example.shelfplayer.core.model.ServerCapabilities
 import com.example.shelfplayer.core.model.ServerId
 import com.example.shelfplayer.core.model.ServerProbe
 import com.example.shelfplayer.core.model.ServerUser
+import com.example.shelfplayer.core.model.asFailure
 import com.example.shelfplayer.core.model.auth.AccountState
 import com.example.shelfplayer.core.model.auth.AuthSession
 import com.example.shelfplayer.core.model.auth.AuthToken
@@ -322,10 +323,22 @@ interface AuthApi {
 
     suspend fun signOut(serverUrl: String, accessToken: AuthToken): AppResult<Unit>
 
+    /** The server can rotate the current session or require sign-in again after a successful change. */
+    suspend fun changeOwnPassword(
+        serverUrl: String,
+        accessToken: AuthToken,
+        refreshToken: AuthToken?,
+        currentPassword: String,
+        newPassword: String,
+    ): AppResult<PasswordChangeSession?> =
+        AppError.ApiCompatibility(summary = "Changing passwords is unavailable.").asFailure()
+
     /** Revokes an unclaimed TV enrollment session by the refresh credential issued for it. */
     suspend fun revokePairingSession(serverUrl: String, refreshToken: AuthToken): AppResult<Unit> =
         AppResult.Failure(AppError.ApiCompatibility(summary = "This server does not support revoking a TV session."))
 }
+
+data class PasswordChangeSession(val accessToken: AuthToken, val refreshToken: AuthToken)
 
 /**
  * PRODUCT_SPEC SYNC-001 — the capability handshake.
@@ -588,6 +601,9 @@ interface ManagementApi {
      * contract-tested", and it has not been.
      */
     suspend fun setUserActive(profileId: ProfileId, userId: String, isActive: Boolean): AppResult<Unit>
+
+    suspend fun setUserPassword(profileId: ProfileId, userId: String, password: String): AppResult<Unit> =
+        AppError.ApiCompatibility(summary = "Setting passwords is unavailable.").asFailure()
 }
 
 /**

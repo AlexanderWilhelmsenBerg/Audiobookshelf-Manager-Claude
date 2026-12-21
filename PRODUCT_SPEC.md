@@ -1139,6 +1139,9 @@ it is not a general multi-field or unattended batch editor.
 
 **Acceptance criteria**
 - Editing user permissions requires admin/root.
+- From Settings → Server → Users, administrators can set a local Audiobookshelf password for an eligible account.
+- Changing the signed-in account's password requires its current password. Preserve its session when the server returns replacement credentials.
+- Show that a password change may require the affected user to sign in again on their other devices. Discard entered passwords after submission or dismissal.
 - The app warns before removing library access that could affect that user’s downloads on other devices.
 - Disabling is preferred over deletion when available.
 - The currently authenticated user cannot accidentally remove their own required admin access without an explicit elevated confirmation.

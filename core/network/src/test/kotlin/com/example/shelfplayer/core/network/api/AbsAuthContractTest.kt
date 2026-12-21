@@ -8,6 +8,7 @@ import com.example.shelfplayer.core.model.ServerId
 import com.example.shelfplayer.core.model.ServerProbe
 import com.example.shelfplayer.core.model.auth.AuthSession
 import com.example.shelfplayer.core.model.auth.AuthToken
+import com.example.shelfplayer.core.network.gateway.PasswordChangeSession
 import com.example.shelfplayer.core.network.http.NetworkErrorMapper
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -54,6 +55,7 @@ class AbsAuthContractTest {
         api = AbsAuthApi(
             services = AudiobookshelfServiceFactory(OkHttpClient(), OkHttpClient(), json),
             errors = NetworkErrorMapper(),
+            json = json,
         )
     }
 
@@ -63,6 +65,43 @@ class AbsAuthContractTest {
     }
 
     private fun baseUrl(): String = server.url("/").toString().removeSuffix("/")
+
+    @Test
+    fun `changing a password sends the current credentials and receives the rotated session`() = runTest {
+        server.enqueue(ContractFixtures.response("user-change-own-password"))
+        val result = api.changeOwnPassword(baseUrl(), AuthToken("access"), AuthToken("refresh"), "old", "new")
+
+        val credentials = assertIs<AppResult.Success<*>>(result).value
+        val redacted = AuthToken("<redacted-secret>")
+        assertEquals(PasswordChangeSession(redacted, redacted), credentials)
+        val request = server.takeRequest()
+        assertEquals("PATCH", request.method)
+        assertEquals("/api/me/password", request.path)
+        assertEquals("Bearer access", request.getHeader("Authorization"))
+        assertEquals("refresh", request.getHeader("x-refresh-token"))
+        assertEquals("""{"password":"old","newPassword":"new"}""", request.body.readUtf8())
+    }
+
+    @Test
+    fun `stock password change can be acknowledged without replacement tokens`() = runTest {
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/plain; charset=utf-8").setBody("OK"))
+
+        val result = api.changeOwnPassword(baseUrl(), AuthToken("access"), null, "old", "new")
+
+        assertNull(assertIs<AppResult.Success<*>>(result).value)
+        assertNull(server.takeRequest().getHeader("x-refresh-token"))
+    }
+
+    @Test
+    fun `password validation refusal does not return the server text to the app`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(400).setBody("untrusted server error text"))
+
+        val result = api.changeOwnPassword(baseUrl(), AuthToken("access"), AuthToken("refresh"), "old", "new")
+
+        val failure = assertIs<AppResult.Failure>(result)
+        assertIs<AppError.Validation>(failure.error)
+        assertTrue("untrusted server error text" !in failure.error.summary)
+    }
 
     // --- GET /status ------------------------------------------------------------------------------
 

@@ -28,11 +28,19 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.shelfplayer.R
@@ -51,9 +59,7 @@ import com.example.shelfplayer.core.model.ServerUser
  *
  * ### Disabling, not deleting
  *
- * The only change this screen makes to an existing account is its active state. USER-003 prefers disabling
- * where the server supports it and puts deletion in later scope "unless thoroughly contract-tested" — and
- * it has not been, so there is no delete button rather than a disabled one.
+ * Existing accounts support activation and password changes under USER-003.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,7 +79,10 @@ fun ServerUsersScreen(onBack: () -> Unit, viewModel: ServerUsersViewModel = hilt
                     }
                 },
                 actions = {
-                    TextButton(onClick = viewModel::refresh, enabled = !state.isLoading) {
+                    TextButton(
+                        onClick = viewModel::refresh,
+                        enabled = state.profileId != null && !state.isLoading && !state.isSavingPassword,
+                    ) {
                         Text(stringResource(R.string.users_refresh))
                     }
                 },
@@ -93,14 +102,26 @@ fun ServerUsersScreen(onBack: () -> Unit, viewModel: ServerUsersViewModel = hilt
                     Text(summary, Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
                 }
             }
-            if (state.isLoading) {
-                CircularProgressIndicator()
-            } else {
-                state.rows.forEach { row -> UserRow(row, viewModel) }
+            if (state.passwordChanged) {
+                Text(
+                    stringResource(R.string.users_password_changed),
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
             }
-            HorizontalDivider()
-            CreateUserForm(state, viewModel)
+            if (state.isLoading || state.isSavingPassword) {
+                CircularProgressIndicator()
+            } else if (state.profileId == null) {
+                Text(stringResource(R.string.settings_server_users_blocked))
+            } else {
+                state.rows.forEach { row -> UserRow(row, viewModel, enabled = !state.isCreating) }
+                HorizontalDivider()
+                CreateUserForm(state, viewModel)
+            }
         }
+    }
+
+    state.passwordTarget?.let { target ->
+        UserPasswordDialog(target, viewModel::closePasswordEditor, viewModel::setPassword)
     }
 
     if (state.selfDisableRefused) {
@@ -125,7 +146,7 @@ fun ServerUsersScreen(onBack: () -> Unit, viewModel: ServerUsersViewModel = hilt
  * the switch never moves, so there is no moment where the user believes it worked.
  */
 @Composable
-private fun UserRow(row: ServerUserRow, viewModel: ServerUsersViewModel) {
+private fun UserRow(row: ServerUserRow, viewModel: ServerUsersViewModel, enabled: Boolean) {
     val user = row.user
     ListItem(
         headlineContent = {
@@ -137,16 +158,99 @@ private fun UserRow(row: ServerUserRow, viewModel: ServerUsersViewModel) {
                 },
             )
         },
-        supportingContent = { Text(descriptionOf(user)) },
+        supportingContent = {
+            Column {
+                Text(descriptionOf(user))
+                if (row.canSetPassword) {
+                    TextButton(onClick = { viewModel.openPasswordEditor(user.id) }, enabled = enabled) {
+                        Text(
+                            stringResource(
+                                if (row.isCurrentUser) R.string.users_change_password else R.string.users_set_password,
+                            ),
+                        )
+                    }
+                }
+            }
+        },
         trailingContent = {
             Switch(
                 checked = user.isActive,
                 // Only the *disabling* direction is barred. Re-enabling your own account is impossible to
                 // reach anyway — a disabled account has no session — but the asymmetry is the honest one.
-                enabled = !(row.isCurrentUser && user.isActive),
+                enabled = enabled && !(row.isCurrentUser && user.isActive),
                 onCheckedChange = { checked -> viewModel.setActive(user, checked) },
             )
         },
+    )
+}
+
+@Composable
+private fun UserPasswordDialog(
+    target: ServerUserRow,
+    onDismiss: () -> Unit,
+    onConfirm: (newPassword: String, currentPassword: String?) -> Unit,
+) {
+    var currentPassword by remember(target.user.id) { mutableStateOf("") }
+    var newPassword by remember(target.user.id) { mutableStateOf("") }
+    var confirmation by remember(target.user.id) { mutableStateOf("") }
+    val matches = newPassword == confirmation
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.users_set_password_for, target.user.username)) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(stringResource(R.string.users_password_sessions_notice))
+                if (target.isCurrentUser) {
+                    UserPasswordField(currentPassword, { currentPassword = it }, R.string.users_current_password)
+                }
+                UserPasswordField(newPassword, { newPassword = it }, R.string.users_new_password)
+                UserPasswordField(
+                    confirmation,
+                    { confirmation = it },
+                    R.string.users_confirm_new_password,
+                    mismatch = confirmation.isNotEmpty() && !matches,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = newPassword.isNotBlank() && matches,
+                onClick = {
+                    val replacement = newPassword
+                    val current = currentPassword.takeIf { target.isCurrentUser }
+                    currentPassword = ""
+                    newPassword = ""
+                    confirmation = ""
+                    onConfirm(replacement, current)
+                },
+            ) {
+                Text(stringResource(R.string.users_set_password))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.users_password_cancel)) } },
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+    )
+}
+
+@Composable
+private fun UserPasswordField(value: String, onChange: (String) -> Unit, label: Int, mismatch: Boolean = false) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(stringResource(label)) },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+        isError = mismatch,
+        supportingText = if (mismatch) {
+            { Text(stringResource(R.string.users_passwords_differ)) }
+        } else {
+            null
+        },
+        modifier = Modifier.fillMaxWidth(),
     )
 }
 
