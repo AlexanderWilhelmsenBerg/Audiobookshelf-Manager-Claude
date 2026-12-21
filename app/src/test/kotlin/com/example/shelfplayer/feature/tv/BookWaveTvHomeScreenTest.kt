@@ -13,11 +13,13 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
+import com.example.shelfplayer.BuildConfig
 import com.example.shelfplayer.R
 import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.domain.library.HomeShelves
 import com.example.shelfplayer.feature.home.book
+import com.example.shelfplayer.playback.PlaybackUiState
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,6 +28,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -33,6 +36,38 @@ import kotlin.test.assertEquals
 class BookWaveTvHomeScreenTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun `only new TV playback opens the player and buffering does not reopen it after Back`() {
+        var requests = 0
+        var state by mutableStateOf(PlaybackUiState.Idle.copy(bookId = LibraryItemId("first")))
+        compose.setContent { TvPlayerOnPlay(state) { requests++ } }
+        compose.runOnIdle { assertEquals(0, requests) }
+        compose.runOnIdle { state = state.copy(isResumePlaceholder = true, playWhenReady = true) }
+        compose.runOnIdle { assertEquals(0, requests) }
+        compose.runOnIdle { state = state.copy(isResumePlaceholder = false, isPlaying = true) }
+        val expected = if (BuildConfig.BOOKWAVE_COMPANION) 0 else 1
+        compose.runOnIdle { assertEquals(expected, requests) }
+        compose.runOnIdle { state = state.copy(isPlaying = false, isLoading = true, position = 2.seconds) }
+        compose.runOnIdle { assertEquals(expected, requests) }
+        compose.runOnIdle { state = state.copy(isPlaying = true, isLoading = false, bookId = LibraryItemId("next")) }
+        compose.runOnIdle { assertEquals(expected * 2, requests) }
+    }
+
+    @Test
+    fun `the TV can accept a book without entering the sign in flow`() {
+        var receive = 0
+        compose.setContent {
+            MaterialTheme {
+                TvLibraryHome(library(HomeShelves.Empty), false, {}, {}, onReceiveBook = { receive++ })
+            }
+        }
+        compose.onNodeWithText(label(R.string.tv_open_library)).performKeyInput { pressKey(Key.DirectionLeft) }
+        compose.onNodeWithText(label(R.string.listen_receive_title)).assertIsFocused().performKeyInput {
+            pressKey(Key.DirectionCenter)
+        }
+        assertEquals(1, receive)
+    }
 
     @Test
     fun `the first remote center press plays the featured book`() {

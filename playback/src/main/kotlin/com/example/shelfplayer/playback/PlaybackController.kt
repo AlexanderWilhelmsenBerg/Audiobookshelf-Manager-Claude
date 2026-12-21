@@ -46,6 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.time.Duration
@@ -180,6 +181,78 @@ class PlaybackController @Inject constructor(
 
     /** Authorized operations shared by Android entry points. */
     inner class SystemAccess internal constructor() {
+        /** PLAY-002. The TV has already opened the matching session before it requests this checkpoint. */
+        suspend fun releaseForTv(
+            owner: PlaybackOpenOwner,
+            bookId: LibraryItemId,
+            stillAuthorized: suspend () -> Boolean,
+        ): Duration? = withContext(mainDispatcher) {
+            if (!stillAuthorized() || !owner.isCurrent(profileRepository)) return@withContext null
+            val media = controller?.takeIf { it.isConnected } ?: return@withContext null
+            val item = media.currentMediaItem?.takeIf { it.isRealBook() } ?: return@withContext null
+            if (MediaItems.ownerOf(item) != owner.profileId || MediaItems.bookIdOf(item) != bookId) {
+                return@withContext null
+            }
+            val at = pauseForCheckpoint(media, item) ?: return@withContext null
+            val saved = playbackRepository.recordPosition(bookId, at, media.bookDuration(), owner = owner.profileId)
+            if (saved is AppResult.Failure || !stillAuthorized() || !owner.isCurrent(profileRepository)) {
+                return@withContext null
+            }
+            at.takeIf { stillPausedAt(media, item, it) }
+        }
+
+        private suspend fun pauseForCheckpoint(media: MediaController, item: MediaItem): Duration? {
+            media.pause()
+            // MediaController masks Pause before the service has handled it. Capture the settled position.
+            return withTimeoutOrNull(TV_PAUSE_TIMEOUT_MS) {
+                while (!audioOutputs.positions.isServicePaused()) delay(TV_PAUSE_POLL_MS)
+                audioOutputs.positions.effectivePosition(media).takeIf { stillPausedAt(media, item, it) }
+            }
+        }
+
+        private fun stillPausedAt(media: MediaController, item: MediaItem, position: Duration): Boolean {
+            val sameItem = controller === media && media.isConnected && media.currentMediaItem == item
+            return sameItem && !media.playWhenReady && audioOutputs.positions.effectivePosition(media) == position
+        }
+
+        /** Acknowledgment retires only the paused source that supplied the checkpoint. */
+        suspend fun finishTvTransfer(owner: PlaybackOpenOwner, bookId: LibraryItemId, at: Duration) =
+            withContext(mainDispatcher) {
+                if (!owner.isCurrent(profileRepository)) return@withContext
+                val media = controller?.takeIf { it.isConnected && !it.playWhenReady } ?: return@withContext
+                val item = media.currentMediaItem?.takeIf { it.isRealBook() } ?: return@withContext
+                if (MediaItems.ownerOf(item) == owner.profileId && MediaItems.bookIdOf(item) == bookId &&
+                    audioOutputs.positions.effectivePosition(media) == at
+                ) {
+                    media.stop()
+                    media.clearMediaItems()
+                }
+            }
+
+        /** Open through the TV's own account. Read the final position only after the session is playable. */
+        suspend fun receiveFromPhone(
+            owner: PlaybackOpenOwner,
+            bookId: LibraryItemId,
+            stillAuthorized: suspend () -> Boolean,
+            checkpoint: () -> Duration,
+        ): AppResult<Unit> {
+            if (!stillAuthorized()) return playbackProfileChanged()
+            val opened = openPlaybackSession(owner, bookId)
+            if (opened is AppResult.Failure) return opened
+            val session = (opened as AppResult.Success).value
+            if (!stillAuthorized() || session.playableTracks.isEmpty() ||
+                MediaItems.serverStartPositionFor(session) == null
+            ) {
+                return playbackProfileChanged()
+            }
+            val position = checkpoint()
+            return if (position < Duration.ZERO || !position.isFinite() || position >= session.duration) {
+                AppResult.Failure(AppError.Validation("The TV received an invalid book position."))
+            } else {
+                start(session.copy(startAt = position), owner, startPlaying = true, stillAuthorized)
+            }
+        }
+
         /** Uses the same route-verified start as a headset key from the approved Companion. */
         suspend fun playInHeadset(): Boolean = withContext(mainDispatcher) {
             val current = connect() ?: return@withContext false
@@ -806,6 +879,9 @@ internal fun Player.playbackUiState(
         isResumePlaceholder = item?.let(MediaItems::isResumePlaceholder) == true,
     )
 }
+
+private const val TV_PAUSE_TIMEOUT_MS = 1_500L
+private const val TV_PAUSE_POLL_MS = 20L
 
 private fun Player.hasPlayIntent(): Boolean =
     playWhenReady && playerError == null && playbackState != Player.STATE_ENDED

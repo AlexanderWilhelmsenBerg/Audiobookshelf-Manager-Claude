@@ -10,7 +10,9 @@ import com.example.shelfplayer.core.common.dispatcher.Dispatcher
 import com.example.shelfplayer.core.common.dispatcher.ShelfDispatcher
 import com.example.shelfplayer.core.model.AppError
 import com.example.shelfplayer.core.model.AppResult
+import com.example.shelfplayer.feature.tvpairing.TvBookHandoff
 import com.example.shelfplayer.feature.tvpairing.TvPairingCoordinator
+import com.example.shelfplayer.feature.tvpairing.TvPairingOffer
 import com.example.shelfplayer.feature.tvpairing.tvPairingAppLink
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.WriterException
@@ -30,12 +32,21 @@ import javax.inject.Inject
 @HiltViewModel
 internal class BookWaveTvPairingViewModel @Inject constructor(
     private val coordinator: TvPairingCoordinator,
+    private val handoff: TvBookHandoff,
     @param:Dispatcher(ShelfDispatcher.Default) private val defaultDispatcher: CoroutineDispatcher,
     @param:Dispatcher(ShelfDispatcher.MainImmediate) private val mainDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
     private val _state = MutableStateFlow<TvPairingScreenState>(TvPairingScreenState.Idle)
     val state = _state.asStateFlow()
     private var attempt: Job? = null
+    var receivingBook = false
+        private set
+
+    fun receiveBook() {
+        if (state.value != TvPairingScreenState.Idle) return
+        receivingBook = true
+        start()
+    }
 
     fun start() {
         when (state.value) {
@@ -48,12 +59,7 @@ internal class BookWaveTvPairingViewModel @Inject constructor(
             // Wait for cancellation to close the old listener before offering a new code.
             previous?.join()
             val result = try {
-                coordinator.listen { offer ->
-                    val qr = withContext(defaultDispatcher) { pairingQr(tvPairingAppLink(offer.qrValue)) }
-                    withContext(mainDispatcher) {
-                        _state.value = TvPairingScreenState.Ready(qr, offer.confirmationCode)
-                    }
-                }
+                if (receivingBook) handoff.listen(::showOffer) else coordinator.listen(::showOffer)
             } catch (_: WriterException) {
                 AppResult.Failure(AppError.Validation(summary = "The TV pairing code could not be generated."))
             }
@@ -70,8 +76,16 @@ internal class BookWaveTvPairingViewModel @Inject constructor(
         }
     }
 
+    private suspend fun showOffer(offer: TvPairingOffer) {
+        val qr = withContext(defaultDispatcher) {
+            pairingQr(if (receivingBook) offer.qrValue else tvPairingAppLink(offer.qrValue))
+        }
+        withContext(mainDispatcher) { _state.value = TvPairingScreenState.Ready(qr, offer.confirmationCode) }
+    }
+
     fun cancel() {
         attempt?.cancel()
+        receivingBook = false
         _state.value = TvPairingScreenState.Idle
     }
 
@@ -81,6 +95,7 @@ internal class BookWaveTvPairingViewModel @Inject constructor(
 
     fun consumeCompletion(): Boolean {
         if (state.value != TvPairingScreenState.Completed) return false
+        receivingBook = false
         _state.value = TvPairingScreenState.Idle
         return true
     }

@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
@@ -76,8 +77,10 @@ import com.example.shelfplayer.feature.player.playerCoverKey
 import com.example.shelfplayer.feature.player.playerOverlayEnter
 import com.example.shelfplayer.feature.player.playerOverlayExit
 import com.example.shelfplayer.feature.player.rememberPlayerCoverHandoff
+import com.example.shelfplayer.feature.player.seriesQueueTitle
 import com.example.shelfplayer.feature.player.sharedPlayerCover
 import com.example.shelfplayer.feature.settings.resolvedColor
+import com.example.shelfplayer.feature.tv.TvPlayerOnPlay
 import com.example.shelfplayer.navigation.ShelfDestinations
 import com.example.shelfplayer.navigation.ShelfPlayerNavHost
 import com.example.shelfplayer.navigation.SystemActionNavigationEffect
@@ -310,6 +313,7 @@ private fun ShelfPlayerContent(
     }
 
     val playback by playerViewModel.playback.collectAsStateWithLifecycle()
+    TvPlayerOnPlay(playback, playerViewModel::onExpand)
     val timer by playerViewModel.timer.collectAsStateWithLifecycle()
     val isExpanded by playerViewModel.isExpanded.collectAsStateWithLifecycle()
     val isNotificationBlocked by playerViewModel.isNotificationBlocked.collectAsStateWithLifecycle()
@@ -478,6 +482,7 @@ private fun ShelfPlayerContent(
             ) {
                 FullPlayer(
                     state = playback,
+                    upNext = seriesQueueTitle(playback),
                     timer = timer,
                     isNotificationBlocked = isNotificationBlocked,
                     pauseReview = {
@@ -642,7 +647,7 @@ private fun isOverlayTransitionComposed(currentState: Boolean, targetState: Bool
 private fun playerChromeInset(hasBook: Boolean, playerHeight: Dp): Dp = if (hasBook) playerHeight else 0.dp
 
 private fun Modifier.playerOverlaySemantics(isPlayerOverlayComposed: Boolean): Modifier =
-    if (isPlayerOverlayComposed) this.clearAndSetSemantics { } else this
+    if (isPlayerOverlayComposed) this.clearAndSetSemantics { }.focusProperties { canFocus = false } else this
 
 /**
  * PRODUCT_SPEC PLAY-004 — "app background transition when possible".

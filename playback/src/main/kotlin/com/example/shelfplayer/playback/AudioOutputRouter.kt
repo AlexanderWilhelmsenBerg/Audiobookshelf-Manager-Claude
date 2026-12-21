@@ -643,6 +643,8 @@ class AudioOutputRouter @Inject constructor(
         }
 
         /** Same live service position for controller/profile-handover reads, on Media3's dispatcher. */
+        fun isServicePaused(): Boolean = player?.playWhenReady == false
+
         fun effectivePosition(controller: Player): kotlin.time.Duration {
             val current = player
             val item = controller.currentMediaItem

@@ -1,5 +1,6 @@
 package com.example.shelfplayer.feature.home
 
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -22,6 +23,8 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import com.example.shelfplayer.BuildConfig
+import com.example.shelfplayer.core.designsystem.theme.ShelfPlayerTheme
 import com.example.shelfplayer.core.model.AppError
 import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ProfileRole
@@ -37,11 +40,13 @@ import com.example.shelfplayer.domain.library.SeriesShelf
 import com.example.shelfplayer.domain.usecase.BulkGenreEditFailure
 import com.example.shelfplayer.domain.usecase.BulkGenreEditStage
 import com.example.shelfplayer.domain.usecase.BulkGenreEditSummary
+import com.example.shelfplayer.feature.tv.recordTvScreen
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -69,6 +74,33 @@ class HomeScreenTest {
 
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-television")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `TV navigation sits above the shelf and still selects a browse page`() {
+        var selected = HomeAxis.Books
+        compose.setContent {
+            ShelfPlayerTheme(darkTheme = true) {
+                Surface {
+                    HomeScreen(uiState = state(), actions = noActions().copy(onAxisChanged = { selected = it }))
+                }
+            }
+        }
+        val series = compose.onNodeWithText("Series")
+        if (BuildConfig.BOOKWAVE_COMPANION) {
+            compose.onNodeWithContentDescription("Receive from phone").assertDoesNotExist()
+            return
+        }
+        compose.onNodeWithContentDescription("Receive from phone").assertIsDisplayed()
+        compose.onNodeWithText("Last played").assertDoesNotExist()
+        compose.recordTvScreen("tv-library")
+        compose.onNodeWithContentDescription("Filter and sort").performClick()
+        compose.onNodeWithText("Last played").assertIsDisplayed()
+        assertTrue(series.getBoundsInRoot().bottom <= compose.onNodeWithText(book().title).getBoundsInRoot().top)
+        series.performClick()
+        assertEquals(HomeAxis.Series, selected)
+    }
 
     /**
      * PRODUCT_SPEC LIB-002 / 6.3 — offline is its own state, and it says so on the screen.

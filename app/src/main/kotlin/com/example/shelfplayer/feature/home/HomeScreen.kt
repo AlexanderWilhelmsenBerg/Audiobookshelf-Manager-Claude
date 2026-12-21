@@ -1,7 +1,9 @@
 package com.example.shelfplayer.feature.home
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,6 +52,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -65,14 +69,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -111,6 +118,10 @@ import com.example.shelfplayer.feature.browse.BookSortRow
 import com.example.shelfplayer.feature.browse.GroupCard
 import com.example.shelfplayer.feature.browse.GroupCardEditAction
 import com.example.shelfplayer.feature.browse.SeriesCard
+import com.example.shelfplayer.feature.tv.RequestTvFocus
+import com.example.shelfplayer.feature.tv.TvReceiveAction
+import com.example.shelfplayer.feature.tv.isBookWaveTv
+import com.example.shelfplayer.feature.tv.tvFocusOutline
 import com.example.shelfplayer.navigation.BookCoverSlot
 import com.example.shelfplayer.navigation.bookCoverLink
 import com.example.shelfplayer.ui.gesture.PAGE_EDGE_INSET
@@ -224,12 +235,17 @@ fun HomeScreen(
     val snackbars = remember { SnackbarHostState() }
     val axisPages = HomeAxis.entries
     val axisTapCount = remember { mutableIntStateOf(0) }
-    val pagerState = rememberAxisPager(
-        axis = uiState.axis,
-        axisTapCount = axisTapCount.intValue,
-        onAxisChanged = actions.onAxisChanged,
-        onSwipeStarted = onSwipeStarted,
-    )
+    val television = isBookWaveTv()
+    val pagerState = if (television) {
+        null
+    } else {
+        rememberAxisPager(
+            axis = uiState.axis,
+            axisTapCount = axisTapCount.intValue,
+            onAxisChanged = actions.onAxisChanged,
+            onSwipeStarted = onSwipeStarted,
+        )
+    }
     // PRODUCT_SPEC 16.2 — a little give at Books and at Genres, with resistance and a spring back.
     val overspill = rememberEdgeOverspill()
     val axisBarMotion = rememberHomeAxisBarMotion()
@@ -279,7 +295,7 @@ fun HomeScreen(
         // Hidden while there is no profile: four destinations over "No server connected" are four ways
         // to reach the same empty screen.
         bottomBar = {
-            if (uiState.profile != null) {
+            if (pagerState != null && uiState.profile != null) {
                 HomeAxisBar(
                     current = uiState.axis,
                     // PRODUCT_SPEC 16.2 — where the pill is, as a continuous position rather than an
@@ -298,6 +314,13 @@ fun HomeScreen(
             }
         },
     ) { innerPadding ->
+        if (pagerState == null) {
+            // A bounded viewport keeps focused cards clear of both the pinned tabs and mini player.
+            Box(Modifier.fillMaxSize().padding(innerPadding).padding(bottom = playerInset).hazeSource(axisBarHaze)) {
+                key(uiState.axis) { HomeContent(uiState, actions, topInset = 0.dp, bottomInset = 0.dp) }
+            }
+            return@Scaffold
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -369,6 +392,43 @@ fun HomeScreen(
     GenreEditDialog(state = uiState.genreEdit, actions = actions)
 }
 
+/** LIB-002. Back from a long shelf reaches its selected tab in one step. Back again leaves Home. */
+@Composable
+private fun TvLibraryTabs(current: HomeAxis, onSelect: (HomeAxis) -> Unit, tools: @Composable () -> Unit) {
+    val focus = remember { FocusRequester() }
+    var onTabs by remember { mutableStateOf(false) }
+    BackHandler(enabled = !onTabs) { focus.requestFocus() }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 6.dp)
+            .onFocusChanged { onTabs = it.hasFocus }.focusGroup().selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        HomeAxis.entries.forEach { axis ->
+            val selected = axis == current
+            Surface(
+                selected = selected,
+                onClick = { onSelect(axis) },
+                shape = CircleShape,
+                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                modifier = Modifier.weight(1f).then(if (selected) Modifier.focusRequester(focus) else Modifier)
+                    .tvFocusOutline(CircleShape),
+            ) {
+                Row(
+                    modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                ) {
+                    Icon(axis.icon(), contentDescription = null)
+                    Text(stringResource(axis.labelRes()), style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        }
+        tools()
+        TvReceiveAction()
+    }
+    RequestTvFocus(focus)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HomeToolbar(uiState: HomeUiState, actions: HomeActions, haze: HazeState) {
@@ -393,8 +453,29 @@ private fun HomeToolbar(uiState: HomeUiState, actions: HomeActions, haze: HazeSt
                 }
             }
         }
-        HomeFilters(uiState = uiState, actions = actions)
+        if (isBookWaveTv() && uiState.profile != null) {
+            TvLibraryTools(uiState, actions)
+        } else {
+            HomeFilters(uiState = uiState, actions = actions)
+        }
     }
+}
+
+@Composable
+private fun TvLibraryTools(state: HomeUiState, actions: HomeActions) {
+    var filters by remember(state.profile?.id) { mutableStateOf(state.filter != BookFilter.Default) }
+    TvLibraryTabs(state.axis, actions.onAxisChanged) {
+        if (state.axis == HomeAxis.Books && state.booksView == BooksView.List) {
+            IconToggleButton(
+                checked = filters,
+                onCheckedChange = { filters = it },
+                modifier = Modifier.tvFocusOutline(CircleShape),
+            ) {
+                Icon(Icons.Filled.Tune, contentDescription = stringResource(R.string.tv_filter_sort))
+            }
+        }
+    }
+    HomeFilters(state, actions, showChips = filters)
 }
 
 @Composable
@@ -1060,7 +1141,7 @@ private fun BookShelf(
  * otherwise hide the only control that can clear it.
  */
 @Composable
-private fun HomeFilters(uiState: HomeUiState, actions: HomeActions) {
+private fun HomeFilters(uiState: HomeUiState, actions: HomeActions, showChips: Boolean = true) {
     if (uiState.isSearching) {
         SearchField(query = uiState.query, onQueryChanged = actions.onQueryChanged)
     }
@@ -1069,8 +1150,10 @@ private fun HomeFilters(uiState: HomeUiState, actions: HomeActions) {
     // by name and has nothing to filter, and the three horizontal shelves carry their own order.
     if (uiState.axis == HomeAxis.Books && uiState.booksView == BooksView.List) {
         uiState.focus?.let { focus -> FocusChip(label = focus.label, onCleared = actions.onFocusCleared) }
-        BookFilterRow(selected = uiState.filter, onFilterChanged = actions.onFilterChanged)
-        BookSortRow(selected = uiState.order, onOrderChanged = actions.onOrderChanged)
+        if (showChips) {
+            BookFilterRow(selected = uiState.filter, onFilterChanged = actions.onFilterChanged)
+            BookSortRow(selected = uiState.order, onOrderChanged = actions.onOrderChanged)
+        }
     }
 }
 

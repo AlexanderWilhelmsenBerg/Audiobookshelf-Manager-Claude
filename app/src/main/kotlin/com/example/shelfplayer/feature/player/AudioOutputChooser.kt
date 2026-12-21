@@ -1,34 +1,54 @@
 package com.example.shelfplayer.feature.player
 
+import android.content.Intent
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.BluetoothAudio
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Headset
 import androidx.compose.material.icons.filled.Hearing
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -45,6 +65,8 @@ import com.example.shelfplayer.core.model.playback.DeviceKind
 import com.example.shelfplayer.core.model.playback.OutputDestination
 import com.example.shelfplayer.core.model.playback.OutputMeasurement
 import com.example.shelfplayer.core.model.playback.OutputTransferStatus
+import com.example.shelfplayer.feature.tvpairing.PairTvActivity
+import com.example.shelfplayer.feature.tvpairing.supportsTvPairingFrom
 
 /**
  * PRODUCT_SPEC PLAY-002 — the output chooser on the player card.
@@ -64,6 +86,7 @@ import com.example.shelfplayer.core.model.playback.OutputTransferStatus
  * `setPreferredDevice` is a request the platform may decline and there is no public API to force it. Showing
  * the choice alone would be a tick that lies; showing the route alone would lose what was asked for.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AudioOutputAction(
     controls: OutputControls,
@@ -75,6 +98,28 @@ internal fun AudioOutputAction(
     Box(modifier = modifier) {
         OutputChooserButton(controls) {
             onExpandedChange(true)
+        }
+        if (supportsTvPairingFrom(LocalConfiguration.current.uiMode)) {
+            if (expanded) {
+                ModalBottomSheet(
+                    onDismissRequest = { onExpandedChange(false) },
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                ) {
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+                        ListenOnHeader { onExpandedChange(false) }
+                        EndpointOutputRows(controls, onExpandedChange)
+                        RequestedDestinationRows(controls, onExpandedChange)
+                        OutputMeasurementStatus(controls.presentation, measuredOutput(controls))
+                        OutputTransferStatusRow(controls.presentation)
+                        HorizontalDivider()
+                        OutputLockControls(controls, lockRefused, onLockRefused = { lockRefused = true }) {
+                            onExpandedChange(false)
+                        }
+                        HeadsetContinuityAccess(controls)
+                    }
+                }
+            }
+            return@Box
         }
         DropdownMenu(
             expanded = expanded,
@@ -90,6 +135,50 @@ internal fun AudioOutputAction(
             }
         }
     }
+}
+
+@Composable
+private fun ListenOnHeader(onClose: () -> Unit) {
+    val context = LocalContext.current
+    var casting by remember { mutableStateOf(false) }
+    Text(
+        stringResource(R.string.player_listen_on),
+        style = MaterialTheme.typography.headlineSmall,
+        modifier = Modifier.padding(horizontal = 8.dp),
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        FilledTonalButton(
+            onClick = { casting = true },
+            modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+        ) {
+            Icon(Icons.Filled.Cast, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.listen_cast))
+        }
+        OutlinedButton(
+            onClick = {
+                onClose()
+                context.startActivity(Intent(context, PairTvActivity::class.java))
+            },
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+            modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+        ) {
+            Icon(Icons.Filled.QrCodeScanner, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.pair_tv_title))
+        }
+    }
+    Text(
+        stringResource(R.string.listen_local),
+        color = MaterialTheme.colorScheme.primary,
+        style = MaterialTheme.typography.titleSmall,
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+    )
+    if (casting) CastOptions(onDismiss = { casting = false })
 }
 
 @Composable
@@ -287,6 +376,29 @@ private fun OutputStatus(label: String, announce: Boolean = false) {
 
 @Composable
 private fun OutputRow(label: String, icon: ImageVector, isSelected: Boolean, isRouted: Boolean, onClick: () -> Unit) {
+    if (supportsTvPairingFrom(LocalConfiguration.current.uiMode)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics { selected = isSelected }
+                .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                text = if (isRouted) stringResource(R.string.player_output_playing_here, label) else label,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            if (isSelected) {
+                Icon(
+                    Icons.Filled.Check,
+                    stringResource(R.string.player_output_selected),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+        return
+    }
     DropdownMenuItem(
         text = {
             Text(

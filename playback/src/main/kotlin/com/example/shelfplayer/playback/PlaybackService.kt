@@ -3710,12 +3710,7 @@ class PlaybackService : MediaLibraryService() {
         val finished = claim.item?.let(MediaItems::bookIdOf) ?: return
         val profileId = auto.activeProfileId() ?: return
         if (!deferredWork.isCurrent(claim)) return
-        val next = nextInSeries(finished) ?: return
-        if (!deferredWork.isCurrent(claim)) return
-
-        // Do not publish a session for an automatic candidate before it wins. Both the next-book lookup
-        // and /play may suspend while the listener chooses a different book from phone or Android Auto.
-        val prepared = prepareQueue(PlaybackOpenOwner(profileId, claim.profile), next.id, startAt = null) ?: return
+        val prepared = prepareSeriesAdvance(claim, profileId, finished) ?: return
         if (prepared.session.profileId != profileId ||
             MediaItems.ownerOf(claim.item)?.let { it != profileId } == true
         ) {
@@ -3731,6 +3726,25 @@ class PlaybackService : MediaLibraryService() {
         if (installed) {
             // No title or id (14.5). Only the fact of the advance is safe to log.
             logger.info(LogCategory.Playback, "A book ended, so the next in its series was started")
+        }
+    }
+
+    /** Resolve again after /play because child preferences or accessible series members can change. */
+    private suspend fun prepareSeriesAdvance(
+        claim: DeferredPlaybackWork.Claim,
+        profileId: ProfileId,
+        finished: LibraryItemId,
+    ): CarPostConnectRestorer.Prepared? {
+        val next = nextInSeries(profileId, finished) ?: return null
+        if (!deferredWork.isMutationCurrent(claim) || lock.isActiveProfileLocked()) return null
+        val owner = PlaybackOpenOwner(profileId, claim.profile)
+        val prepared = prepareQueue(owner, next.book.id, next.startAt) ?: return null
+        val confirmed = next.matches(nextInSeries(profileId, finished))
+        // Match the journal baseline to the actual queue, without changing manual or car resumes.
+        return when {
+            !confirmed -> null
+            next.startAt == Duration.ZERO -> prepared.copy(session = prepared.session.copy(startAt = Duration.ZERO))
+            else -> prepared
         }
     }
 

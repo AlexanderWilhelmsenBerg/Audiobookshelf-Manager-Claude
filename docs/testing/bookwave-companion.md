@@ -12,7 +12,8 @@ installations without an updater need the signed APK installed over them once.
    contains no books. A compatible BookWave install must be present on the same Android user.
 2. In BookWave, sign in to an Audiobookshelf listener account over HTTPS and turn on Child mode in Profiles.
    The first version pairs regular listener accounts without management permissions or a BookWave passcode.
-   It respects the Audiobookshelf account's library permissions. Child mode changes presentation.
+   It respects the Audiobookshelf account's library permissions. Child mode also queues the next accessible
+   book in a series from the beginning. See [TV handoff and same-phone checks](tv-player-and-handoff.md).
 3. Open Companion and choose **Import from BookWave**. Select the child profile in BookWave's approval screen.
    Check that cancelling returns to setup. After approval, verify that Companion shows only the linked child's
    books, uses the Child mode cover settings, and can play and resume a book.

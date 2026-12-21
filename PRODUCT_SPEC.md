@@ -357,6 +357,8 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - Standard Home shelf cards expose separate details and labelled play/resume actions.
 - Tapping a Child mode book cover starts or resumes the book. Long pressing opens its details.
   The cover itself is the playback control.
+- On Android TV, keep the library tabs at the top. Give the selected tab initial focus and a visible
+  focus outline. Back from the shelf returns to the tabs. Back from the tabs leaves the screen.
 - BW-SYS-01 Android shortcuts and automation use one allowlisted action contract. Continue selects
   the active profile's locally remembered audiobook. Play and Toggle use the profile's loaded playable
   Media3 audiobook when available and fall back to the remembered audiobook. Third-party playback
@@ -440,11 +442,23 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - Only one local audio media session exists.
 - If that session has a loaded book, the mini player is visible on every normal BookWave screen except while the full player is expanded, regardless of whether playback originated from the phone UI, notification/system controls, Bluetooth/headset, Android Auto, playback resumption, or a surviving playback service observed after Activity recreation.
 - The full player scrolls within short windows so the transport, History, and Sleep Timer stay reachable with large text.
+- On TV, a new Play or a new playing book opens the full player. Back lets the listener browse while
+  playback continues. Progress and buffering updates must leave the listener on their chosen screen.
+  Center on the main control toggles playback. Left and Right skip by the configured intervals.
 - A process restart restores the last playable item in a paused state unless a valid user action requests playback.
 - Explicit Play or Retry after a decoding failure prepares a fresh player in the existing media session
   at the current book position. A failed retry leaves playback stopped and reports the error.
 
 ### PLAY-002 Audio focus and route handling
+
+- The main phone player's **Listen on** bottom sheet groups local outputs, Bluetooth, **Cast** and
+  **Pair a TV**. Opening it leaves playback, output locks and Companion untouched.
+- **BookWave TV** transfers a book once to a signed-in TV using its short-lived playback QR. Require
+  an unlocked matching account, authorized book and matching confirmation code. The TV first opens
+  its own session. Only then can the phone pause and send its checkpoint. Never automatically restart
+  the sender if confirmation is lost. The TV remote controls playback after a successful transfer.
+- **Android Cast** opens device-wide system settings after a warning about sharing other apps.
+  Native Google Cast Connect discovery and remote control require a registered receiver.
 
 - The debug-only system headset take-back experiment may wait for route callbacks when the remembered
   destination is absent or already selected despite actual output disagreement. It retains the original
@@ -613,6 +627,11 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - Excluded server tracks are not played.
 - An offline queue requires a committed local file for every current non-excluded track, including after a catalogue refresh.
 - Chapter navigation works independently of file boundaries.
+- For a Child mode profile, show **Up next** in the player whenever a later accessible book exists
+  in the primary series. At the end, play that immediate successor from zero, even if partly played
+  or finished. This rule applies independently of the standard series auto-advance preference.
+  Manual starts retain normal resume behavior. Other profiles keep their existing setting and resume
+  the next unfinished book. Previewing a successor never changes its stored position.
 - A missing local part marks the download incomplete and prevents false “downloaded” state.
 - When the catalogue gains a required file, Retry reuses committed files and queues the new part.
 - If a local file becomes unreadable, playback stops safely and offers repair/redownload.

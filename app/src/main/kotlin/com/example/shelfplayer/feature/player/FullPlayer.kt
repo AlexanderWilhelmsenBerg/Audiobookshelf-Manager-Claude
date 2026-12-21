@@ -60,11 +60,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -87,6 +94,9 @@ import com.example.shelfplayer.core.designsystem.theme.LocalBookWaveDesign
 import com.example.shelfplayer.core.model.playback.PlaybackSpeed
 import com.example.shelfplayer.core.model.playback.SleepTimerState
 import com.example.shelfplayer.domain.playback.ChapterProgress
+import com.example.shelfplayer.feature.tv.RequestTvFocus
+import com.example.shelfplayer.feature.tv.isBookWaveTv
+import com.example.shelfplayer.feature.tv.tvFocusOutline
 import com.example.shelfplayer.playback.PlaybackUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collect
@@ -134,15 +144,12 @@ fun FullPlayer(
     /** False while a player-owned modal surface should consume Back before the player itself. */
     backEnabled: Boolean = true,
     onPredictiveCollapse: () -> Unit = actions.onCollapse,
+    upNext: String? = null,
     pauseReview: @Composable () -> Unit = {},
 ) {
     var isMoreMenuOpen by remember { mutableStateOf(false) }
     var isOutputMenuOpen by remember { mutableStateOf(false) }
     val predictiveBackProgress = remember { Animatable(0f) }
-
-    LaunchedEffect(outputs.outputs.isEmpty()) {
-        if (outputs.outputs.isEmpty()) isOutputMenuOpen = false
-    }
 
     PredictiveBackHandler(enabled = backEnabled && !isMoreMenuOpen && !isOutputMenuOpen) { progress ->
         try {
@@ -184,6 +191,11 @@ fun FullPlayer(
                 onMoreMenuOpenChange = { isMoreMenuOpen = it },
             )
             pauseReview()
+            if (isBookWaveTv()) {
+                TvPlayerBody(state, actions, skips, timer, upNext)
+                return@Column
+            }
+            if (upNext != null) NextBookLabel(upNext)
 
             // In short windows the title and transport can need more height than the entire viewport.
             // Keep the top bar fixed and place the artwork beside the title in the scrolling control stack.
@@ -274,7 +286,48 @@ fun FullPlayer(
     }
 }
 
-/** Keep blocked notifications and failed playback visible until the listener can act (PLAY-001). */
+/** PLAY-003. The upcoming item is a preview, never a second media session. */
+@Composable
+private fun NextBookLabel(title: String) {
+    Text(
+        text = stringResource(R.string.player_queue_next, title),
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.primary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(vertical = 4.dp),
+    )
+}
+
+@Composable
+private fun TvPlayerBody(
+    state: PlaybackUiState,
+    actions: PlayerActions,
+    skips: SkipControls,
+    timer: SleepTimerState,
+    upNext: String?,
+) {
+    Row(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(36.dp),
+    ) {
+        PlayerArtwork(state, modifier = Modifier.weight(ARTWORK_WEIGHT))
+        Column(
+            modifier = Modifier.weight(CONTROLS_WEIGHT).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PlayerNotices(isNotificationBlocked = false, hasFailed = state.hasFailed, onRetry = actions.onRetry)
+            NowPlaying(state)
+            SeekBar(state, actions.onSeekTo)
+            TransportRow(state, skips, actions.onTogglePlayPause)
+            if (upNext != null) NextBookLabel(upNext)
+            HorizontalDivider()
+            SecondaryRow(state, timer, actions)
+        }
+    }
+}
+
 @Composable
 private fun PlayerNotices(isNotificationBlocked: Boolean, hasFailed: Boolean, onRetry: () -> Unit) {
     if (isNotificationBlocked) NotificationBlockedNotice()
@@ -825,12 +878,28 @@ private fun TransportRow(
             description = pluralStringResource(R.plurals.player_skip_back, backSeconds, backSeconds),
             onClick = skips.onBack,
         )
-        PlayPauseButton(state = state, onClick = onTogglePlayPause)
+        PlayPauseButton(state = state, onClick = onTogglePlayPause, modifier = Modifier.tvTransportFocus(skips))
         SkipButton(
             icon = SkipIcons.forward(skips.intervals.forward),
             description = pluralStringResource(R.plurals.player_skip_forward, forwardSeconds, forwardSeconds),
             onClick = skips.onForward,
         )
+    }
+}
+
+@Composable
+private fun Modifier.tvTransportFocus(skips: SkipControls): Modifier {
+    if (!isBookWaveTv()) return this
+    val focus = remember { FocusRequester() }
+    RequestTvFocus(focus)
+    return focusRequester(focus).tvFocusOutline(CircleShape).onPreviewKeyEvent { event ->
+        val skip = when (event.key) {
+            Key.DirectionLeft -> skips.onBack
+            Key.DirectionRight -> skips.onForward
+            else -> return@onPreviewKeyEvent false
+        }
+        if (event.type == KeyEventType.KeyDown) skip()
+        true
     }
 }
 

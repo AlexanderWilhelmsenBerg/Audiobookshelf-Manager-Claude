@@ -1,5 +1,10 @@
 # Audiobookshelf API compatibility
 
+The 2026-12-21 TV player and Child mode queue use the existing accessible catalogue and playback
+session contract. No new Audiobookshelf endpoint, server customization, schema or permission is needed.
+BookWave TV handoff uses a separate single-use local protocol on both devices. Sign-in codes retain
+their existing format and cannot authorize playback. See the [TV acceptance checks](testing/tv-player-and-handoff.md).
+
 The passive drive recorder exports `attempts[].media3OutputClockSamples` alongside route observations.
 Earlier local records can contain `nativeRouteSamples[].headFrames`. A single selected-drive export
 can contain drives from both versions. [Drive diagnostics](testing/unified-diagnostics.md#daily-android-auto-capture)

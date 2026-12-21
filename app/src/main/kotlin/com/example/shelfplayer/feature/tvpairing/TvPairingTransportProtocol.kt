@@ -19,6 +19,8 @@ private const val MAX_OFFER_LENGTH = 144
 private const val MAX_PORT = 65535
 private const val MAX_OCTET = 255
 private const val PAIRING_VERSION = 1
+private const val PLAYBACK_VERSION = 2
+private const val PLAYBACK_PREFIX = "bookwave-tv://play/v1/"
 private const val MAX_SERVER_URL_BYTES = 2048
 private const val MAX_TOKEN_BYTES = 8192
 private const val COMPARISON_CODE_UPPER_BOUND = 1_000_000
@@ -62,6 +64,26 @@ internal class TvPairingTarget(
 internal class TvPairingSession(val serverUrl: String, val refreshToken: AuthToken)
 
 internal fun readTvPairingCode(raw: String): String? = readTvPairingTarget(raw)?.comparisonCode()
+
+internal fun TvPairingTarget.playbackOffer(): TvPairingOffer {
+    val pairing = publicOffer()
+    return pairing.copy(qrValue = PLAYBACK_PREFIX + pairing.qrValue.removePrefix(OFFER_PREFIX))
+}
+
+internal fun readTvPlaybackTarget(raw: String): TvPairingTarget? =
+    if (raw.startsWith(PLAYBACK_PREFIX)) readTvPairingTarget(OFFER_PREFIX + raw.removePrefix(PLAYBACK_PREFIX)) else null
+
+/** A fresh opaque reference for one account and book. No server address, title or credential crosses the link. */
+internal fun tvBookReference(nonce: ByteArray, server: String, username: String, item: String): ByteArray {
+    val digest = MessageDigest.getInstance("SHA-256")
+    digest.update(nonce)
+    for (field in listOf(server.trimEnd('/'), username, item)) {
+        val bytes = field.toByteArray()
+        digest.update(ByteBuffer.allocate(Int.SIZE_BYTES).putInt(bytes.size).array())
+        digest.update(bytes)
+    }
+    return digest.digest()
+}
 
 internal fun readTvPairingTarget(raw: String): TvPairingTarget? {
     val payload = tvPairingLinkPayload(raw)
@@ -109,14 +131,14 @@ internal fun Inet4Address.isTvPairingLanAddress(): Boolean {
     }
 }
 
-internal fun DataOutputStream.writeTvPairingChallenge(nonce: ByteArray) {
-    writeByte(PAIRING_VERSION)
+internal fun DataOutputStream.writeTvPairingChallenge(nonce: ByteArray, playback: Boolean = false) {
+    writeByte(if (playback) PLAYBACK_VERSION else PAIRING_VERSION)
     write(nonce)
     flush()
 }
 
-internal fun DataInputStream.hasTvPairingChallenge(expected: ByteArray): Boolean =
-    readUnsignedByte() == PAIRING_VERSION &&
+internal fun DataInputStream.hasTvPairingChallenge(expected: ByteArray, playback: Boolean = false): Boolean =
+    readUnsignedByte() == (if (playback) PLAYBACK_VERSION else PAIRING_VERSION) &&
         MessageDigest.isEqual(expected, ByteArray(TV_PAIRING_CHALLENGE_BYTES).also(::readFully))
 
 internal fun isTvPairingSessionValid(serverUrl: String, refreshToken: AuthToken): Boolean =

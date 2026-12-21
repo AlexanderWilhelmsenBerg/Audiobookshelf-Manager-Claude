@@ -1,4 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="player_listen_on">Listen on</string>
+    <string name="player_queue_next">Up next · %1$s</string>
+    <string name="listen_cast">Cast</string>
+    <string name="listen_local">Phone &amp; Bluetooth</string>
+    <string name="listen_cast_system">Android Cast</string>
+    <string name="listen_cast_explain">Android may share your entire screen and audio from other apps, including Companion.</string>
+    <string name="listen_cast_unavailable">This device has no Android Cast settings.</string>
+    <string name="listen_receive_title">Receive from phone</string>
+    <string name="listen_tv_title">BookWave TV</string>
+    <string name="listen_tv_instructions">On the TV, open BookWave and choose Receive from phone. Use the same server and user on both devices.</string>
+    <string name="listen_cast_scan">Scan TV code</string>
+    <string name="listen_cast_confirm">Play on TV</string>
+    <string name="listen_cast_compare">Check that the TV shows %1$s. Playback will move to the TV.</string>
+    <string name="listen_cast_failed">Couldn’t send this book. Check the TV code, Wi-Fi and active account.</string>
+    <string name="listen_cast_received">Playing on BookWave TV</string>
+    <string name="listen_cast_waiting">Connecting to TV…</string>
+    <string name="listen_tv_receive_help">On your phone, open the player and choose Listen on → Cast → Scan TV code.</string>
+    <string name="listen_tv_receive_error">Couldn’t play this book. Check that both devices are signed in to the same account and the book is in this library.</string>
+    <string name="tv_filter_sort">Filter and sort</string>
 </resources>

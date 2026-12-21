@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -52,7 +53,9 @@ class BookWaveTvActivity : ComponentActivity() {
             TvContent(
                 pairing = pairing,
                 window = window,
-                onOpenLibrary = { startActivity(Intent(this, MainActivity::class.java)) },
+                onOpenLibrary = {
+                    startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                },
             )
         }
     }
@@ -79,10 +82,13 @@ private fun TvContent(
     val appearance by app.state.collectAsStateWithLifecycle()
     val protection by lock.state.collectAsStateWithLifecycle()
     val pairingState by pairing.state.collectAsStateWithLifecycle()
+    val locked = !protection.isResolved || protection.locked != null
+    val showOffer = pairingState != TvPairingScreenState.Idle && !(locked && pairing.receivingBook)
+    LaunchedEffect(locked) { if (locked && pairing.receivingBook) pairing.cancel() }
     AppLocale(appearance.language) {
         ShelfPlayerTheme(darkTheme = true, dynamicColor = false, design = BookWaveDesign.Editorial) {
             when {
-                pairingState != TvPairingScreenState.Idle -> BookWaveTvPairingRoute(
+                showOffer -> BookWaveTvPairingRoute(
                     state = pairingState,
                     viewModel = pairing,
                     window = window,
@@ -94,7 +100,7 @@ private fun TvContent(
                 protection.locked != null -> LockCurtain(viewModel = lock)
 
                 else -> CompositionLocalProvider(LocalCoverUrls provides coverUrlsFor(appearance.serverBaseUrls)) {
-                    BookWaveTvRoute(onOpenLibrary = onOpenLibrary, onPairWithPhone = pairing::start)
+                    BookWaveTvRoute(onOpenLibrary, pairing::start, pairing::receiveBook)
                 }
             }
         }

@@ -1,7 +1,9 @@
 package com.example.shelfplayer.feature.tvpairing
 
+import com.example.shelfplayer.core.model.AppResult
 import com.example.shelfplayer.core.model.auth.AuthToken
 import com.example.shelfplayer.core.testing.TestAppClock
+import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -30,6 +32,57 @@ class TvPairingTransportProtocolTest {
         certificatePin = pin,
         nonce = nonce,
     )
+
+    @Test
+    fun `a rejected TV session leaves the sender playing and gets no position`() = runTest {
+        val sent = ByteArrayOutputStream()
+        val reply = DataInputStream(byteArrayOf(1, 3).inputStream())
+        val result = transferBook(reply, DataOutputStream(sent), nonce, pin) {
+            error("Never release a book before the TV accepts its reference")
+        }
+        assertTrue(result is AppResult.Failure)
+        assertEquals(1 + nonce.size + pin.size, sent.size())
+    }
+
+    @Test
+    fun `TV receives the final position once and only acknowledges a successful open`() = runTest {
+        var releases = 0
+        val sent = ByteArrayOutputStream()
+        val reply = DataInputStream(byteArrayOf(1, 4, 2).inputStream())
+        val result = transferBook(reply, DataOutputStream(sent), nonce, pin) {
+            releases++
+            34002L
+        }
+        assertTrue(result is AppResult.Success)
+        val packet = DataInputStream(sent.toByteArray().inputStream())
+        assertTrue(packet.hasTvPairingChallenge(nonce, playback = true))
+        assertTrue(pin.contentEquals(ByteArray(pin.size).also(packet::readFully)))
+        assertEquals(34002L, packet.readLong())
+        assertEquals(0, packet.available())
+        assertEquals(1, releases)
+    }
+
+    @Test
+    fun `only a playback QR can authorize the playback protocol and sign in stays separate`() {
+        val play = target.playbackOffer()
+        assertNull(readTvPairingTarget(play.qrValue))
+        assertNull(readTvPlaybackTarget(target.publicOffer().qrValue))
+        assertEquals(play.confirmationCode, readTvPlaybackTarget(play.qrValue)?.comparisonCode())
+        val request = ByteArrayOutputStream()
+        DataOutputStream(request).writeTvPairingChallenge(nonce, playback = true)
+        assertFalse(DataInputStream(request.toByteArray().inputStream()).hasTvPairingChallenge(nonce))
+        assertTrue(DataInputStream(request.toByteArray().inputStream()).hasTvPairingChallenge(nonce, playback = true))
+    }
+
+    @Test
+    fun `book references depend on the exact server listener item and fresh TV challenge`() {
+        val original = tvBookReference(nonce, "https://example.org/a", "user", "one")
+        assertFalse(original.contentEquals(tvBookReference(pin, "https://example.org/a", "user", "one")))
+        assertFalse(original.contentEquals(tvBookReference(nonce, "https://example.org/b", "user", "one")))
+        assertFalse(original.contentEquals(tvBookReference(nonce, "https://example.org/a", "other", "one")))
+        assertFalse(original.contentEquals(tvBookReference(nonce, "https://example.org/a", "user", "two")))
+        assertTrue(original.contentEquals(tvBookReference(nonce, "https://example.org/a/", "user", "one")))
+    }
 
     @Test
     fun `QR round trips without a lookup and ties comparison code to this certificate`() {

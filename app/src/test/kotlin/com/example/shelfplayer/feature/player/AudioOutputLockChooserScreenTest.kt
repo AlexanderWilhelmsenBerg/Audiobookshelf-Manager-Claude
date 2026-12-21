@@ -60,6 +60,33 @@ class AudioOutputLockChooserScreenTest {
     val compose = createComposeRule()
 
     @Test
+    fun `Cast separates the private TV transfer from system wide mirroring`() {
+        var dismissed = false
+        compose.setContent {
+            MaterialTheme {
+                CastDialog(onDismiss = { dismissed = true }) { error("Opening Cast must not transfer a book") }
+            }
+        }
+        compose.onNodeWithText(label(R.string.listen_cast_scan)).assertExists()
+        compose.onNodeWithText(label(R.string.listen_cast_explain)).assertExists()
+        compose.onNodeWithText(label(R.string.listen_cast_system)).assertExists()
+        compose.onNodeWithText(label(R.string.tv_pair_cancel)).performClick()
+        assertTrue(dismissed)
+    }
+
+    @Test
+    fun `phone sheet offers Cast and TV pairing even with no local devices without selecting a route`() {
+        render(OutputControls(emptyList(), null, { error("No local output should be requested") }))
+        if (BuildConfig.BOOKWAVE_COMPANION) {
+            compose.onNodeWithText("Cast").assertDoesNotExist()
+            compose.onNodeWithText(label(R.string.pair_tv_title)).assertDoesNotExist()
+        } else {
+            compose.onNodeWithText("Cast").assertIsDisplayed()
+            compose.onNodeWithText(label(R.string.pair_tv_title)).assertExists()
+        }
+    }
+
+    @Test
     fun `output entry reports the heard route and opens the existing picker`() {
         val requested = AudioOutput("speaker", "Phone speaker", DeviceKind.Speaker)
         val selections = mutableListOf<String?>()

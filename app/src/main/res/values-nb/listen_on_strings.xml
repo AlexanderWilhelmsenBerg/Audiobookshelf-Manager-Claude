@@ -1,4 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="player_listen_on">Lytt på</string>
+    <string name="player_queue_next">Neste bok · %1$s</string>
+    <string name="listen_cast">Cast</string>
+    <string name="listen_local">Telefon og Bluetooth</string>
+    <string name="listen_cast_system">Android Cast</string>
+    <string name="listen_cast_explain">Android kan dele hele skjermen og lyden fra andre apper, inkludert Companion.</string>
+    <string name="listen_cast_unavailable">Denne enheten har ingen innstillinger for Android Cast.</string>
+    <string name="listen_receive_title">Motta fra telefon</string>
+    <string name="listen_tv_title">BookWave TV</string>
+    <string name="listen_tv_instructions">Åpne BookWave på TV-en og velg Motta fra telefon. Bruk samme server og bruker på begge enhetene.</string>
+    <string name="listen_cast_scan">Skann TV-kode</string>
+    <string name="listen_cast_confirm">Spill av på TV</string>
+    <string name="listen_cast_compare">Sjekk at TV-en viser %1$s. Avspillingen flyttes til TV-en.</string>
+    <string name="listen_cast_failed">Kunne ikke sende boken. Sjekk TV-koden, Wi-Fi og aktiv konto.</string>
+    <string name="listen_cast_received">Spiller av på BookWave TV</string>
+    <string name="listen_cast_waiting">Kobler til TV-en …</string>
+    <string name="listen_tv_receive_help">Åpne spilleren på telefonen og velg Lytt på → Cast → Skann TV-kode.</string>
+    <string name="listen_tv_receive_error">Kunne ikke spille av boken. Sjekk at begge enhetene bruker samme konto og at boken finnes i biblioteket.</string>
+    <string name="tv_filter_sort">Filtrer og sorter</string>
 </resources>
