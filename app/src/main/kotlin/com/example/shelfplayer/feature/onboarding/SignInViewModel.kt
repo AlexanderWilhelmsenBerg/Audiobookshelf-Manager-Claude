@@ -163,28 +163,33 @@ class SignInViewModel @Inject constructor(
         SignInUiState(serverUrl = it.serverUrl)
     }
 
-    fun onCredentialsSubmitted() {
+    fun onCredentialsSubmitted(savePasswordForTv: (suspend (String, String, String) -> Unit)? = null) {
         val current = state.value
-        if (current.isBusy || current.candidate == null) return
+        val candidate = current.candidate ?: return
+        if (current.isBusy) return
         state.update { it.copy(isBusy = true, error = null) }
         viewModelScope.launch {
             val result = signIn(
-                serverUrl = current.candidate.serverUrl,
+                serverUrl = candidate.serverUrl,
                 username = current.username,
                 password = current.password,
                 // ADR-0026 decision 2 — this screen must never switch off a lock the user set. It
                 // does not mention the passcode, so it has no business clearing one.
                 intent = SignInIntent.Reauthenticate,
             )
+            // The form drops the password before displaying any Android password-manager prompt.
+            state.update { it.copy(password = "") }
+            if (result is AppResult.Success && !candidate.isCleartext) {
+                savePasswordForTv?.invoke(candidate.serverUrl, result.value.profile.username, current.password)
+            }
             state.update {
                 when (result) {
                     // The password is dropped on both paths. A failed sign-in keeps the username, because
                     // the likely mistake is the password and retyping both is a needless annoyance.
-                    is AppResult.Failure -> it.copy(isBusy = false, password = "", error = result.error)
+                    is AppResult.Failure -> it.copy(isBusy = false, error = result.error)
 
                     is AppResult.Success -> it.copy(
                         isBusy = false,
-                        password = "",
                         signedIn = SignedIn(result.value.profile.displayName, result.value.warning),
                     )
                 }

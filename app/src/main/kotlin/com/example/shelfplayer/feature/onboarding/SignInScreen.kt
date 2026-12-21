@@ -1,5 +1,6 @@
 package com.example.shelfplayer.feature.onboarding
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,8 +32,12 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -49,6 +54,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.shelfplayer.R
 import com.example.shelfplayer.core.designsystem.layout.contentWidth
 import com.example.shelfplayer.core.model.ServerCandidate
+import com.example.shelfplayer.feature.tvpairing.PairTvPasswordManager
+import com.example.shelfplayer.feature.tvpairing.SavePasswordForTvOption
+import com.example.shelfplayer.feature.tvpairing.supportsTvPairingFrom
 
 /**
  * PRODUCT_SPEC AUTH-001 / 6.1 — the first thing a new install shows.
@@ -64,6 +72,11 @@ fun SignInRoute(
     viewModel: SignInViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val activity = LocalActivity.current
+    val candidate = uiState.candidate
+    val canSaveForTv = candidate?.isCleartext == false && supportsTvPairingFrom(LocalConfiguration.current.uiMode)
+    val passwords = remember(activity) { activity?.let(::PairTvPasswordManager) }
+    var saveForTv by remember(candidate?.serverUrl) { mutableStateOf(false) }
 
     // Navigation is driven by a one-shot signal that the ViewModel then clears, so a recomposition or a
     // configuration change cannot navigate a second time.
@@ -84,9 +97,17 @@ fun SignInRoute(
             onBackToServer = viewModel::onBackToServer,
             onUsernameChanged = viewModel::onUsernameChanged,
             onPasswordChanged = viewModel::onPasswordChanged,
-            onCredentialsSubmitted = viewModel::onCredentialsSubmitted,
+            onCredentialsSubmitted = {
+                val savePassword = if (saveForTv && canSaveForTv) passwords?.let { it::save } else null
+                viewModel.onCredentialsSubmitted(savePassword)
+            },
         ),
         modifier = modifier,
+        passwordSaveOption = {
+            if (passwords != null && canSaveForTv) {
+                SavePasswordForTvOption(checked = saveForTv, enabled = !uiState.isBusy) { saveForTv = it }
+            }
+        },
     )
 }
 
@@ -97,6 +118,7 @@ fun SignInScreen(
     actions: SignInActions,
     modifier: Modifier = Modifier,
     onNavigateUp: (() -> Unit)? = null,
+    passwordSaveOption: @Composable () -> Unit = {},
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -121,7 +143,7 @@ fun SignInScreen(
             ) {
                 when (uiState.stage) {
                     SignInStage.Address -> AddressStage(uiState = uiState, actions = actions)
-                    SignInStage.Credentials -> CredentialsStage(uiState = uiState, actions = actions)
+                    SignInStage.Credentials -> CredentialsStage(uiState, actions, passwordSaveOption)
                 }
 
                 uiState.error?.let { error ->
@@ -269,7 +291,11 @@ private fun KnownServers(uiState: SignInUiState, onSelected: (String) -> Unit, m
 }
 
 @Composable
-private fun CredentialsStage(uiState: SignInUiState, actions: SignInActions) {
+private fun CredentialsStage(
+    uiState: SignInUiState,
+    actions: SignInActions,
+    passwordSaveOption: @Composable () -> Unit,
+) {
     uiState.candidate?.let { ServerSummary(candidate = it) }
 
     OutlinedTextField(
@@ -294,6 +320,7 @@ private fun CredentialsStage(uiState: SignInUiState, actions: SignInActions) {
         }),
         modifier = Modifier.fillMaxWidth(),
     )
+    passwordSaveOption()
     Button(
         onClick = actions.onCredentialsSubmitted,
         enabled = uiState.canSubmitCredentials,

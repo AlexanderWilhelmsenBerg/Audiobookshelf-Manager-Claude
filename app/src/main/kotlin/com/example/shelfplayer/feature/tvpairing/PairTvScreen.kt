@@ -1,22 +1,20 @@
 package com.example.shelfplayer.feature.tvpairing
 
+import android.widget.EditText
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -28,22 +26,22 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.autofill.contentType
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.shelfplayer.R
@@ -196,6 +194,13 @@ private fun PairTvCredentials(
     // view model's UI state. Clearing it at submit also leaves failed authentication ready for a fresh entry.
     var password by remember { mutableStateOf("") }
     var savePassword by remember { mutableStateOf(false) }
+    var passwordField by remember { mutableStateOf<EditText?>(null) }
+    LaunchedEffect(passwordField, state.message) {
+        if (state.message == PairTvMessage.PasswordNeeded) {
+            withFrameNanos { }
+            passwordField?.requestPairTvPasswordAutofill()
+        }
+    }
     val canPair = state.username.isNotBlank() && password.isNotEmpty() && !state.isBusy
     val submit = {
         viewModel.pair(password, save = if (savePassword) passwords::save else null)
@@ -219,39 +224,27 @@ private fun PairTvCredentials(
             }
         }
     }
-    OutlinedTextField(
+    PairTvPasswordField(
+        label = stringResource(R.string.sign_in_password_label),
         value = password,
-        onValueChange = { password = it },
-        label = { Text(stringResource(R.string.sign_in_password_label)) },
-        singleLine = true,
         enabled = !state.isBusy,
-        visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
-        keyboardActions = KeyboardActions(onGo = { if (canPair) submit() }),
-        modifier = Modifier.fillMaxWidth().contentType(ContentType.Password + saveSuppressionHint),
+        onValueChange = { password = it },
+        onSubmit = { if (canPair) submit() },
+        onFieldReady = { passwordField = it },
     )
     TextButton(
         onClick = {
-            password = ""
-            viewModel.useSavedPassword(passwords::lookup)
+            if (state.username.isBlank()) {
+                passwordField?.requestPairTvPasswordAutofill()
+            } else {
+                viewModel.useSavedPassword(passwords::lookup)
+            }
         },
-        enabled = state.username.isNotBlank() && !state.isBusy,
+        enabled = passwordField != null && !state.isBusy,
     ) {
         Text(stringResource(R.string.pair_tv_use_saved_password))
     }
-    Row(
-        modifier = Modifier.fillMaxWidth().toggleable(
-            value = savePassword,
-            enabled = !state.isBusy,
-            role = Role.Checkbox,
-            onValueChange = { savePassword = it },
-        ),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Checkbox(checked = savePassword, onCheckedChange = null, enabled = !state.isBusy)
-        Text(stringResource(R.string.pair_tv_save_password))
-    }
+    SavePasswordForTvOption(checked = savePassword, enabled = !state.isBusy) { savePassword = it }
     Button(onClick = submit, enabled = canPair, modifier = Modifier.fillMaxWidth()) {
         Text(stringResource(R.string.pair_tv_submit))
     }
