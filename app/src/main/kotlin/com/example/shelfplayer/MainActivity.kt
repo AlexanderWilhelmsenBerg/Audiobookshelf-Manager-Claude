@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -59,10 +60,13 @@ import com.example.shelfplayer.feature.lock.LockViewModel
 import com.example.shelfplayer.feature.lock.RecentsPrivacy
 import com.example.shelfplayer.feature.player.BookmarkAddedNotice
 import com.example.shelfplayer.feature.player.BookmarkSheet
+import com.example.shelfplayer.feature.player.CastViewModel
 import com.example.shelfplayer.feature.player.ChapterSheet
 import com.example.shelfplayer.feature.player.FullPlayer
 import com.example.shelfplayer.feature.player.HistorySheet
+import com.example.shelfplayer.feature.player.LocalPhoneOutputs
 import com.example.shelfplayer.feature.player.LocalPlayerCoverArtwork
+import com.example.shelfplayer.feature.player.LocalTvRemote
 import com.example.shelfplayer.feature.player.MINI_PLAYER_MIN_HEIGHT
 import com.example.shelfplayer.feature.player.MiniPlayer
 import com.example.shelfplayer.feature.player.OutputControls
@@ -82,6 +86,7 @@ import com.example.shelfplayer.feature.player.seriesQueueTitle
 import com.example.shelfplayer.feature.player.sharedPlayerCover
 import com.example.shelfplayer.feature.settings.resolvedColor
 import com.example.shelfplayer.feature.tv.TvPlayerOnPlay
+import com.example.shelfplayer.feature.tvpairing.supportsTvPairingFrom
 import com.example.shelfplayer.navigation.ShelfDestinations
 import com.example.shelfplayer.navigation.ShelfPlayerNavHost
 import com.example.shelfplayer.navigation.SystemActionNavigationEffect
@@ -182,7 +187,13 @@ class MainActivity : ComponentActivity() {
                         // PRODUCT_SPEC LIB-004 — provided once, here, because every shelf renders covers
                         // and the address they need belongs to the server row rather than to any one
                         // screen.
+                        val remote = if (supportsTvPairingFrom(LocalConfiguration.current.uiMode)) {
+                            hiltViewModel<CastViewModel>()
+                        } else {
+                            null
+                        }
                         CompositionLocalProvider(
+                            LocalTvRemote provides remote,
                             LocalCoverUrls provides coverUrlsFor(appState.serverBaseUrls),
                             LocalPhoneCovers provides viewModel.covers,
                             LocalAuthorUrls provides authorUrlsFor(appState.serverBaseUrls),
@@ -328,6 +339,19 @@ private fun ShelfPlayerContent(
     val outputIdentityCapability by playerViewModel.outputIdentityCapability.collectAsStateWithLifecycle()
     val outputLock by playerViewModel.outputLock.collectAsStateWithLifecycle()
     val canKeepAudioHere by playerViewModel.canKeepAudioHere.collectAsStateWithLifecycle()
+    val outputs = OutputControls(
+        outputs = audioOutputs,
+        presentation = outputPresentation,
+        identityCapability = outputIdentityCapability,
+        onRefreshIdentityAccess = playerViewModel::refreshOutputIdentityAccess,
+        selectedId = selectedOutput,
+        onSelect = playerViewModel::onOutputSelected,
+        onSelectCar = playerViewModel::onCarOutputSelected,
+        lockStatus = outputLock,
+        canKeepAudioHere = canKeepAudioHere,
+        onKeepAudioHere = playerViewModel::onKeepAudioHere,
+        onReleaseLock = playerViewModel::onReleaseOutputLock,
+    )
     val history by playerViewModel.history.collectAsStateWithLifecycle()
     val bookmarks by playerViewModel.bookmarkList.collectAsStateWithLifecycle()
     val bookmarkAdded by playerViewModel.bookmarkAdded.collectAsStateWithLifecycle()
@@ -412,6 +436,7 @@ private fun ShelfPlayerContent(
             LocalGlassPreferences provides glass,
             LocalBackdropScroll provides backdropScroll,
             LocalPlayerChromeBottomInset provides playerChromeInset,
+            LocalPhoneOutputs provides outputs,
         ) {
             Box(
                 modifier = Modifier
@@ -493,19 +518,7 @@ private fun ShelfPlayerContent(
                     skips = skipControls,
                     // PRODUCT_SPEC PLAY-002 — collected here rather than inside the player, so the list and the
                     // callback that acts on it come from the one view model that owns the session.
-                    outputs = OutputControls(
-                        outputs = audioOutputs,
-                        presentation = outputPresentation,
-                        identityCapability = outputIdentityCapability,
-                        onRefreshIdentityAccess = playerViewModel::refreshOutputIdentityAccess,
-                        selectedId = selectedOutput,
-                        onSelect = playerViewModel::onOutputSelected,
-                        onSelectCar = playerViewModel::onCarOutputSelected,
-                        lockStatus = outputLock,
-                        canKeepAudioHere = canKeepAudioHere,
-                        onKeepAudioHere = playerViewModel::onKeepAudioHere,
-                        onReleaseLock = playerViewModel::onReleaseOutputLock,
-                    ),
+                    outputs = outputs,
                     actions = PlayerActions(
                         onTogglePlayPause = playerViewModel::onTogglePlayPause,
                         onSeekTo = playerViewModel::onSeekTo,

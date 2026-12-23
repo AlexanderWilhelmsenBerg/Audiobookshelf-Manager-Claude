@@ -38,6 +38,33 @@ class BookWaveTvHomeScreenTest {
     val compose = createComposeRule()
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `permanent away control discloses the relay and defaults the TV remote to cancel`() {
+        var decision: Boolean? = null
+        compose.setContent {
+            MaterialTheme(colorScheme = androidx.compose.material3.darkColorScheme()) {
+                BookWaveTvPairingScreen(
+                    TvPairingScreenState.Approval(true, "123456"),
+                    {},
+                    {},
+                    receivingBook = true,
+                    onDecision = { decision = it },
+                )
+            }
+        }
+        compose.onNodeWithText(label(R.string.tv_remote_privacy)).assertExists()
+        compose.onNodeWithText("123456").assertExists()
+        compose.recordTvScreen("tv-approve")
+        compose.onNodeWithText(label(R.string.tv_pair_cancel)).assertIsFocused().performKeyInput {
+            pressKey(Key.DirectionRight)
+        }
+        compose.onNodeWithText(label(R.string.tv_remote_allow)).assertIsFocused().performKeyInput {
+            pressKey(Key.DirectionCenter)
+        }
+        assertEquals(true, decision)
+    }
+
+    @Test
     fun `only new TV playback opens the player and buffering does not reopen it after Back`() {
         var requests = 0
         var state by mutableStateOf(PlaybackUiState.Idle.copy(bookId = LibraryItemId("first")))

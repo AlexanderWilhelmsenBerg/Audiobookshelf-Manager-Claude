@@ -48,9 +48,13 @@ private const val SIGN_IN_ACCEPTED = 2
 private const val SIGN_IN_REJECTED = 3
 private const val BOOK_READY = 4
 private const val BOOK_REFERENCE_BYTES = 32
+private const val APPROVAL_TIMEOUT = 60_000
+
+internal typealias PairPhone = suspend (ByteArray, ByteArray, Boolean) -> TvLink?
 
 private class TvExchange(
     val playback: Boolean,
+    val pair: PairPhone? = null,
     val receive: suspend (DataInputStream, DataOutputStream, ByteArray) -> AppResult<Unit>,
 )
 
@@ -83,10 +87,11 @@ internal class TvPairingTransport @Inject constructor(
 
     suspend fun listenForBook(
         onReady: suspend (TvPairingOffer) -> Unit,
+        pair: PairPhone,
         open: suspend (ByteArray, ByteArray, () -> Long) -> AppResult<Unit>,
     ): AppResult<Unit> = accept(
         onReady,
-        TvExchange(playback = true) { input, output, nonce ->
+        TvExchange(playback = true, pair = pair) { input, output, nonce ->
             val reference = ByteArray(BOOK_REFERENCE_BYTES).also(input::readFully)
             open(nonce, reference) {
                 output.writeByte(BOOK_READY)
@@ -95,6 +100,32 @@ internal class TvPairingTransport @Inject constructor(
             }
         },
     )
+
+    suspend fun rememberTv(
+        target: TvPairingTarget,
+        account: ByteArray,
+        away: Boolean,
+        save: suspend (TvLink) -> Boolean,
+    ): AppResult<Unit> = withContext(io) {
+        tvPairingConnectionErrors {
+            val network = activeLocalNetwork()?.network ?: return@tvPairingConnectionErrors localNetworkRequired()
+            withPeer(network, target, APPROVAL_TIMEOUT.toLong()) { peer ->
+                peer.soTimeout = APPROVAL_TIMEOUT
+                val input = DataInputStream(peer.inputStream)
+                val output = DataOutputStream(peer.outputStream)
+                output.writeByte(ENROLLMENT_VERSION)
+                output.write(target.nonce)
+                output.write(account)
+                output.writeBoolean(away)
+                output.flush()
+                if (input.readUnsignedByte() != CHALLENGE_ACCEPTED || input.readUnsignedByte() != BOOK_READY) {
+                    return@withPeer connectionFailed()
+                }
+                val link = TvLink.readEnrollment(input, target.address.hostAddress.orEmpty(), away)
+                if (input.readUnsignedByte() == SIGN_IN_ACCEPTED && save(link)) Unit.asSuccess() else connectionFailed()
+            } ?: AppError.Timeout("The TV did not approve the phone in time.").asFailure()
+        }
+    }
 
     private suspend fun accept(onReady: suspend (TvPairingOffer) -> Unit, exchange: TvExchange): AppResult<Unit> =
         withContext(io) {
@@ -175,7 +206,7 @@ internal class TvPairingTransport @Inject constructor(
             val peer = server.accept() as SSLSocket
             val received = try {
                 peer.use {
-                    peer.withTvPairingDeadline(EXCHANGE_TIMEOUT_MILLIS) {
+                    peer.withTvPairingDeadline(APPROVAL_TIMEOUT.toLong()) {
                         receiveSession(peer, server, nonce, exchange)
                     }
                 }
@@ -197,7 +228,9 @@ internal class TvPairingTransport @Inject constructor(
         peer.soTimeout = CONNECT_TIMEOUT_MILLIS
         peer.startHandshake()
         val input = DataInputStream(peer.inputStream)
-        if (!input.hasTvPairingChallenge(nonce, exchange.playback)) return null
+        val version = input.readUnsignedByte()
+        val enroll = version == ENROLLMENT_VERSION && exchange.pair != null
+        if (!input.hasTvPairingChallenge(nonce, exchange.playback, version, enroll)) return null
 
         // Consume the offer before acknowledging the nonce. A second connection can never enroll.
         server.close()
@@ -206,7 +239,19 @@ internal class TvPairingTransport @Inject constructor(
         output.writeByte(CHALLENGE_ACCEPTED)
         output.flush()
         currentCoroutineContext().ensureActive()
-        val result = exchange.receive(input, output, nonce)
+        val result = if (enroll) {
+            val account = ByteArray(BOOK_REFERENCE_BYTES).also(input::readFully)
+            val link = exchange.pair?.invoke(nonce, account, input.readBoolean())
+            if (link == null) {
+                connectionFailed()
+            } else {
+                output.writeByte(BOOK_READY)
+                link.writeEnrollment(output)
+                Unit.asSuccess()
+            }
+        } else {
+            exchange.receive(input, output, nonce)
+        }
         acknowledgeSession(output, result)
         return result
     }
@@ -214,9 +259,10 @@ internal class TvPairingTransport @Inject constructor(
     private suspend fun withPeer(
         network: Network,
         target: TvPairingTarget,
+        deadline: Long = EXCHANGE_TIMEOUT_MILLIS,
         transfer: suspend (SSLSocket) -> AppResult<Unit>,
     ): AppResult<Unit>? = network.socketFactory.createSocket().use { socket ->
-        socket.withTvPairingDeadline(EXCHANGE_TIMEOUT_MILLIS) {
+        socket.withTvPairingDeadline(deadline) {
             socket.connect(InetSocketAddress(target.address, target.port), CONNECT_TIMEOUT_MILLIS)
             val factory = pinnedTvPairingContext(target.certificatePin, clock).socketFactory
             val secure = factory.createSocket(socket, target.address.hostAddress, target.port, true) as SSLSocket
@@ -327,7 +373,7 @@ private suspend fun tvPairingConnectionErrors(block: suspend () -> AppResult<Uni
  * Closing from a sibling coroutine also interrupts blocked Java socket operations. A socket
  * read timeout alone cannot stop a peer that sends one byte at a time. The caller owns the IO dispatcher.
  */
-private suspend fun <T> Closeable.withTvPairingDeadline(timeoutMillis: Long, block: suspend () -> T): T? =
+internal suspend fun <T> Closeable.withTvPairingDeadline(timeoutMillis: Long, block: suspend () -> T): T? =
     withTimeoutOrNull(timeoutMillis) {
         coroutineScope {
             val closer = launch(start = CoroutineStart.UNDISPATCHED) {

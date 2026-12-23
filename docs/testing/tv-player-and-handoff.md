@@ -8,11 +8,41 @@ installations. Android TV uses pinned navigation, visible D-pad focus and predic
 The primary control follows [TV playback controls](https://developer.android.com/training/tv/playback/controls).
 Phone and Companion browsing keep their existing layout.
 
-**Listen on → Cast → BookWave TV** uses a one-time local transfer. Both devices need a build supporting
-the transfer and an independent login to the same Audiobookshelf URL and user. On the TV, select
-**Receive from phone** on the launcher or the Cast icon beside the library tabs.
-In the phone player tap **Scan TV code**, compare the six digits and
-choose **Play on TV**. Playback continues on TV with the phone off. Subsequent controls are on the TV.
+### Pair once
+
+Upgrade both devices. Sign in to the same Audiobookshelf URL and user. On the TV, select
+**Receive from phone** on the launcher or the Cast icon beside the library tabs. On the same home
+network, open **Listen on → Cast → Scan TV code** from the phone library or player. Compare the
+six digits, keep **Remember this TV** selected, optionally enable **Control away from home**, then
+select **Pair remote** and approve on the TV. This replaces the previous peer for that profile.
+Old one-time transfers did not retain trust and require a new scan to enroll.
+
+### Use a saved TV
+
+Open **Listen on** and select **Play on TV** under the saved TV. The phone relinquishes its player
+after acknowledgment. Open the Cast icon in the library to reach **Listen on** without loading a
+local book. Check status, pause, play, skip 30 seconds either way or stop. Refresh to get a new
+snapshot after using the physical remote. Use **Forget TV** on the phone or **Receive from phone →
+Forget phone** on the TV to remove local trust. Forget on the TV to stop its relay subscription.
+The receiver is active while BookWave is visible or Media3 has a live session. This cannot wake a
+sleeping Shield or start a stopped app.
+
+At home the phone tries the remembered private address and Android network service discovery
+(`_bookwave._tcp.`, port 45768). The random discovery label is only an address hint. Untrusted peers
+cannot issue commands. Do not expose this port or ADB to the internet.
+
+Away control is optional. Only after both devices agree, the TV listens through an outbound
+[ntfy WebSocket](https://docs.ntfy.sh/subscribe/api/#websockets). The phone can fall back to the
+relay if a local exchange has not submitted a command. Messages use per-pair AES-GCM, separate
+direction labels and a fresh one-command TV challenge. The relay sees IP addresses, an opaque topic,
+timing and sizes. No audio, titles, server URLs or session credentials are sent. Book IDs and
+positions are encrypted. The phone resolves titles in its local authorized library.
+Requests disable caching and Firebase forwarding. [Service limits](https://docs.ntfy.sh/publish/#limitations)
+apply. A lost reply leaves the result unknown. Check the TV before resuming the phone.
+
+### One-time playback
+
+With a book loaded, clear **Remember this TV** before choosing **Play on TV** for a one-time transfer.
 
 The existing pinned TLS transport accepts a different challenge version for playback and consumes the
 code before accepting a request. It expires after three minutes. A fresh nonce binds the book reference
@@ -24,11 +54,19 @@ No password, token, server address, title or media URL goes in the playback requ
 
 **Android Cast** opens the phone's system Cast settings. Available targets depend on the device.
 This option may share the screen and other apps' audio. Use **BookWave TV** when Companion is playing.
-Google Cast Connect discovery, cold launch and persistent remote controls still require
+Native Google Cast discovery and cold launch still require
 [receiver registration](https://developers.google.com/cast/docs/registration) and device acceptance.
 A one-time transfer does not provide those features.
 
 ## Device acceptance
+
+- Pair with away control off. Verify no relay connection. Restart each app, change the Shield's
+  DHCP address and verify local discovery, including Ethernet to Wi-Fi. Revoke from either end,
+  replace a phone, switch profiles and test sign-out, expired credentials and a locked profile.
+- Pair with away control on. Transfer, disconnect the phone from Wi-Fi, reopen Listen on over mobile
+  data and check the title and position. Pause, resume, skip and stop while Companion is playing.
+  Verify the TV does not restart after a lost acknowledgment. Repeat with the relay unreachable
+  and verify the local path still works. Check that a stale Stop cannot stop a different book.
 
 - On Shield, enter the library and select each top tab with the D-pad. In the Books list, toggle
   **Filter and sort** to check the filter controls and regain vertical space. Browse deep into a list.

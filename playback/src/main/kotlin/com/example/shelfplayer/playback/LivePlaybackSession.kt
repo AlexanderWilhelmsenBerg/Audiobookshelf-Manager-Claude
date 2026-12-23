@@ -1,9 +1,12 @@
 package com.example.shelfplayer.playback
 
 import androidx.media3.session.SessionToken
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -34,6 +37,9 @@ class LivePlaybackSession @Inject constructor() {
      * foreground can be attached without polling or using the service-component token.
      */
     val token: StateFlow<SessionToken?> = _token.asStateFlow()
+
+    /** TV control may stay reachable for an existing session without exposing Media3 tokens to the app. */
+    val available: Flow<Boolean> = token.map { it != null }.distinctUntilChanged()
 
     /** Publishes the exact session the service just built. */
     fun publish(sessionToken: SessionToken) = synchronized(lock) {

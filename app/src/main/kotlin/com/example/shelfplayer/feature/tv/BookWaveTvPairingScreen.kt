@@ -72,7 +72,7 @@ private fun TvReceiveDialog(onDismiss: () -> Unit, pairing: BookWaveTvPairingVie
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn),
     ) {
-        BookWaveTvPairingScreen(state, pairing::start, onDismiss, receivingBook = true)
+        TvLinkScreen(state, pairing, onDismiss)
     }
 }
 
@@ -95,7 +95,27 @@ internal fun BookWaveTvPairingRoute(
         if (state == TvPairingScreenState.Completed && viewModel.consumeCompletion()) onPaired()
     }
     BackHandler(enabled = state != TvPairingScreenState.Completed, onBack = viewModel::cancel)
-    BookWaveTvPairingScreen(state, viewModel::start, viewModel::cancel, viewModel.receivingBook)
+    TvLinkScreen(state, viewModel, viewModel::cancel)
+}
+
+@Composable
+private fun TvLinkScreen(state: TvPairingScreenState, model: BookWaveTvPairingViewModel, dismiss: () -> Unit) {
+    val saved by model.hasPhone.collectAsStateWithLifecycle(false)
+    BookWaveTvPairingScreen(
+        state,
+        model::start,
+        dismiss,
+        model.receivingBook,
+        model::decide,
+        onForget = if (saved && model.receivingBook) {
+            {
+                model.forgetPhone()
+                dismiss()
+            }
+        } else {
+            null
+        },
+    )
 }
 
 @Composable
@@ -104,6 +124,8 @@ internal fun BookWaveTvPairingScreen(
     onRetry: () -> Unit,
     onCancel: () -> Unit,
     receivingBook: Boolean = false,
+    onDecision: (Boolean) -> Unit = {},
+    onForget: (() -> Unit)? = null,
 ) {
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -122,17 +144,32 @@ internal fun BookWaveTvPairingScreen(
 
                 is TvPairingScreenState.Ready -> TvPairingCode(state, receivingBook)
 
+                is TvPairingScreenState.Approval -> {
+                    Text(stringResource(R.string.tv_remote_approve))
+                    Text(
+                        state.comparisonCode,
+                        style = MaterialTheme.typography.displaySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (state.away) Text(stringResource(R.string.tv_remote_privacy))
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        TvAction(stringResource(R.string.tv_pair_cancel), { onDecision(false) }, initialFocus = true)
+                        TvAction(stringResource(R.string.tv_remote_allow), { onDecision(true) })
+                    }
+                }
+
                 TvPairingScreenState.Expired -> TvPairingNotice(R.string.tv_pair_expired)
 
                 TvPairingScreenState.Failed -> TvPairingNotice(
                     if (receivingBook) R.string.listen_tv_receive_error else R.string.tv_pair_failed,
                 )
             }
-            if (state != TvPairingScreenState.Completed) {
+            if (state != TvPairingScreenState.Completed && state !is TvPairingScreenState.Approval) {
                 val canRetry = state == TvPairingScreenState.Expired || state == TvPairingScreenState.Failed
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     if (canRetry) TvAction(stringResource(R.string.tv_pair_new_code), onRetry, initialFocus = true)
                     TvAction(stringResource(R.string.tv_pair_cancel), onCancel, initialFocus = !canRetry)
+                    if (onForget != null) TvAction(stringResource(R.string.tv_remote_forget_phone), onForget)
                 }
             }
         }

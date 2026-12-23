@@ -20,6 +20,8 @@ import com.example.shelfplayer.domain.usecase.ApplyStartupModeUseCase
 import com.example.shelfplayer.domain.usecase.CleanUpDownloadsUseCase
 import com.example.shelfplayer.domain.usecase.SyncAccountUseCase
 import com.example.shelfplayer.download.DownloadNotificationCoordinator
+import com.example.shelfplayer.feature.tvpairing.SavedTvLinks
+import com.example.shelfplayer.feature.tvpairing.TvRemoteHost
 import com.example.shelfplayer.garmin.GarminBridge
 import com.example.shelfplayer.lock.ProcessLockWatcher
 import com.example.shelfplayer.playback.AutoLibrary
@@ -31,6 +33,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import android.content.res.Configuration as DeviceConfiguration
 
 /**
  * PRODUCT_SPEC 9.4 — `:app` performs the final dependency-injection wiring.
@@ -68,6 +71,10 @@ class ShelfPlayerApplication :
     lateinit var sessionRestorer: SessionRestorer
 
     @Inject internal lateinit var companionLink: CompanionLinkClient
+
+    @Inject internal lateinit var tvRemote: dagger.Lazy<TvRemoteHost>
+
+    @Inject internal lateinit var tvLinks: dagger.Lazy<SavedTvLinks>
 
     @Inject
     @ApplicationScope
@@ -175,6 +182,11 @@ class ShelfPlayerApplication :
         crashReporter.install()
         logger.info(LogCategory.App, "Application started")
         lockWatcher.attach(this)
+        if (!BuildConfig.BOOKWAVE_COMPANION) {
+            applicationScope.launch { tvLinks.get().pruneRemovedProfiles() }
+            val mode = resources.configuration.uiMode and DeviceConfiguration.UI_MODE_TYPE_MASK
+            if (mode == DeviceConfiguration.UI_MODE_TYPE_TELEVISION) tvRemote.get().start()
+        }
         realtimeSyncWatcher.attach(this)
         garminBridge.start()
         garminDevices.start()

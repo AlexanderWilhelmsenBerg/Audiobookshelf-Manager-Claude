@@ -23,6 +23,7 @@ internal class TvBookHandoff @Inject constructor(
     private val lock: ProfileLockGuard,
     private val playback: PlaybackController,
     private val transport: TvPairingTransport,
+    private val links: SavedTvLinks,
 ) {
     class Source(val owner: PlaybackOpenOwner, val book: LibraryItemId)
 
@@ -51,11 +52,30 @@ internal class TvBookHandoff @Inject constructor(
         return result
     }
 
-    suspend fun listen(onReady: suspend (TvPairingOffer) -> Unit): AppResult<Unit> {
+    suspend fun remember(target: TvPairingTarget, away: Boolean): Boolean {
+        val owner = (profiles.capturePlaybackOpenOwner() as? AppResult.Success)?.value ?: return false
+        val account = account(owner) ?: return false
+        return transport.rememberTv(target, account.binding(target.nonce), away) { link ->
+            !lock.isActiveProfileLocked() && links.save(owner, link)
+        } is AppResult.Success
+    }
+
+    suspend fun listen(
+        onReady: suspend (TvPairingOffer) -> Unit,
+        approve: suspend (Boolean) -> Boolean,
+    ): AppResult<Unit> {
         val owner =
             (profiles.capturePlaybackOpenOwner() as? AppResult.Success)?.value ?: return playbackProfileChanged()
         val account = account(owner) ?: return playbackProfileChanged()
-        return transport.listenForBook(onReady) { nonce, reference, checkpoint ->
+        val pair: PairPhone = { nonce, binding, away ->
+            if (MessageDigest.isEqual(account.binding(nonce), binding) && approve(away)) {
+                val name = android.os.Build.MODEL.filterNot(Char::isISOControl).ifBlank { "BookWave TV" }
+                TvLink.create("", name, away).takeIf { !lock.isActiveProfileLocked() && links.save(owner, it) }
+            } else {
+                null
+            }
+        }
+        return transport.listenForBook(onReady, pair) { nonce, reference, checkpoint ->
             val books = library.observeAccessibleBooks(owner.profileId).first()
             val matching = books.singleOrNull { MessageDigest.isEqual(account.reference(nonce, it.id), reference) }
                 ?: return@listenForBook playbackProfileChanged()
@@ -64,18 +84,21 @@ internal class TvBookHandoff @Inject constructor(
         }
     }
 
-    private suspend fun allowed(source: Source): Boolean =
+    suspend fun allowed(source: Source): Boolean =
         !BuildConfig.BOOKWAVE_COMPANION && !lock.isActiveProfileLocked() && source.owner.isCurrent(profiles) &&
             library.observeBook(source.owner.profileId, source.book).first() != null
 
     private suspend fun account(owner: PlaybackOpenOwner): Account? {
         if (BuildConfig.BOOKWAVE_COMPANION || lock.isActiveProfileLocked() || !owner.isCurrent(profiles)) return null
-        val profile = profiles.observeActiveProfile().first()?.takeIf { it.id == owner.profileId } ?: return null
+        val profile = profiles.observeActiveProfile().first()
+            ?.takeIf { it.id == owner.profileId && !it.requiresReauthentication } ?: return null
         return profiles.observeServers().first().singleOrNull { it.id == profile.serverId }
             ?.let { Account(it.baseUrl, profile.username) }
     }
 
     private class Account(private val server: String, private val username: String) {
+        fun binding(nonce: ByteArray) = tvBookReference(nonce, server, username, "")
+
         fun reference(nonce: ByteArray, book: LibraryItemId) = tvBookReference(nonce, server, username, book.value)
     }
 }

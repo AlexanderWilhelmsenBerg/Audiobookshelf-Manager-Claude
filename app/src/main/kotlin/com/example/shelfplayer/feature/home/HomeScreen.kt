@@ -118,6 +118,7 @@ import com.example.shelfplayer.feature.browse.BookSortRow
 import com.example.shelfplayer.feature.browse.GroupCard
 import com.example.shelfplayer.feature.browse.GroupCardEditAction
 import com.example.shelfplayer.feature.browse.SeriesCard
+import com.example.shelfplayer.feature.player.HomeListenOn
 import com.example.shelfplayer.feature.tv.RequestTvFocus
 import com.example.shelfplayer.feature.tv.TvReceiveAction
 import com.example.shelfplayer.feature.tv.isBookWaveTv
@@ -522,6 +523,7 @@ private fun HomeToolbarIdentity(uiState: HomeUiState, modifier: Modifier = Modif
 @Composable
 private fun HomeToolbarActions(uiState: HomeUiState, actions: HomeActions) {
     if (uiState.profile != null) {
+        HomeListenOn()
         val searchLabel = if (uiState.isSearching) R.string.home_search_close else R.string.home_search_open
         IconButton(onClick = actions.onSearchToggled) {
             Icon(

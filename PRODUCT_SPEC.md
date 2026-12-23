@@ -456,10 +456,14 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 
 - The main phone player's **Listen on** bottom sheet groups local outputs, Bluetooth, **Cast** and
   **Pair a TV**. Opening it leaves playback, output locks and Companion untouched.
-- **BookWave TV** transfers a book once to a signed-in TV using its short-lived playback QR. Require
-  an unlocked matching account, authorized book and matching confirmation code. The TV first opens
-  its own session. Only then can the phone pause and send its checkpoint. Never automatically restart
-  the sender if confirmation is lost. The TV remote controls playback after a successful transfer.
+- **BookWave TV** supports one-time transfers and a remembered phone/TV pair per profile. Require
+  a fresh local playback QR, matching unlocked accounts and explicit TV consent to remember a phone.
+  Store only Keystore-wrapped pairing material and allow each side to forget its peer. The TV checks
+  its own grants and opens its own session before the phone pauses and sends a checkpoint. Never
+  automatically restart the sender if confirmation is lost.
+- **Listen on** stays reachable from the phone library after transfer. Prefer direct local control.
+  Allow an encrypted relay only by explicit opt-in at pairing. Remote status, play, pause, stop,
+  skip and handoff must target only the authorized TV profile, leaving Companion untouched.
 - **Android Cast** opens device-wide system settings after a warning about sharing other apps.
   Native Google Cast Connect discovery and remote control require a registered receiver.
 
@@ -1802,6 +1806,8 @@ Never show stack traces in ordinary UI.
 - Network security config differs by debug/release.
 - Local network permission changes for Android 16 must be handled and tested when connecting to LAN-only servers.
 - App privacy policy should state that server credentials and listening data remain between the device and user-selected server unless optional crash reporting is enabled.
+- Opt-in TV control sends encrypted commands and status through ntfy.sh when needed. Explain relay
+  metadata before enrollment. Audio, media URLs, credentials and book titles never go to the relay.
 
 ---
 

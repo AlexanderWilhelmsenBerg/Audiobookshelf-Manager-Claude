@@ -86,21 +86,8 @@ internal fun BookWaveTvRoute(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val playbackFailure by viewModel.playbackFailure.collectAsStateWithLifecycle()
-    var firstShelf by remember { mutableStateOf(true) }
     val shelf = state as? TvHomeState.Library
-    var pendingPlay by remember(shelf?.profileId) { mutableStateOf<Book?>(null) }
-    val player = shelf?.playback
-    LaunchedEffect(shelf?.profileId, player?.bookId, player?.playWhenReady, playbackFailure, pendingPlay) {
-        if (shelf == null) return@LaunchedEffect
-        val requested = pendingPlay?.id == player?.bookId && pendingPlay != null
-        val playing = player?.playWhenReady == true && !player.hasFailed
-        if ((requested || firstShelf) && playing) {
-            pendingPlay = null
-            onOpenLibrary()
-        }
-        if (playbackFailure != null) pendingPlay = null
-        firstShelf = false
-    }
+    TvPlayerOnPlay(shelf?.playback ?: PlaybackUiState.Idle, onOpenLibrary)
 
     when (val current = state) {
         TvHomeState.Loading -> TvLoading()
@@ -110,10 +97,7 @@ internal fun BookWaveTvRoute(
         is TvHomeState.Library -> TvLibraryHome(
             library = current,
             showPlaybackFailure = playbackFailure == current.profileId,
-            onPlay = { book ->
-                pendingPlay = book.takeUnless { player?.bookId == it.id && player.playWhenReady }
-                viewModel.playOrPause(current.profileId, book)
-            },
+            onPlay = { book -> viewModel.playOrPause(current.profileId, book) },
             onOpenLibrary = onOpenLibrary,
             onReceiveBook = onReceiveBook,
         )

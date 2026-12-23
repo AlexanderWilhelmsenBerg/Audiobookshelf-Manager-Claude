@@ -93,11 +93,16 @@ internal fun AudioOutputAction(
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     var lockRefused by remember(expanded) { mutableStateOf(false) }
     Box(modifier = modifier) {
-        OutputChooserButton(controls) {
-            onExpandedChange(true)
+        if (compact) {
+            IconButton(onClick = { onExpandedChange(true) }) {
+                Icon(Icons.Filled.Cast, contentDescription = stringResource(R.string.player_listen_on))
+            }
+        } else {
+            OutputChooserButton(controls) { onExpandedChange(true) }
         }
         if (supportsTvPairingFrom(LocalConfiguration.current.uiMode)) {
             if (expanded) {
@@ -146,6 +151,7 @@ private fun ListenOnHeader(onClose: () -> Unit) {
         style = MaterialTheme.typography.headlineSmall,
         modifier = Modifier.padding(horizontal = 8.dp),
     )
+    LocalTvRemote.current?.let { SavedTvPanel(it) }
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),

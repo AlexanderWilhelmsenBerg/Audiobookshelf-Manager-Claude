@@ -234,7 +234,7 @@ class PlaybackController @Inject constructor(
             owner: PlaybackOpenOwner,
             bookId: LibraryItemId,
             stillAuthorized: suspend () -> Boolean,
-            checkpoint: () -> Duration,
+            checkpoint: suspend () -> Duration,
         ): AppResult<Unit> {
             if (!stillAuthorized()) return playbackProfileChanged()
             val opened = openPlaybackSession(owner, bookId)
@@ -292,6 +292,11 @@ class PlaybackController @Inject constructor(
                 ExistingPlaybackAction.Play -> media.playOrResume()
 
                 ExistingPlaybackAction.Pause -> media.pause()
+
+                ExistingPlaybackAction.Stop -> {
+                    media.stop()
+                    media.clearMediaItems()
+                }
 
                 ExistingPlaybackAction.Toggle -> if (media.hasPlayIntent()) media.pause() else media.playOrResume()
 

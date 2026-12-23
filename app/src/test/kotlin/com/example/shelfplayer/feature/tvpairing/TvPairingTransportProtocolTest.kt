@@ -75,6 +75,31 @@ class TvPairingTransportProtocolTest {
     }
 
     @Test
+    fun `permanent enrollment is available only for a fresh playback offer accepting a new phone`() {
+        val request = byteArrayOf(ENROLLMENT_VERSION.toByte()) + nonce
+        fun stream() = DataInputStream(request.inputStream())
+        assertFalse(stream().hasTvPairingChallenge(nonce))
+        assertFalse(stream().hasTvPairingChallenge(nonce, enrollment = true))
+        assertFalse(stream().hasTvPairingChallenge(nonce, playback = true))
+        assertFalse(stream().hasTvPairingChallenge(pin, playback = true, enrollment = true))
+        assertTrue(stream().hasTvPairingChallenge(nonce, playback = true, enrollment = true))
+    }
+
+    @Test
+    fun `phone learns an approved TV key over enrollment and recalls it with the paired address`() {
+        val television = TvLink.create("", "Shield", true)
+        val wire = ByteArrayOutputStream()
+        DataOutputStream(wire).use(television::writeEnrollment)
+        val reader = DataInputStream(wire.toByteArray().inputStream())
+        val phone = TvLink.readEnrollment(reader, "192.168.1.5", true)
+        assertEquals(0, reader.available())
+        assertEquals("Shield", phone.name)
+        assertEquals("192.168.1.5", phone.host)
+        val check = TvPacket(TvOp.Check, randomTvId())
+        assertEquals(check, television.open(phone.seal(check, fromTv = false), fromTv = false))
+    }
+
+    @Test
     fun `book references depend on the exact server listener item and fresh TV challenge`() {
         val original = tvBookReference(nonce, "https://example.org/a", "user", "one")
         assertFalse(original.contentEquals(tvBookReference(pin, "https://example.org/a", "user", "one")))

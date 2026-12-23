@@ -3,6 +3,7 @@ package com.example.shelfplayer.feature.player
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
@@ -42,6 +43,9 @@ import com.example.shelfplayer.core.model.playback.DeviceKind
 import com.example.shelfplayer.core.model.playback.OutputDestination
 import com.example.shelfplayer.core.model.playback.OutputMeasurement
 import com.example.shelfplayer.core.model.playback.OutputTransferStatus
+import com.example.shelfplayer.feature.tv.recordTvScreen
+import com.example.shelfplayer.feature.tvpairing.TvOp
+import com.example.shelfplayer.feature.tvpairing.TvReport
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -52,12 +56,67 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AudioOutputLockChooserScreenTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun `the whole away label is selectable and one time transfers hide relay options`() {
+        var save by mutableStateOf(true)
+        var away by mutableStateOf(false)
+        compose.setContent {
+            MaterialTheme {
+                Column {
+                    EnrollmentOptions("123456", true, save, away, { save = it }, { away = it })
+                }
+            }
+        }
+        compose.onNodeWithText(label(R.string.tv_remote_privacy)).assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.tv_remote_away_option)).performClick()
+        compose.onNodeWithText(label(R.string.tv_remote_privacy)).assertExists()
+        compose.onNodeWithText(label(R.string.tv_remote_remember)).performClick()
+        compose.onNodeWithText(label(R.string.tv_remote_away_option)).assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.tv_remote_privacy)).assertDoesNotExist()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `an away TV remains controllable without the phone owning a book`() {
+        val commands = mutableListOf<TvOp>()
+        val remote = TvReport(true, TvOp.Playing, "a", "Test story", 15.seconds, 80.seconds)
+        compose.setContent {
+            MaterialTheme {
+                TvControls(RemoteCard("Shield", true, remote), false, { commands.add(it) }, {})
+            }
+        }
+        compose.onNodeWithText("Shield").assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.tv_remote_away)).assertIsDisplayed()
+        compose.recordTvScreen("tv-remote")
+        compose.onNodeWithText(label(R.string.listen_cast_confirm)).assertDoesNotExist()
+        compose.onNodeWithContentDescription(label(R.string.player_pause)).performClick()
+        compose.onNodeWithContentDescription(label(R.string.tv_remote_stop)).performClick()
+        assertEquals(listOf(TvOp.Pause, TvOp.Stop), commands)
+    }
+
+    @Test
+    fun `offline saved TV cannot move audio and removal requires confirmation`() {
+        var removed = false
+        compose.setContent {
+            MaterialTheme {
+                TvControls(RemoteCard("Shield", false), true, { error("No implicit control") }, { removed = true })
+            }
+        }
+        compose.onNodeWithText(label(R.string.tv_remote_offline)).assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.listen_cast_confirm)).assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.tv_remote_forget)).performClick()
+        compose.onNodeWithText(label(R.string.tv_remote_remove)).assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.tv_pair_cancel)).performClick()
+        assertEquals(false, removed)
+    }
 
     @Test
     fun `Cast separates the private TV transfer from system wide mirroring`() {

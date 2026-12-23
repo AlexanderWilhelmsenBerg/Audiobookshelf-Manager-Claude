@@ -137,9 +137,18 @@ internal fun DataOutputStream.writeTvPairingChallenge(nonce: ByteArray, playback
     flush()
 }
 
-internal fun DataInputStream.hasTvPairingChallenge(expected: ByteArray, playback: Boolean = false): Boolean =
-    readUnsignedByte() == (if (playback) PLAYBACK_VERSION else PAIRING_VERSION) &&
-        MessageDigest.isEqual(expected, ByteArray(TV_PAIRING_CHALLENGE_BYTES).also(::readFully))
+internal fun DataInputStream.hasTvPairingChallenge(
+    expected: ByteArray,
+    playback: Boolean = false,
+    version: Int = readUnsignedByte(),
+    enrollment: Boolean = false,
+): Boolean = (
+    (enrollment && playback && version == ENROLLMENT_VERSION) ||
+        version == (if (playback) PLAYBACK_VERSION else PAIRING_VERSION)
+    ) &&
+    MessageDigest.isEqual(expected, ByteArray(TV_PAIRING_CHALLENGE_BYTES).also(::readFully))
+
+internal const val ENROLLMENT_VERSION = 3
 
 internal fun isTvPairingSessionValid(serverUrl: String, refreshToken: AuthToken): Boolean =
     serverUrl.isPairingUrl() && refreshToken.value.isPairingToken()
