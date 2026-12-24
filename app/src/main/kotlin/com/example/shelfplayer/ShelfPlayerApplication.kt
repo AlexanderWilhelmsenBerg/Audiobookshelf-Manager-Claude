@@ -3,6 +3,8 @@ package com.example.shelfplayer
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import coil.ImageLoader
+import coil.ImageLoaderFactory
 import com.example.shelfplayer.companion.CompanionLinkClient
 import com.example.shelfplayer.core.common.dispatcher.ApplicationScope
 import com.example.shelfplayer.core.common.log.LogCategory
@@ -44,7 +46,14 @@ import javax.inject.Inject
 @HiltAndroidApp
 class ShelfPlayerApplication :
     Application(),
+    ImageLoaderFactory,
     Configuration.Provider {
+    // LIB-004 — Coil's default Compose requests and Android Auto must use the same authenticated cache.
+    @Inject
+    lateinit var coverImages: dagger.Lazy<ImageLoader>
+
+    override fun newImageLoader(): ImageLoader = coverImages.get()
+
     /**
      * PRODUCT_SPEC SYNC-003 — WorkManager builds our workers, so it needs a factory that can inject
      * them. The manifest removes the default initializer, because two initialisations race.

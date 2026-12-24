@@ -18,6 +18,33 @@ import kotlin.time.Duration.Companion.seconds
 @androidx.annotation.OptIn(UnstableApi::class)
 class AudioOutputWriteTraceTest {
     @Test
+    fun `sleep during recording keeps each event in its own UTC window`() {
+        val clock = TestAppClock()
+        val trace = AudioOutputWriteTrace(clock)
+        val output = output(trace, pcm, ::consume)
+        trace.start()
+        val before = clock.now()
+        trace.startupEvent("transport")
+        output.write(ByteBuffer.allocateDirect(4), 1, 10)
+        clock.setWallClock(before.plusSeconds(56_256))
+        clock.advanceBy(100.milliseconds)
+        val after = clock.now()
+        output.write(ByteBuffer.allocateDirect(4), 1, 20)
+        trace.underrun(44_100, 500, 843, 123, 456, 789)
+        clock.advanceBy(1.seconds)
+        trace.stop()
+
+        val rows = trace.entries()
+        assertTrue(rows.single { " audio-startup " in it }.startsWith("$before "))
+        assertTrue(rows.single { " audio-underrun " in it }.startsWith("$after "))
+        assertTrue(rows.single { "ptsUs=20 " in it }.startsWith("$after "))
+        assertTrue(rows.none { "ptsUs=10 " in it })
+        clock.setWallClock(before.plusSeconds(86_401))
+        assertTrue(trace.entries().none { " audio-startup " in it })
+        assertTrue(trace.entries().any { " audio-underrun " in it })
+    }
+
+    @Test
     fun `startup capture includes every reset with a caller and survives stop without a route marker`() {
         val clock = TestAppClock()
         val trace = AudioOutputWriteTrace(clock)

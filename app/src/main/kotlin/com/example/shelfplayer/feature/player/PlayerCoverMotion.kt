@@ -14,17 +14,39 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ProfileId
+import com.example.shelfplayer.feature.browse.CoverImage
+import com.example.shelfplayer.feature.browse.LocalCoverUrls
+import com.example.shelfplayer.feature.browse.LocalPhoneCovers
 import com.example.shelfplayer.navigation.COVER_MAX_MILLIS
 import com.example.shelfplayer.navigation.coverBoundsTransform
 import com.example.shelfplayer.playback.PlaybackUiState
 
 internal val LocalPlayerCoverArtwork = compositionLocalOf<Modifier> { Modifier }
+
+/** PLAY-001 — keep local session artwork first. A download may have completed without a cover. */
+@Composable
+internal fun PlayerCoverImage(state: PlaybackUiState, iconSize: Dp, modifier: Modifier) {
+    val owner = state.ownerProfileId
+    val item = state.bookId
+    key(owner, item) {
+        CoverImage(state.artworkUri, iconSize, modifier) {
+            val covers = LocalPhoneCovers.current
+            if (covers == null || owner == null || item == null) return@CoverImage null
+            val book by remember(covers, owner, item) { covers.catalogue(owner, item) }
+                .collectAsStateWithLifecycle(initialValue = null)
+            book?.let(LocalCoverUrls.current::forBook)
+        }
+    }
+}
 
 internal data class PlayerCoverKey(val profileId: ProfileId, val bookId: LibraryItemId, val artworkUri: String) {
     // Compose can use shared-element keys as animation labels.

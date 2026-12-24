@@ -22,7 +22,7 @@ internal enum class PlaybackPositionWrite {
 
 /** In-memory pre-roll and bounded post-roll. Playback never writes diagnostic files. */
 internal class AudioOutputWriteTrace(private val clock: AppClock) {
-    class Capture(val at: Instant, val atNs: Long)
+    class Capture(val atNs: Long)
 
     enum class ClockStage { AudioOutput, Media3Sink }
 
@@ -72,7 +72,7 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
         private fun Long?.micros(): String = this?.nanoseconds?.inWholeMicroseconds?.toString() ?: "null"
     }
 
-    private class Row(
+    private inner class Row(
         val capture: Capture,
         val atNs: Long,
         val trackEpoch: Long?,
@@ -80,15 +80,20 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
         val write: Write? = null,
         val fields: String = "",
     ) {
+        // PLAY-002 — uptime stops during deep sleep. Anchor each observation to UTC as it arrives,
+        // preserving the original monotonic sample time for write durations and clock comparisons.
+        val at: Instant = clock.now().minusNanos(nowNs() - atNs)
+
         fun line(): String {
-            val at = capture.at.plusNanos(atNs - capture.atNs)
             val details = write?.fields() ?: fields
             return "$at $kind monotonicNs=$atNs trackEpoch=${trackEpoch?.toString() ?: "null"} $details".trimEnd()
         }
     }
 
-    private class Window(val capture: Capture, val endNs: Long, val rows: MutableList<Row>) {
-        fun includes(row: Row): Boolean = row.capture === capture && row.atNs <= endNs
+    private class Window(val marker: Row, val rows: MutableList<Row>) {
+        private val end = marker.at.plusNanos(POST_ROLL_NS)
+        fun includes(row: Row): Boolean = row.capture === marker.capture &&
+            row.atNs <= marker.atNs + POST_ROLL_NS && row.at <= end
     }
 
     @Volatile
@@ -102,7 +107,7 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
     @Synchronized
     fun start() {
         rolling.clear()
-        active = Capture(clock.now(), nowNs())
+        active = Capture(nowNs())
     }
 
     @Synchronized
@@ -210,12 +215,15 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
         add(marker)
         if (windows.lastOrNull()?.includes(marker) == true) return
         if (windows.size == MAX_WINDOWS) windows.removeFirst()
-        windows.addLast(Window(marker.capture, marker.atNs + POST_ROLL_NS, rolling.toMutableList()))
+        windows.addLast(Window(marker, rolling.toMutableList()))
     }
 
     private fun add(row: Row) {
         while (rolling.isNotEmpty() &&
-            (rolling.size >= MAX_PRE_ROWS || row.atNs - rolling.first().atNs > PRE_ROLL_NS)
+            (
+                rolling.size >= MAX_PRE_ROWS || row.atNs - rolling.first().atNs > PRE_ROLL_NS ||
+                    row.at.toEpochMilli() - rolling.first().at.toEpochMilli() > PRE_ROLL_MS
+                )
         ) {
             rolling.removeFirst()
         }
@@ -228,14 +236,15 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
     fun entries(): List<String> {
         val cutoff = clock.now().minusSeconds(24.hours.inWholeSeconds)
         return snapshot().distinct()
-            .filter { it.capture.at.plusNanos(it.atNs - it.capture.atNs) >= cutoff }
+            .filter { it.at >= cutoff }
             .map(Row::line)
     }
 
     /** Copy references under the audio-thread lock, then format evidence outside it. */
     fun pauseEvidence(): List<String> {
         val cutoff = nowNs() - PRE_ROLL_NS
-        val recent = synchronized(this) { rolling.filter { it.atNs >= cutoff } }
+        val earliest = clock.now().minusNanos(PRE_ROLL_NS)
+        val recent = synchronized(this) { rolling.filter { it.atNs >= cutoff && it.at >= earliest } }
         return (
             recent.filter { it.write == null }.takeLast(MAX_PAUSE_CLOCK_ROWS) +
                 recent.filter { it.write != null }.takeLast(MAX_PAUSE_WRITE_ROWS)
@@ -253,6 +262,7 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
         const val MAX_PAUSE_WRITE_ROWS = 4
         val CLOCK_INTERVAL_NS = 100.milliseconds.inWholeNanoseconds
         val PRE_ROLL_NS = 6.seconds.inWholeNanoseconds
+        val PRE_ROLL_MS = PRE_ROLL_NS.nanoseconds.inWholeMilliseconds
         val POST_ROLL_NS = 2.seconds.inWholeNanoseconds
         const val MAX_PRE_ROWS = 768
         const val MAX_WINDOW_ROWS = 1_024
