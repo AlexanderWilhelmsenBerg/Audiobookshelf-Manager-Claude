@@ -56,8 +56,8 @@ internal fun downloadedCovers(profile: Profile?, downloads: List<OfflineBook>): 
         buildMap {
             for (copy in downloads) {
                 if (copy.serverId != profile.serverId || profile.id !in copy.requestedBy) continue
-                val uri = copy.coverUri?.takeIf(String::isNotBlank) ?: continue
-                put(copy.serverId to copy.itemId, uri)
+                val uri = copy.coverUri
+                if (!uri.isNullOrBlank()) put(copy.serverId to copy.itemId, uri)
             }
         },
     )

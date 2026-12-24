@@ -84,6 +84,9 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
         // preserving the original monotonic sample time for write durations and clock comparisons.
         val at: Instant = clock.now().minusNanos(nowNs() - atNs)
 
+        fun outsidePreRollOf(latest: Row): Boolean = latest.atNs - atNs > PRE_ROLL_NS ||
+            latest.at.toEpochMilli() - at.toEpochMilli() > PRE_ROLL_MS
+
         fun line(): String {
             val details = write?.fields() ?: fields
             return "$at $kind monotonicNs=$atNs trackEpoch=${trackEpoch?.toString() ?: "null"} $details".trimEnd()
@@ -219,12 +222,7 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
     }
 
     private fun add(row: Row) {
-        while (rolling.isNotEmpty() &&
-            (
-                rolling.size >= MAX_PRE_ROWS || row.atNs - rolling.first().atNs > PRE_ROLL_NS ||
-                    row.at.toEpochMilli() - rolling.first().at.toEpochMilli() > PRE_ROLL_MS
-                )
-        ) {
+        while (rolling.isNotEmpty() && (rolling.size >= MAX_PRE_ROWS || rolling.first().outsidePreRollOf(row))) {
             rolling.removeFirst()
         }
         rolling.addLast(row)
