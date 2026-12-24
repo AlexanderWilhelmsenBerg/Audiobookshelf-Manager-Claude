@@ -65,6 +65,12 @@ It measures from the first or last recorded event. Exporting leaves the recorded
   output position, stationary clock, or sustained lag at 1× can also retain a write window.
   `OutputClockLag` records at least 400 ms of lost clock advancement over three or more seconds
   of consecutive slow samples. Use listener observations to establish audibility.
+- Audio rows use UTC at observation for time ranges and retention, including after deep sleep.
+  Compare monotonic times within each playback interval. For the local refill retest, use Normal
+  output, a downloaded book and 1× speed. Listen for at least 15 minutes on the usual output and
+  repeat on Android Auto. Compare audible interruptions and `audio-underrun` counts with the same
+  book on the earlier build. Check that `bufferMs` still reports 500 where the device permits.
+  After an idle interval, compare the same recent events in **Last minutes** and **All events**.
 - In those windows, `audio-write` reports `ptsUs`, the offset into the buffer, the bytes accepted
   by Media3's output, and the corresponding whole PCM frames when known. Retries of a partially
   accepted buffer reuse its presentation timestamp. Encoded output reports bytes, and a missing

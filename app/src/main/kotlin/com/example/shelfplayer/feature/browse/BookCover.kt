@@ -13,13 +13,19 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.shelfplayer.core.designsystem.theme.LocalBookWaveDesign
 import com.example.shelfplayer.core.model.library.Book
@@ -45,21 +51,34 @@ internal fun BookCover(book: Book, modifier: Modifier = Modifier, aspect: Float 
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
-        if (url == null) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.MenuBook,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(28.dp),
-            )
-        } else {
-            AsyncImage(
-                model = url,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+        CoverImage(url, 28.dp, Modifier.fillMaxSize()) {
+            LocalPhoneCovers.current?.downloaded?.collectAsStateWithLifecycle()?.value?.forBook(book)
         }
+    }
+}
+
+/** Preserve the caller's cover bounds and try one distinct fallback on a missing or unreadable image. */
+@Composable
+internal fun CoverImage(primary: String?, iconSize: Dp, modifier: Modifier, fallback: @Composable () -> String?) {
+    var primaryFailed by remember(primary) { mutableStateOf(false) }
+    val useFallback = primary.isNullOrBlank() || primaryFailed
+    val model = if (useFallback) fallback()?.takeUnless { it == primary } else primary
+    var failed by remember(model) { mutableStateOf(false) }
+    if (model.isNullOrBlank() || failed) {
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.MenuBook,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(iconSize),
+        )
+    } else {
+        AsyncImage(
+            model = model,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = modifier,
+            onError = { if (useFallback) failed = true else primaryFailed = true },
+        )
     }
 }
 
