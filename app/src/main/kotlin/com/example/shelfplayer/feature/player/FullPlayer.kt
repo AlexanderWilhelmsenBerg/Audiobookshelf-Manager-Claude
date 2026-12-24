@@ -65,7 +65,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
@@ -76,7 +75,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.example.shelfplayer.R
 import com.example.shelfplayer.core.designsystem.layout.BookWaveLayout
 import com.example.shelfplayer.core.designsystem.layout.hasRoomForTwoPanes
@@ -543,23 +541,7 @@ private fun PlayerArtwork(state: PlaybackUiState, modifier: Modifier = Modifier)
             .background(MaterialTheme.colorScheme.surfaceContainerHighest, shape),
         contentAlignment = Alignment.Center,
     ) {
-        val uri = state.artworkUri
-        if (uri == null) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.MenuBook,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(72.dp),
-            )
-        } else {
-            // The same Coil loader the shelves use, so the artwork goes over the authenticated client.
-            AsyncImage(
-                model = uri,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().then(LocalPlayerCoverArtwork.current).clip(shape),
-            )
-        }
+        PlayerCoverImage(state, 72.dp, Modifier.fillMaxSize().then(LocalPlayerCoverArtwork.current).clip(shape))
     }
 }
 

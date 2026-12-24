@@ -396,6 +396,9 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - HTML descriptions are sanitized before rendering.
 - The main play button displays `Play`, `Resume`, or `Restart` appropriately.
 - Local and remote availability are independently visible.
+- The phone library and players share Android Auto's authenticated cover loader and cache. If the
+  library image is unavailable, try the active profile's downloaded cover. If session artwork is
+  missing or unreadable, try the matching library cover while that profile is active.
 - Privileged actions appear only when allowed.
 
 ### LIB-005 Series editor
@@ -555,11 +558,13 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
   Diagnostics must never request an extra native playback-head position or audio timestamp.
   Position discontinuities record the public reason code and numeric positions without media identifiers.
 - Opt-in playback diagnostics retain bounded windows of Media3 audio writes around measured route
-  changes, route safety pauses, projection departures and listener reports of skipping or silence.
+  changes, route safety pauses, projection departures, reported output underruns, observed clock
+  interruptions, and listener reports of skipping or silence.
   Use the route trace's monotonic clock and output epoch for presentation timestamps, accepted
   byte and PCM frame counts, and output flush or replacement events. Measure time inside and between
   output write calls and count write retries that accept no audio. Restart the timing after a flush
   or a new capture. Keep these windows in memory until export and remove them on Clear all.
+  Timestamp audio observations in UTC when captured so timed exports stay aligned after device sleep.
 - Reconnecting a route follows the configured per-device policy.
 - The player output chooser can explicitly keep audio on the current output only while a loaded book is
   playing through one fresh, exact mapped AudioTrack route; predicted, missing, conflicting and duplicate
@@ -654,7 +659,9 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - Advanced: explicit minimum, maximum, playback-start, rebuffer-start, and optional target bytes.
 
 **Acceptance criteria**
-- Buffer settings affect remote streams only; local playback uses Media3 local defaults.
+- Buffer settings affect remote streams only. Local playback starts refilling below 15 seconds at
+  normal speed, with Media3's local maximum, start and rebuffer thresholds. The normal PCM output
+  target remains 500 ms.
 - Invalid combinations are rejected: minimum must not exceed maximum; start thresholds must not exceed minimum.
 - Changing a preset is applied on the next player preparation or controlled player recreation.
 - Active playback position and queue survive player recreation.

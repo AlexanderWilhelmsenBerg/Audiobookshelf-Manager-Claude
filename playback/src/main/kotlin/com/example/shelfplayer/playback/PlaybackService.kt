@@ -569,7 +569,7 @@ class PlaybackService : MediaLibraryService() {
 
     private fun attachPlayerListeners(exoPlayer: ExoPlayer) {
         playerEvents = PlayerEvents().also(exoPlayer::addListener)
-        exoPlayer.addAnalyticsListener(StartupTraceListener(audioRouteLab.outputWrites))
+        exoPlayer.addAnalyticsListener(StartupTraceListener(audioRouteLab.outputWrites) { player === exoPlayer })
         exoPlayer.addListener(
             PlaybackFocusDiagnostics(clock) { fields ->
                 autoTraces.log("Playback focus observation", fields = fields + carSnapshotFields())
@@ -1992,7 +1992,10 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            if (!playWhenReady) carOutputSafety.clear()
+            if (!playWhenReady) {
+                carOutputSafety.clear()
+                audioRouteLab.trackTiming(null)
+            }
             // Record transport intent, not buffer or route changes, and never invent a physical key origin.
             val focusPause = focusPausedPlayer != null && focusPausedPlayer === player && !playWhenReady
             focusPausedPlayer = null
@@ -2433,6 +2436,7 @@ class PlaybackService : MediaLibraryService() {
                     target.isLoading, routeOwnership.currentGeneration, currentExplicitSelectionSequence(),
                     headsetTakeBack.automaticTransferEnabled,
                     itemIndex = target.currentMediaItemIndex,
+                    speed = target.playbackParameters.speed,
                 )
             }
         }

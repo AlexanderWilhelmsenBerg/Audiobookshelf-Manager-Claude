@@ -50,6 +50,7 @@ import com.example.shelfplayer.core.designsystem.theme.ShelfPlayerTheme
 import com.example.shelfplayer.core.model.settings.BackgroundTheme
 import com.example.shelfplayer.feature.browse.LocalAuthorUrls
 import com.example.shelfplayer.feature.browse.LocalCoverUrls
+import com.example.shelfplayer.feature.browse.LocalPhoneCovers
 import com.example.shelfplayer.feature.browse.authorUrlsFor
 import com.example.shelfplayer.feature.browse.coverUrlsFor
 import com.example.shelfplayer.feature.lock.LockCurtain
@@ -180,6 +181,7 @@ class MainActivity : ComponentActivity() {
                         // screen.
                         CompositionLocalProvider(
                             LocalCoverUrls provides coverUrlsFor(appState.serverBaseUrls),
+                            LocalPhoneCovers provides viewModel.covers,
                             LocalAuthorUrls provides authorUrlsFor(appState.serverBaseUrls),
                         ) {
                             ShelfPlayerContent(

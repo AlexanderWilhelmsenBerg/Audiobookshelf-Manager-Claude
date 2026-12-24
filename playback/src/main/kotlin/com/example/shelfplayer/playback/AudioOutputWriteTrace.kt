@@ -22,7 +22,7 @@ internal enum class PlaybackPositionWrite {
 
 /** In-memory pre-roll and bounded post-roll. Playback never writes diagnostic files. */
 internal class AudioOutputWriteTrace(private val clock: AppClock) {
-    class Capture(val at: Instant, val atNs: Long)
+    class Capture(val atNs: Long)
 
     enum class ClockStage { AudioOutput, Media3Sink }
 
@@ -72,7 +72,7 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
         private fun Long?.micros(): String = this?.nanoseconds?.inWholeMicroseconds?.toString() ?: "null"
     }
 
-    private class Row(
+    private inner class Row(
         val capture: Capture,
         val atNs: Long,
         val trackEpoch: Long?,
@@ -80,15 +80,23 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
         val write: Write? = null,
         val fields: String = "",
     ) {
+        // PLAY-002 — uptime stops during deep sleep. Anchor each observation to UTC as it arrives,
+        // preserving the original monotonic sample time for write durations and clock comparisons.
+        val at: Instant = clock.now().minusNanos(nowNs() - atNs)
+
+        fun outsidePreRollOf(latest: Row): Boolean = latest.atNs - atNs > PRE_ROLL_NS ||
+            latest.at.toEpochMilli() - at.toEpochMilli() > PRE_ROLL_MS
+
         fun line(): String {
-            val at = capture.at.plusNanos(atNs - capture.atNs)
             val details = write?.fields() ?: fields
             return "$at $kind monotonicNs=$atNs trackEpoch=${trackEpoch?.toString() ?: "null"} $details".trimEnd()
         }
     }
 
-    private class Window(val capture: Capture, val endNs: Long, val rows: MutableList<Row>) {
-        fun includes(row: Row): Boolean = row.capture === capture && row.atNs <= endNs
+    private class Window(val marker: Row, val rows: MutableList<Row>) {
+        private val end = marker.at.plusNanos(POST_ROLL_NS)
+        fun includes(row: Row): Boolean = row.capture === marker.capture &&
+            row.atNs <= marker.atNs + POST_ROLL_NS && row.at <= end
     }
 
     @Volatile
@@ -97,12 +105,12 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
 
     private val rolling = ArrayDeque<Row>()
     private val windows = ArrayDeque<Window>()
-    private val startupRows = ArrayDeque<Row>()
+    private val retainedEvents = ArrayDeque<Row>()
 
     @Synchronized
     fun start() {
         rolling.clear()
-        active = Capture(clock.now(), nowNs())
+        active = Capture(nowNs())
     }
 
     @Synchronized
@@ -115,7 +123,7 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
     fun clear(keepRecording: Boolean) {
         stop()
         windows.clear()
-        startupRows.clear()
+        retainedEvents.clear()
         if (keepRecording) start()
     }
 
@@ -135,14 +143,39 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
     fun startupEvent(event: String, epoch: Long? = null, details: () -> String = { "" }) {
         val capture = active ?: return
         val row = Row(capture, nowNs(), epoch, "audio-startup", fields = "event=$event ${details()}")
-        keepStartupRow(row)
+        keepEvent(row)
     }
 
     @Synchronized
-    private fun keepStartupRow(row: Row) {
+    private fun keepEvent(row: Row) {
         if (active !== row.capture) return
-        if (startupRows.size == MAX_STARTUP_ROWS) startupRows.removeFirst()
-        startupRows.addLast(row)
+        if (retainedEvents.size == MAX_RETAINED_EVENTS) retainedEvents.removeFirst()
+        retainedEvents.addLast(row)
+    }
+
+    @Synchronized
+    fun underrun(
+        bufferSize: Int,
+        bufferSizeMs: Long,
+        elapsedSinceLastFeedMs: Long,
+        eventElapsedRealtimeMs: Long,
+        bookPositionMs: Long,
+        sourceBufferedMs: Long,
+    ) {
+        val capture = active ?: return
+        val duration = bufferSizeMs.takeUnless { it == C.TIME_UNSET }?.toString() ?: "null"
+        // Analytics delivery can follow track replacement. The surrounding writes carry the actual track epochs.
+        val row = Row(
+            capture,
+            nowNs(),
+            null,
+            "audio-underrun",
+            fields = "bufferBytes=$bufferSize bufferMs=$duration elapsedSinceLastFeedMs=$elapsedSinceLastFeedMs " +
+                "eventElapsedRealtimeMs=$eventElapsedRealtimeMs bookPositionMs=$bookPositionMs " +
+                "sourceBufferedMs=$sourceBufferedMs",
+        )
+        keepEvent(row)
+        retainWindow(row)
     }
 
     @Synchronized
@@ -164,7 +197,7 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
         val atNs = nowNs()
         val fields = "stage=$stage targetMs=$target"
         add(Row(capture, atNs, null, "position-action", fields = fields))
-        keepStartupRow(Row(capture, atNs, null, "audio-startup", fields = "event=position-action $fields"))
+        keepEvent(Row(capture, atNs, null, "audio-startup", fields = "event=position-action $fields"))
     }
 
     @Synchronized
@@ -176,19 +209,20 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
     }
 
     @Synchronized
-    fun mark(trigger: String, epoch: Long?, atNs: Long = nowNs()) {
-        val capture = active ?: return
-        val marker = Row(capture, atNs, epoch, "audio-write-boundary", fields = "trigger=$trigger")
+    fun mark(trigger: String, epoch: Long?, atNs: Long = nowNs(), capture: Capture? = active) {
+        if (capture == null || active !== capture) return
+        retainWindow(Row(capture, atNs, epoch, "audio-write-boundary", fields = "trigger=$trigger"))
+    }
+
+    private fun retainWindow(marker: Row) {
         add(marker)
         if (windows.lastOrNull()?.includes(marker) == true) return
         if (windows.size == MAX_WINDOWS) windows.removeFirst()
-        windows.addLast(Window(capture, atNs + POST_ROLL_NS, rolling.toMutableList()))
+        windows.addLast(Window(marker, rolling.toMutableList()))
     }
 
     private fun add(row: Row) {
-        while (rolling.isNotEmpty() &&
-            (rolling.size >= MAX_PRE_ROWS || row.atNs - rolling.first().atNs > PRE_ROLL_NS)
-        ) {
+        while (rolling.isNotEmpty() && (rolling.size >= MAX_PRE_ROWS || rolling.first().outsidePreRollOf(row))) {
             rolling.removeFirst()
         }
         rolling.addLast(row)
@@ -200,14 +234,15 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
     fun entries(): List<String> {
         val cutoff = clock.now().minusSeconds(24.hours.inWholeSeconds)
         return snapshot().distinct()
-            .filter { it.capture.at.plusNanos(it.atNs - it.capture.atNs) >= cutoff }
+            .filter { it.at >= cutoff }
             .map(Row::line)
     }
 
     /** Copy references under the audio-thread lock, then format evidence outside it. */
     fun pauseEvidence(): List<String> {
         val cutoff = nowNs() - PRE_ROLL_NS
-        val recent = synchronized(this) { rolling.filter { it.atNs >= cutoff } }
+        val earliest = clock.now().minusNanos(PRE_ROLL_NS)
+        val recent = synchronized(this) { rolling.filter { it.atNs >= cutoff && it.at >= earliest } }
         return (
             recent.filter { it.write == null }.takeLast(MAX_PAUSE_CLOCK_ROWS) +
                 recent.filter { it.write != null }.takeLast(MAX_PAUSE_WRITE_ROWS)
@@ -216,7 +251,7 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
     }
 
     @Synchronized
-    private fun snapshot(): List<Row> = windows.flatMap(Window::rows) + startupRows
+    private fun snapshot(): List<Row> = windows.flatMap(Window::rows) + retainedEvents
 
     fun nowNs(): Long = clock.elapsed().inWholeNanoseconds
 
@@ -225,10 +260,11 @@ internal class AudioOutputWriteTrace(private val clock: AppClock) {
         const val MAX_PAUSE_WRITE_ROWS = 4
         val CLOCK_INTERVAL_NS = 100.milliseconds.inWholeNanoseconds
         val PRE_ROLL_NS = 6.seconds.inWholeNanoseconds
+        val PRE_ROLL_MS = PRE_ROLL_NS.nanoseconds.inWholeMilliseconds
         val POST_ROLL_NS = 2.seconds.inWholeNanoseconds
         const val MAX_PRE_ROWS = 768
         const val MAX_WINDOW_ROWS = 1_024
         const val MAX_WINDOWS = 6
-        const val MAX_STARTUP_ROWS = 512
+        const val MAX_RETAINED_EVENTS = 512
     }
 }
