@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.shelfplayer.core.common.log.DefaultRedactor
 import com.example.shelfplayer.core.common.log.RedactingLogger
 import com.example.shelfplayer.core.common.log.RedactionPolicy
+import com.example.shelfplayer.core.database.DatabaseTransactionRunner
 import com.example.shelfplayer.core.database.RoomDatabaseTransactionRunner
 import com.example.shelfplayer.core.database.ShelfPlayerDatabase
 import com.example.shelfplayer.core.database.dao.ProgressDao
@@ -18,6 +19,7 @@ import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.Profile
 import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.Server
+import com.example.shelfplayer.core.model.auth.AccountProgress
 import com.example.shelfplayer.core.network.fake.FakeAudiobookshelfGateway
 import com.example.shelfplayer.core.network.fixture.FixtureLibraryLoader
 import com.example.shelfplayer.core.testing.RecordingLogSink
@@ -27,6 +29,7 @@ import com.example.shelfplayer.domain.repository.ProfileRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -38,12 +41,15 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -82,6 +88,8 @@ class ProgressWriteInterleavingTest {
     private lateinit var database: ShelfPlayerDatabase
     private lateinit var latching: LatchingProgressDao
     private lateinit var repository: DefaultPlaybackRepository
+    private lateinit var libraryRepository: DefaultLibraryRepository
+    private var beforeLibraryTransaction: suspend () -> Unit = {}
     private lateinit var gateway: FakeAudiobookshelfGateway
 
     private val clock = TestAppClock()
@@ -116,14 +124,21 @@ class ProgressWriteInterleavingTest {
         seedProfile()
         // The progress row has a foreign key to the book, so the fixture library has to be cached first —
         // the same reason `ProgressSyncChainTest` refreshes before it writes a position.
-        DefaultLibraryRepository(
+        libraryRepository = DefaultLibraryRepository(
             libraryDao = database.libraryDao(),
             profileDao = database.profileDao(),
             progressDao = database.progressDao(),
             syncStateDao = database.syncStateDao(),
             gateway = gateway,
             writer = LibrarySnapshotWriter(
-                transaction = RoomDatabaseTransactionRunner(database),
+                transaction = object : DatabaseTransactionRunner {
+                    private val room = RoomDatabaseTransactionRunner(database)
+
+                    override suspend fun <R> invoke(block: suspend () -> R): R {
+                        beforeLibraryTransaction()
+                        return room(block)
+                    }
+                },
                 libraryWriteDao = database.libraryWriteDao(),
                 progressDao = database.progressDao(),
                 historyDao = database.playbackHistoryDao(),
@@ -131,7 +146,8 @@ class ProgressWriteInterleavingTest {
             clock = TestAppClock(),
             logger = logger,
             ioDispatcher = dispatcher,
-        ).refresh(profileId)
+        )
+        libraryRepository.refresh(profileId)
         repository = DefaultPlaybackRepository(
             profileRepository = StubProfile(profileId),
             profileDao = database.profileDao(),
@@ -157,6 +173,45 @@ class ProgressWriteInterleavingTest {
     fun tearDown() {
         database.close()
     }
+
+    // PLAY-004: force expansion so the server sends its older position with the tracks.
+    @Test
+    fun `a library refresh that expands a book preserves its unsent position`() = runTest(dispatcher) {
+        repository.recordPosition(BOOK, position = 40.minutes, duration = BOOK_DURATION)
+        assertTrue(storedProgress().hasUnsyncedChanges)
+        database.libraryWriteDao().deleteTracksFor(EntityKey.of(SERVER, BOOK.value))
+        assertTrue(libraryRepository.refresh(profileId) is AppResult.Success)
+        assertEquals(40.minutes.inWholeMilliseconds, storedProgress().positionMillis)
+        assertTrue(storedProgress().hasUnsyncedChanges)
+    }
+
+    @Test
+    fun `a journal write just before the account transaction wins without recording a remote move`() =
+        runTest(dispatcher) {
+            beforeLibraryTransaction = {
+                repository.recordPosition(BOOK, position = 40.minutes, duration = BOOK_DURATION)
+                assertTrue(storedProgress().hasUnsyncedChanges)
+            }
+
+            val remote = AccountProgress(
+                bookId = BOOK,
+                position = 5.minutes,
+                duration = BOOK_DURATION,
+                isFinished = false,
+                updatedAt = Instant.ofEpochMilli(storedProgress().updatedAt).plusSeconds(60),
+            )
+            val result = libraryRepository.writeProgress(profileId, listOf(remote))
+
+            assertEquals(40.minutes.inWholeMilliseconds, storedProgress().positionMillis)
+            assertTrue(storedProgress().hasUnsyncedChanges)
+            assertEquals(0, assertIs<AppResult.Success<Int>>(result).value)
+            val history = database.playbackHistoryDao().observe(
+                profileId.value,
+                EntityKey.of(SERVER, BOOK.value),
+                limit = 1,
+            )
+            assertTrue(history.first().isEmpty())
+        }
 
     /**
      * **The race, forced: a duplicate write held open across the acknowledgement leaves the row clean.**

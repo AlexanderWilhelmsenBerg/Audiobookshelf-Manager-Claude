@@ -6,8 +6,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.shelfplayer.core.common.log.DefaultRedactor
 import com.example.shelfplayer.core.common.log.RedactingLogger
 import com.example.shelfplayer.core.common.log.RedactionPolicy
-import com.example.shelfplayer.core.database.DatabaseTransactionRunner
-import com.example.shelfplayer.core.database.RoomDatabaseTransactionRunner
 import com.example.shelfplayer.core.database.ShelfPlayerDatabase
 import com.example.shelfplayer.core.database.entity.AudioTrackEntity
 import com.example.shelfplayer.core.database.entity.EntityKey
@@ -88,7 +86,6 @@ class DefaultPlaybackRepositoryTest {
     private lateinit var database: ShelfPlayerDatabase
     private lateinit var repository: DefaultPlaybackRepository
     private lateinit var libraryRepository: DefaultLibraryRepository
-    private var beforeLibraryTransaction: suspend () -> Unit = {}
     private val sink = RecordingLogSink()
     private val profileId = ProfileId("fixture-profile")
     private val downloadManifest = MutableStateFlow<OfflineBook?>(null)
@@ -153,14 +150,7 @@ class DefaultPlaybackRepositoryTest {
             syncStateDao = database.syncStateDao(),
             gateway = gateway,
             writer = LibrarySnapshotWriter(
-                transaction = object : DatabaseTransactionRunner {
-                    private val room = RoomDatabaseTransactionRunner(database)
-
-                    override suspend fun <R> invoke(block: suspend () -> R): R {
-                        beforeLibraryTransaction()
-                        return room(block)
-                    }
-                },
+                transaction = com.example.shelfplayer.core.database.RoomDatabaseTransactionRunner(database),
                 libraryWriteDao = database.libraryWriteDao(),
                 progressDao = database.progressDao(),
                 historyDao = database.playbackHistoryDao(),
@@ -211,32 +201,6 @@ class DefaultPlaybackRepositoryTest {
                 canDownload = false,
             ),
         )
-    }
-
-    // PLAY-004: force expansion so the server sends its older position with the tracks.
-    @Test
-    fun `a library refresh that expands a book preserves its unsent position`() = runTest {
-        repository.recordPosition(BOOK, position = 40.minutes, duration = 2.hours)
-        assertTrue(storedProgress().hasUnsyncedChanges)
-        database.libraryWriteDao().deleteTracksFor(EntityKey.of(SERVER, BOOK.value))
-        assertTrue(libraryRepository.refresh(profileId) is AppResult.Success)
-        assertEquals(40.minutes.inWholeMilliseconds, storedProgress().positionMillis)
-        assertTrue(storedProgress().hasUnsyncedChanges)
-    }
-
-    @Test
-    fun `a journal write just before the account transaction wins without recording a remote move`() = runTest {
-        beforeLibraryTransaction = {
-            repository.recordPosition(BOOK, position = 40.minutes, duration = 2.hours)
-            assertTrue(storedProgress().hasUnsyncedChanges)
-        }
-
-        val result = remoteProgress(position = 5.minutes, updatedAt = LATER)
-
-        assertEquals(40.minutes.inWholeMilliseconds, storedProgress().positionMillis)
-        assertTrue(storedProgress().hasUnsyncedChanges)
-        assertEquals(0, assertIs<AppResult.Success<Int>>(result).value)
-        assertEquals(emptyList(), historyEntries(BOOK))
     }
 
     @After
@@ -686,18 +650,20 @@ class DefaultPlaybackRepositoryTest {
         updatedAt: Instant,
         bookId: LibraryItemId = BOOK,
         isFinished: Boolean = false,
-    ): AppResult<Int> = libraryRepository.writeProgress(
-        profileId,
-        listOf(
-            AccountProgress(
-                bookId = bookId,
-                position = position,
-                duration = 11.hours,
-                isFinished = isFinished,
-                updatedAt = updatedAt,
+    ) {
+        libraryRepository.writeProgress(
+            profileId,
+            listOf(
+                AccountProgress(
+                    bookId = bookId,
+                    position = position,
+                    duration = 11.hours,
+                    isFinished = isFinished,
+                    updatedAt = updatedAt,
+                ),
             ),
-        ),
-    )
+        )
+    }
 
     private suspend fun historyEntries(bookId: LibraryItemId) = database.playbackHistoryDao()
         .observe(profileId.value, EntityKey.of(SERVER, bookId.value), limit = 50)

@@ -63,7 +63,7 @@ The suite is distributed by responsibility rather than collected into one end-to
 | Media3 source/session/library policy | `playback` JVM/Robolectric tests | Pure callback/source behavior, not Binder/controller identity or a real media service |
 
 The Room tests in `data/library` cover refresh conflicts (LIB-001, PLAY-004, SYNC-002 and §11.1).
-`DefaultPlaybackRepositoryTest` forces item expansion and journals a position immediately before
+`ProgressWriteInterleavingTest` forces item expansion and journals a position immediately before
 the account write transaction. `DefaultLibraryRepositoryTest` checks expanded item timestamps and
 duplicate positions. `DefaultBookmarkRepositoryTest` creates, renames and deletes bookmarks offline
 just before Room replaces the account's cached set. These tests use the real transaction boundaries
