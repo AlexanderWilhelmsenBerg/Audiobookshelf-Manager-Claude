@@ -65,17 +65,18 @@ interface BookmarkDao {
     /**
      * Replaces this profile's cached bookmarks with the server's, keeping what the server has not seen.
      *
-     * One transaction, because the two halves are one decision: a crash between them would leave a profile
-     * with a partially-applied refresh, which for this table means silently losing notes.
+     * Read the pending IDs inside the transaction. An offline edit can land at any point while
+     * the account response is in flight, including immediately before Room starts replacement.
      *
-     * [keep] is the set of primary keys the caller has determined the server's array must not speak for —
-     * unsynced creates and pending deletes. Everything else this profile holds is replaced by [remote].
+     * @return the number of incoming bookmarks applied to the cache.
      */
     @Transaction
-    suspend fun replaceRemote(profileId: String, remote: List<BookmarkEntity>, keep: Set<String>) {
-        findAllFor(profileId)
-            .filterNot { it.bookmarkId in keep }
-            .forEach { stale -> deleteById(stale.bookmarkId) }
-        upsert(remote.filterNot { it.bookmarkId in keep })
+    suspend fun replaceRemote(profileId: String, remote: List<BookmarkEntity>): Int {
+        val (pending, clean) = findAllFor(profileId).partition { it.hasUnsyncedChanges || it.isPendingDelete }
+        val keep = pending.mapTo(mutableSetOf()) { it.bookmarkId }
+        clean.forEach { stale -> deleteById(stale.bookmarkId) }
+        val accepted = remote.filterNot { it.bookmarkId in keep }
+        upsert(accepted)
+        return accepted.size
     }
 }

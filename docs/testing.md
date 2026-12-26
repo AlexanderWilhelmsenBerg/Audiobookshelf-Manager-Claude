@@ -62,6 +62,13 @@ The suite is distributed by responsibility rather than collected into one end-to
 | Screens/ViewModels, accessibility semantics, navigation policy | `app` Robolectric tests | Compose semantics/state at the configured JVM SDK, not platform rendering |
 | Media3 source/session/library policy | `playback` JVM/Robolectric tests | Pure callback/source behavior, not Binder/controller identity or a real media service |
 
+The Room tests in `data/library` cover refresh conflicts (LIB-001, PLAY-004, SYNC-002 and §11.1).
+`DefaultPlaybackRepositoryTest` forces item expansion and journals a position immediately before
+the account write transaction. `DefaultLibraryRepositoryTest` checks expanded item timestamps and
+duplicate positions. `DefaultBookmarkRepositoryTest` creates, renames and deletes bookmarks offline
+just before Room replaces the account's cached set. These tests use the real transaction boundaries
+without depending on network timing.
+
 Genre consolidation has exact domain tests for case-insensitive replacement, stable unrelated genres,
 draft conflicts, sequential stopping, profile changes, and partial summaries. The current visual slice has
 Robolectric coverage for shelf play targets, collection artwork/fallbacks, launcher aliases, and picker

@@ -1,5 +1,10 @@
 # Audiobookshelf API compatibility
 
+Account refresh and expanded item responses use the same local progress rule. BookWave preserves
+unsent positions and only updates a synced position from a strictly newer server timestamp. Account
+bookmark replacement preserves pending creates, renames and deletions. The server requests, response
+fields and Room schema are unchanged. See [refresh regression coverage](testing.md#what-is-covered-today).
+
 The passive drive recorder exports `attempts[].media3OutputClockSamples` alongside route observations.
 Earlier local records can contain `nativeRouteSamples[].headFrames`. A single selected-drive export
 can contain drives from both versions. [Drive diagnostics](testing/unified-diagnostics.md#daily-android-auto-capture)
