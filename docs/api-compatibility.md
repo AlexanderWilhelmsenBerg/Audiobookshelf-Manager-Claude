@@ -9,6 +9,11 @@ The passive drive recorder exports `attempts[].media3OutputClockSamples` alongsi
 Earlier local records can contain `nativeRouteSamples[].headFrames`. A single selected-drive export
 can contain drives from both versions. [Drive diagnostics](testing/unified-diagnostics.md#daily-android-auto-capture)
 
+BookWave and Companion use a local, installation-scoped Media3 command for
+[headset Pause](testing/bookwave-companion.md#headset-pause-while-companion-plays-in-the-car).
+The command grants no library access or general playback controls. The Android Auto debug badge
+and pause handling leave Audiobookshelf endpoints, credentials, permissions and Room schemas unchanged.
+
 The 2026-11-27 Android Auto drive export adds optional `attempts[].audioSinkFlushes` to the local
 JSON. Retained drives from earlier builds keep their original fields. The existing recorder and
 selected-drive sharing support both formats. See [drive diagnostics](testing/unified-diagnostics.md#daily-android-auto-capture).

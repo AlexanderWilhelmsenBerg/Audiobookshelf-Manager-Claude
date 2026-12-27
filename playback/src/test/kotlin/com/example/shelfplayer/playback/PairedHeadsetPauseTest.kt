@@ -1,0 +1,147 @@
+package com.example.shelfplayer.playback
+
+import android.content.Intent
+import android.media.AudioDeviceInfo
+import android.os.Bundle
+import android.view.KeyEvent
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@androidx.annotation.OptIn(UnstableApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class PairedHeadsetPauseTest {
+    @Test
+    fun `headset pause and single button toggles bypass the car only for a verified dispatcher`() {
+        val bluetooth = controller("com.android.bluetooth")
+        for (code in listOf(
+            KeyEvent.KEYCODE_MEDIA_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            KeyEvent.KEYCODE_HEADSETHOOK,
+        )) {
+            val key = KeyEvent(KeyEvent.ACTION_DOWN, code)
+            assertTrue(PairedHeadsetPause.isPauseKey(bluetooth, key))
+            assertFalse(PairedHeadsetPause.isPauseKey(controller("com.google.android.projection.gearhead"), key))
+            assertFalse(PairedHeadsetPause.isPauseKey(controller("com.android.bluetooth", verified = false), key))
+        }
+        assertFalse(
+            PairedHeadsetPause.isPauseKey(bluetooth, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY)),
+        )
+    }
+
+    @Test
+    fun `the paired installation gets only a pause for the currently heard headset`() {
+        val peer = PairedPlaybackPeer("org.homebord.bookwave.companion", "fixture")
+        val valid = controller(peer.packageName)
+        assertTrue(PairedHeadsetPause.accepts(valid, peer))
+        assertFalse(PairedHeadsetPause.accepts(valid, null))
+        assertFalse(PairedHeadsetPause.accepts(controller("other"), peer))
+        assertFalse(PairedHeadsetPause.accepts(controller(peer.packageName, verified = false), peer))
+        assertFalse(PairedHeadsetPause.accepts(controller(peer.packageName, installation = "revoked"), peer))
+
+        assertTrue(PairedHeadsetPause.canPause("Pause", "headset", "headset", playing = true))
+        assertTrue(PairedHeadsetPause.canPause("Toggle", "headset", "headset", playing = true))
+        assertFalse(PairedHeadsetPause.canPause("Play", "headset", "headset", playing = true))
+        assertFalse(PairedHeadsetPause.canPause("Toggle", "headset", "headset", playing = false))
+        assertFalse(PairedHeadsetPause.canPause("Pause", "headset", "car", playing = true))
+        assertFalse(PairedHeadsetPause.canPause("Pause", null, null, playing = true))
+    }
+
+    @Test
+    fun `a forwarded pause stops only the player heard through the headset`() = runTest {
+        PlaybackServiceCommandContinuityFixture(this).use { fixture ->
+            val player = fixture.player
+            player.playWhenReady = true
+            fixture.reportedIsPlaying = true
+            assertFalse(PairedHeadsetPause.apply(player, "Pause", "headset", "car"))
+            assertTrue(player.playWhenReady)
+            assertTrue(PairedHeadsetPause.apply(player, "Pause", "headset", "headset"))
+            assertFalse(player.playWhenReady)
+            fixture.reportedIsPlaying = false
+            assertFalse(PairedHeadsetPause.apply(player, "Toggle", "headset", "headset"))
+            assertFalse(player.playWhenReady)
+        }
+    }
+
+    @Test
+    fun `the service grants the linked installation a pause channel with no player or library controls`() = runTest {
+        PlaybackServiceCommandContinuityFixture(this).use { fixture ->
+            ReflectionHelpers.setField(fixture.service, "mBase", RuntimeEnvironment.getApplication())
+            fixture.configurePostConnectRace()
+            val peer = PairedPlaybackPeer("org.homebord.bookwave.companion", "fixture")
+            fixture.service.pairedPlaybackIdentity = object : PairedPlaybackIdentity {
+                override val isCompanion = false
+                override fun peer() = peer
+            }
+            fixture.fromController(peer.packageName) { session, _ ->
+                val result = fixture.libraryCallback().onConnect(session, controller(peer.packageName))
+                assertTrue(result.isAccepted)
+                assertTrue(result.availablePlayerCommands.size() == 0)
+                assertTrue(result.availableSessionCommands.commands.size == 1)
+                assertTrue(
+                    result.availableSessionCommands.contains(
+                        SessionCommand("bookwave.playback.paired_headset_transport.v1", Bundle.EMPTY),
+                    ),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `Companion consumes the headset key before Media3 can pause the car but leaves dashboard pause alone`() =
+        runTest {
+            PlaybackServiceCommandContinuityFixture(this, AudioDeviceInfo.TYPE_WIRED_HEADSET).use { fixture ->
+                fixture.configurePostConnectRace()
+                val service = fixture.service
+                service.pairedPlaybackIdentity = object : PairedPlaybackIdentity {
+                    override val isCompanion = true
+                    override fun peer() = PairedPlaybackPeer("org.homebord.bookwave.debug", "fixture")
+                }
+                service.peerSessionConnector = SessionConnector(
+                    RuntimeEnvironment.getApplication(),
+                    service.logger,
+                    LivePlaybackSession(),
+                )
+                val projected = AndroidAutoProjectionMonitor.State.Projection
+                service.carConnections.onConnected()
+                service.carLifecycle.onProjectionReported(projected)
+                service.carLifecycle.onProjectionBoundary(AndroidAutoProjectionMonitor.Update(null, projected))
+                fixture.returnHeadset()
+                fixture.selectCar()
+                runCurrent()
+                val pause = Intent(Intent.ACTION_MEDIA_BUTTON)
+                    .putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE))
+                fixture.fromController("com.android.bluetooth") { session, caller ->
+                    assertTrue(fixture.libraryCallback().onMediaButtonEvent(session, caller, pause))
+                }
+                fixture.fromController("com.google.android.projection.gearhead") { session, caller ->
+                    assertFalse(fixture.libraryCallback().onMediaButtonEvent(session, caller, pause))
+                }
+            }
+        }
+
+    private fun controller(pkg: String, verified: Boolean = true, installation: String = "fixture") =
+        MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+            pkg,
+            0,
+            0,
+            1,
+            1,
+            false,
+            Bundle().apply { putString("bookwave.paired_installation", installation) },
+            verified,
+        )
+}

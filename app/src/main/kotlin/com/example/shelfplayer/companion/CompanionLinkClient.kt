@@ -212,6 +212,13 @@ internal class CompanionLinkClient @Inject constructor(
 
     private fun savedHost(): String? = storage.getString(HOST, null)?.takeIf { it in CompanionLinkProtocol.hosts }
 
+    fun playbackLink(): Pair<String, String>? {
+        if (approved == null) return null
+        val host = savedHost() ?: return null
+        val id = CompanionLinkProtocol.installation(storage.getString(CompanionLinkProtocol.INSTALLATION, null))
+        return id?.let { host to it }
+    }
+
     private sealed interface LinkReply {
         class Approved(val snapshot: CompanionSnapshot) : LinkReply
         data object Denied : LinkReply

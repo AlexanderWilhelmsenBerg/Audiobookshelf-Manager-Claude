@@ -26,6 +26,19 @@ installations without an updater need the signed APK installed over them once.
    link check, verify that Companion stops, its previously cached Android Auto books are unavailable, and the
    phone shows setup. Repeat by removing or signing out the linked profile in BookWave.
 
+### Headset Pause while Companion plays in the car
+
+With the car parked, enable headset-button routing in both apps. Connect one identifiable headset.
+Start BookWave on the headset and Companion on projected Android Auto. Press Pause on the headset.
+The main book should stop at its position while the car keeps playing. Resume BookWave from the
+phone. Press Pause on the dashboard and check that the headset keeps playing.
+
+Repeat with the headset already paused. A forwarded toggle must never start playback. Unlink the
+installation and verify that it can no longer pause the host. A direct dashboard action stays in
+Companion. Android may use the same dispatcher for a steering-wheel key and a headset button.
+Check the physical controls separately. The automated tests cover the Media3 callbacks, command
+grant and route checks. They do not establish which session a specific car or headset will address.
+
 ### Trace a car playback start
 
 In **Companion → Settings → About → Advanced & diagnostics → Playback diagnostics**, start recording before

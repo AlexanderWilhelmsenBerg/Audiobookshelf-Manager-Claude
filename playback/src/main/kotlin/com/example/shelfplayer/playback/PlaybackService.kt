@@ -48,6 +48,7 @@ import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.library.Bookmark
 import com.example.shelfplayer.core.model.playback.AudioOutput
+import com.example.shelfplayer.core.model.playback.OutputDestination
 import com.example.shelfplayer.core.model.playback.PlaybackEvent
 import com.example.shelfplayer.core.model.playback.SkipIntervals
 import com.example.shelfplayer.core.model.playback.SleepTimerState
@@ -267,6 +268,10 @@ class PlaybackService : MediaLibraryService() {
     @Inject
     @Dispatcher(ShelfDispatcher.Io)
     internal lateinit var buttonIoDispatcher: CoroutineDispatcher
+
+    @Inject lateinit var pairedPlaybackIdentity: PairedPlaybackIdentity
+
+    @Inject lateinit var peerSessionConnector: SessionConnector
 
     private val buttonRouting by lazy(LazyThreadSafetyMode.NONE) {
         ServiceButtonRouting(
@@ -1101,6 +1106,76 @@ class PlaybackService : MediaLibraryService() {
         if (previous == null || player?.playWhenReady != true) return
         val held = audioOutputs.positions.guard.endpointId ?: routeOwnership.heardRoute?.outputId ?: return
         if (endpoints.any { it != held && it !in previous }) focusRouteEdge = clock.elapsed()
+    }
+
+    private fun uniqueButtonHeadset(): String? {
+        val local = audioOutputs.localOutputs
+        return local.soleButtonHeadset(local.buttonCandidates())
+    }
+
+    private fun companionOnCar(): Boolean = carLifecycle.projectionOwnsCarLifecycle && carConnections.isConnected() &&
+        audioOutputs.presentation.value.requested == OutputDestination.Car
+
+    private fun isCompanionPause(controller: MediaSession.ControllerInfo, key: KeyEvent): Boolean {
+        if (!::pairedPlaybackIdentity.isInitialized || !pairedPlaybackIdentity.isCompanion) return false
+        return currentPlayerSettings.headsetButtonRouting && companionOnCar() &&
+            PairedHeadsetPause.isPauseKey(controller, key)
+    }
+
+    /** Keep a paired headset Pause out of the car's default Media3 toggle handler. */
+    private fun forwardHeadsetPause(controller: MediaSession.ControllerInfo, key: KeyEvent?): Boolean {
+        if (key == null || !isCompanionPause(controller, key)) return false
+        val target = uniqueButtonHeadset() ?: return false
+        val peer = pairedPlaybackIdentity.peer() ?: return false
+        buttonRouting.clear()
+        if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0 && !key.isCanceled) {
+            val command = controllerCommandGeneration
+            scope.launch {
+                PairedHeadsetPause.forward(peerSessionConnector, peer) {
+                    val sameRoute = companionOnCar() && uniqueButtonHeadset() == target
+                    command == controllerCommandGeneration && currentPlayerSettings.headsetButtonRouting &&
+                        sameRoute && pairedPlaybackIdentity.peer() == peer
+                }
+            }
+        }
+        return true
+    }
+
+    private fun acceptsCompanion(controller: MediaSession.ControllerInfo): Boolean =
+        ::pairedPlaybackIdentity.isInitialized && !pairedPlaybackIdentity.isCompanion &&
+            PairedHeadsetPause.accepts(controller, pairedPlaybackIdentity.peer())
+
+    private fun companionConnection(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo,
+    ): MediaSession.ConnectionResult = if (acceptsCompanion(controller)) {
+        PairedHeadsetPause.connection(session, controller)
+    } else {
+        MediaSession.ConnectionResult.reject()
+    }
+
+    private suspend fun pauseLinkedHeadset(
+        source: MediaSession,
+        controller: MediaSession.ControllerInfo,
+        transport: String?,
+    ): SessionResult {
+        val command = controllerCommandGeneration
+        val profile = activeProfileGeneration()
+        if (!acceptsCompanion(controller) || lock.isActiveProfileLocked()) {
+            return SessionResult(SessionError.ERROR_PERMISSION_DENIED)
+        }
+        val connected = session === source && controller in source.connectedControllers && acceptsCompanion(controller)
+        val current = command == controllerCommandGeneration && profile == activeProfileGeneration()
+        if (!connected || !current || !currentPlayerSettings.headsetButtonRouting) {
+            return SessionResult(SessionError.ERROR_INVALID_STATE)
+        }
+        val paused = PairedHeadsetPause.apply(
+            source.player,
+            transport,
+            uniqueButtonHeadset(),
+            playingFocusOutput()?.endpointId,
+        )
+        return SessionResult(if (paused) SessionResult.RESULT_SUCCESS else SessionError.ERROR_INVALID_STATE)
     }
 
     private fun playingFocusOutput(): FocusOutput? =
@@ -3957,6 +4032,9 @@ class PlaybackService : MediaLibraryService() {
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): MediaSession.ConnectionResult {
+            if (controller.connectionHints.containsKey(PairedHeadsetPause.INSTALLATION)) {
+                return companionConnection(session, controller)
+            }
             traceControllerEntry("controller-connect", controller)
             if (controller.isCar()) onCarControllerConnected(controller.packageName)
             val access = session.accessFor(controller)
@@ -4066,6 +4144,7 @@ class PlaybackService : MediaLibraryService() {
                 autoTraces.log("Cold virtual Bluetooth toggle consumed before playback resumption")
                 return true
             }
+            if (forwardHeadsetPause(controllerInfo, keyEvent)) return true
             buttonRouting.key(session, controllerInfo, keyEvent)
             return super.onMediaButtonEvent(session, controllerInfo, intent)
         }
@@ -4300,12 +4379,20 @@ class PlaybackService : MediaLibraryService() {
             else -> null
         }
 
-        /**
-         * Executes only commands already granted to library-capable controllers in [onConnect]. The explicit
-         * guard remains defense in depth: bookmark/output/sleep-timer actions should never become an escape
-         * hatch around the same controller trust boundary that protects browse resolution.
-         */
         override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> = if (customCommand.customAction == PairedHeadsetPause.ACTION) {
+            val transport = args.getString(PairedHeadsetPause.TRANSPORT)
+            future { pauseLinkedHeadset(session, controller, transport) }
+        } else {
+            standardCustomCommand(session, controller, customCommand, args)
+        }
+
+        /** Bookmark, output and sleep actions still require ordinary library access. */
+        private fun standardCustomCommand(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
             customCommand: SessionCommand,
