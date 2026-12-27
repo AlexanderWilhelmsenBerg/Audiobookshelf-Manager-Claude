@@ -81,6 +81,11 @@ production code. They deliberately replace an already existing token or passcode
 shared commit helper to `File.renameTo` made both tests fail on Windows, proving that the tests guard the
 cross-platform overwrite behavior rather than merely exercising first-write success.
 
+For Android Auto, `LauncherIconsTest` checks the installed application and media browser icons.
+With both hosts installed, check the car app picker while parked. The debug BookWave mark should
+show a small lowercase **d** at the upper left. Release keeps the plain mark, and Companion keeps
+its book and stars. The phone's selectable launcher aliases are independent of these package icons.
+
 ## Conventions
 
 **Fakes must reproduce production shapes.** Hand-written fakes are preferred to call-verification mocks,
