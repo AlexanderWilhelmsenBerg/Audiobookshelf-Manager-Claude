@@ -41,6 +41,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -99,6 +101,15 @@ class PlaybackController @Inject constructor(
     val outputs: StateFlow<List<AudioOutput>> = audioOutputs.outputs
     val outputPresentation: StateFlow<AudioOutputPresentation> = audioOutputs.presentation
     val outputIdentityAccess = audioOutputs.identityAccess
+
+    val headsetPlayAvailable by lazy {
+        combine(
+            connector.companionPlaying ?: flowOf(false),
+            outputs,
+            audioOutputs.selectedId,
+            audioOutputs.identityCapability,
+        ) { playing, _, _, _ -> playing && audioOutputs.headsetTarget(acceptSelection = true) != null }
+    }
 
     /**
      * PRODUCT_SPEC PLAY-002 — the output the listener *chose*, or `null` for *Automatic*.
@@ -180,6 +191,12 @@ class PlaybackController @Inject constructor(
 
     /** Authorized operations shared by Android entry points. */
     inner class SystemAccess internal constructor() {
+        /** Uses the same route-verified start as a headset key from the approved Companion. */
+        suspend fun playInHeadset(): Boolean = withContext(mainDispatcher) {
+            val current = connect() ?: return@withContext false
+            PairedPlayback.send(current, NotificationButtons.ACTION_PLAY_IN_HEADSET, android.os.Bundle.EMPTY)
+        }
+
         /** PLAY-001 / AUTH-005. Preserve the profile and permission that authorized an external start. */
         suspend fun open(
             bookId: LibraryItemId,

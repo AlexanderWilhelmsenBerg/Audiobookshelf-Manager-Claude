@@ -19,6 +19,12 @@ internal class CompanionPlaybackIdentity @Inject constructor(
 ) : PairedPlaybackIdentity {
     override val isCompanion: Boolean get() = BuildConfig.BOOKWAVE_COMPANION
 
+    override val companionPlaying get() = if (isCompanion) null else host.get().companionPlaying
+
+    override fun reportCarPlaying(playing: Boolean) {
+        if (isCompanion) client.get().reportCarPlaying(playing)
+    }
+
     override fun peer(): PairedPlaybackPeer? {
         val link = if (isCompanion) {
             client.get().playbackLink()

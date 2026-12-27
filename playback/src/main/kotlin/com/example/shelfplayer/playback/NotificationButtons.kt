@@ -96,6 +96,7 @@ internal object NotificationButtons {
      * cannot open one. The ambiguity a cycle costs is bounded here in a way the old whole-list cycle's was
      * not — every stop is something the listener is wearing, and the button's own name says which.
      */
+    const val ACTION_PLAY_IN_HEADSET = "bookwave.playback.play_in_headset.v1"
     const val ACTION_CYCLE_HEADSET_OUTPUT = "com.example.shelfplayer.playback.CYCLE_HEADSET_OUTPUT"
 
     /**

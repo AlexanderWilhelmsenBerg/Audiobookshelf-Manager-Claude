@@ -57,6 +57,35 @@ class ManualPlaybackFocusTest {
     }
 
     @Test
+    fun `paired resume reuses the granted request and automatic Play yields to an outside focus owner`() {
+        val audio = RuntimeEnvironment.getApplication().getSystemService(AudioManager::class.java)
+        val platform = shadowOf(audio)
+        val focus = ManualPlaybackFocus(
+            audio,
+            object : Logger {
+                override fun log(event: LogEvent) = Unit
+            },
+        )
+        assertTrue(focus.playAlongsideCompanion(explicit = true))
+        val request = platform.lastAudioFocusRequest.audioFocusRequest
+        assertTrue(focus.playAlongsideCompanion(explicit = true))
+        assertSame(request, platform.lastAudioFocusRequest.audioFocusRequest)
+        assertNull(platform.lastAbandonedAudioFocusRequest)
+
+        val callback = ReflectionHelpers.callInstanceMethod<AudioManager.OnAudioFocusChangeListener>(
+            request,
+            "getOnAudioFocusChangeListener",
+        )
+        callback.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertFalse(focus.playAlongsideCompanion(explicit = false))
+        assertSame(request, platform.lastAudioFocusRequest.audioFocusRequest)
+        callback.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue(focus.playAlongsideCompanion(explicit = false))
+        assertSame(request, platform.lastAudioFocusRequest.audioFocusRequest)
+        focus.release()
+    }
+
+    @Test
     fun `Android denial does not enable a start or authorize later automatic Play`() {
         val audio = RuntimeEnvironment.getApplication().getSystemService(AudioManager::class.java)
         val platform = shadowOf(audio)

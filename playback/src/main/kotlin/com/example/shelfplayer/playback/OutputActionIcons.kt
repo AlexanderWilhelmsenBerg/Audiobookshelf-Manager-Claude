@@ -22,6 +22,10 @@ internal object OutputActionIcons {
     fun car(state: OutputButtons): Int = if (state.onCar) R.drawable.ic_car_output_active else R.drawable.ic_car_output
 
     /** Lit when the book is coming out of a headset, held or chosen. */
-    fun headset(state: OutputButtons): Int =
-        if (state.onHeadset) R.drawable.ic_headset_output_active else R.drawable.ic_headset_output
+    fun headset(state: OutputButtons): Int = when {
+        state.companionPlaying && state.onHeadset -> R.drawable.ic_headset_output_play_active
+        state.companionPlaying -> R.drawable.ic_headset_output_play
+        state.onHeadset -> R.drawable.ic_headset_output_active
+        else -> R.drawable.ic_headset_output
+    }
 }

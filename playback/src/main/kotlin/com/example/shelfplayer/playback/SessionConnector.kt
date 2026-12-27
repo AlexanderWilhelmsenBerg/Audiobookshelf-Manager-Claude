@@ -34,7 +34,9 @@ class SessionConnector @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val logger: Logger,
     private val liveSession: LivePlaybackSession,
+    private val pairing: PairedPlaybackIdentity? = null,
 ) {
+    internal val companionPlaying get() = pairing?.companionPlaying
 
     /**
      * Bridges Media3's `ListenableFuture` to a suspending call.

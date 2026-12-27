@@ -18,9 +18,12 @@ internal class ManualPlaybackFocus(
     private val released: () -> Unit = {},
 ) {
     private var request: AudioFocusRequest? = null
+    private var hasFocus = false
     private var generation = 0L
 
     fun play(explicit: Boolean): Boolean = if (explicit) requestFocus() else request != null
+
+    fun playAlongsideCompanion(explicit: Boolean): Boolean = hasFocus || (explicit && requestFocus())
 
     fun requestFocus(): Boolean {
         val manager = audio ?: return false
@@ -36,6 +39,7 @@ internal class ManualPlaybackFocus(
             .setWillPauseWhenDucked(true)
             .setOnAudioFocusChangeListener({ change ->
                 if (generation == expectedGeneration && request != null) {
+                    hasFocus = change == AudioManager.AUDIOFOCUS_GAIN
                     logger.info(
                         LogCategory.Playback,
                         "Manual audio focus changed",
@@ -48,7 +52,10 @@ internal class ManualPlaybackFocus(
             .build()
         request = next
         val result = manager.requestAudioFocus(next)
-        if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return true
+        if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            hasFocus = true
+            return true
+        }
         release()
         logger.info(LogCategory.Playback, "Manual audio focus request declined", LogField.Public("result", result))
         return false
@@ -56,6 +63,7 @@ internal class ManualPlaybackFocus(
 
     fun release() {
         generation += 1
+        hasFocus = false
         val retired = request ?: return
         request = null
         released()

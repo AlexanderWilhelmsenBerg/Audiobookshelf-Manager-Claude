@@ -20,6 +20,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowAudioManager
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.startCoroutine
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertSame
@@ -31,6 +35,45 @@ import kotlin.test.assertTrue
 @Config(sdk = [34])
 @LooperMode(LooperMode.Mode.PAUSED)
 class PlaybackFocusMedia3Test {
+    @Test
+    fun `the car can abandon Media3 focus before acknowledging without pausing its track`() {
+        Fixture().use { f ->
+            f.start()
+            val initialRequest = f.audio.lastAudioFocusRequest
+            val carRequest = initialRequest.audioFocusRequest
+            val acknowledgement = AtomicReference<Result<Boolean>>()
+            val relinquish: suspend () -> Boolean = { releaseMedia3FocusForHeadset(f.player) }
+            relinquish.startCoroutine(object : Continuation<Boolean> {
+                override val context = EmptyCoroutineContext
+
+                override fun resumeWith(result: Result<Boolean>) {
+                    acknowledgement.set(result)
+                }
+            })
+            f.await { acknowledgement.get() != null }
+            assertTrue(requireNotNull(acknowledgement.get()).getOrThrow())
+            assertSame(carRequest, f.audio.lastAbandonedAudioFocusRequest)
+            assertTrue(f.player.playWhenReady)
+            assertTrue(f.player.isPlaying)
+
+            // The main process can disappear mid-chapter. Restore focus even though the car is still playing.
+            val service = PlaybackService()
+            var observingCalls = true
+            service.setPlaybackField("carPlayingWithoutFocus", true)
+            service.setPlaybackField("stopPairedCarCallObservation", { observingCalls = false })
+            service.playbackCall("applyTransportFocus", ExoPlayer::class.java, f.player)
+            assertFalse(observingCalls)
+            assertFalse(service.playbackField<Boolean>("carPlayingWithoutFocus"))
+            // Media3 can reuse its AudioFocusRequest. Observe the platform call and the subsequent loss.
+            f.await { f.audio.lastAudioFocusRequest !== initialRequest }
+            assertTrue(f.player.playWhenReady)
+            assertTrue(f.player.isPlaying)
+            f.focus(AudioManager.AUDIOFOCUS_LOSS)
+            f.await { !f.player.playWhenReady }
+            assertFalse(f.player.isPlaying)
+        }
+    }
+
     @Test
     fun `speech duck request is observed as suppression and gain resumes through Media3 alone`() {
         Fixture().use { f ->

@@ -317,6 +317,7 @@ private fun ShelfPlayerContent(
     val rewind by playerViewModel.rewind.collectAsStateWithLifecycle()
     // PRODUCT_SPEC PLAY-002 — the outputs the book can be sent to, for the chooser in the player's top bar.
     val audioOutputs by playerViewModel.outputs.collectAsStateWithLifecycle()
+    val headsetPlayAvailable by playerViewModel.headsetPlayAvailable.collectAsStateWithLifecycle()
     val selectedOutput by playerViewModel.selectedOutput.collectAsStateWithLifecycle()
     val outputPresentation by playerViewModel.outputPresentation.collectAsStateWithLifecycle()
     val outputIdentityCapability by playerViewModel.outputIdentityCapability.collectAsStateWithLifecycle()
@@ -488,6 +489,8 @@ private fun ShelfPlayerContent(
                     // callback that acts on it come from the one view model that owns the session.
                     outputs = OutputControls(
                         outputs = audioOutputs,
+                        headsetPlayAvailable = headsetPlayAvailable,
+                        onPlayInHeadset = playerViewModel::onPlayInHeadset,
                         presentation = outputPresentation,
                         identityCapability = outputIdentityCapability,
                         onRefreshIdentityAccess = playerViewModel::refreshOutputIdentityAccess,

@@ -65,9 +65,9 @@ internal class PlaybackGovernor(private val source: Source, private val resumeEf
     }
 
     /** Called even for duplicate Pause; a raw player callback is not evidence of listener intent. */
-    fun transport(play: Boolean, player: ExoPlayer): Boolean {
+    fun transport(play: Boolean, player: ExoPlayer, explicitRoute: (() -> Boolean)? = null): Boolean {
         if (closed || source.player() !== player) return false
-        val route = source.prepareTransport(play, player)
+        val route = explicitRoute ?: source.prepareTransport(play, player)
         source.advanceCommand()
         val expected = source.authority()
         source.cancelRetry()

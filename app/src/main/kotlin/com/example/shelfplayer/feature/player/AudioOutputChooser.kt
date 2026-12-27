@@ -1,8 +1,10 @@
 package com.example.shelfplayer.feature.player
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.Check
@@ -22,7 +24,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -37,6 +41,7 @@ import com.example.shelfplayer.core.model.playback.DeviceKind
 import com.example.shelfplayer.core.model.playback.OutputDestination
 import com.example.shelfplayer.core.model.playback.OutputMeasurement
 import com.example.shelfplayer.core.model.playback.OutputTransferStatus
+import com.example.shelfplayer.playback.R as PlaybackR
 
 /**
  * PRODUCT_SPEC PLAY-002 — the output chooser on the player card.
@@ -65,7 +70,7 @@ internal fun AudioOutputAction(
 ) {
     var lockRefused by remember(expanded) { mutableStateOf(false) }
     Box(modifier = modifier) {
-        OutputChooserButton(selectedLabel = selectedOutputLabel(controls)) {
+        OutputChooserButton(controls) {
             onExpandedChange(true)
         }
         DropdownMenu(
@@ -85,12 +90,24 @@ internal fun AudioOutputAction(
 }
 
 @Composable
-private fun OutputChooserButton(selectedLabel: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick) {
-        Icon(
-            imageVector = Icons.Filled.BluetoothAudio,
-            contentDescription = stringResource(R.string.player_output_current, selectedLabel),
-        )
+private fun OutputChooserButton(controls: OutputControls, onOpen: () -> Unit) {
+    Row {
+        if (controls.headsetPlayAvailable) {
+            IconButton(onClick = controls.onPlayInHeadset) {
+                Icon(
+                    painter = painterResource(PlaybackR.drawable.ic_headset_output_play),
+                    contentDescription = stringResource(PlaybackR.string.player_headset_play),
+                    tint = Color.Unspecified,
+                )
+            }
+        }
+        IconButton(onClick = onOpen) {
+            Icon(
+                imageVector = if (controls.headsetPlayAvailable) Icons.Filled.ArrowDropDown else Icons.Filled.Headset,
+                contentDescription = stringResource(R.string.player_output_current, selectedOutputLabel(controls)),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

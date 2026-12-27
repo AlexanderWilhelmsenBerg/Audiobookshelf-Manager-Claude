@@ -26,18 +26,30 @@ installations without an updater need the signed APK installed over them once.
    link check, verify that Companion stops, its previously cached Android Auto books are unavailable, and the
    phone shows setup. Repeat by removing or signing out the linked profile in BookWave.
 
-### Headset Pause while Companion plays in the car
+### Headset playback while Companion plays in the car
 
-With the car parked, enable headset-button routing in both apps. Connect one identifiable headset.
-Start BookWave on the headset and Companion on projected Android Auto. Press Pause on the headset.
-The main book should stop at its position while the car keeps playing. Resume BookWave from the
-phone. Press Pause on the dashboard and check that the headset keeps playing.
+PLAY-001, PLAY-002 and ROUTE-001. Use matching builds with an approved link. Enable headset-button
+routing in both apps. While parked, connect one identifiable headset and leave a book paused in
+BookWave. Choose a different book in Companion on projected Android Auto.
 
-Repeat with the headset already paused. A forwarded toggle must never start playback. Unlink the
-installation and verify that it can no longer pause the host. A direct dashboard action stays in
-Companion. Android may use the same dispatcher for a steering-wheel key and a headset button.
-Check the physical controls separately. The automated tests cover the Media3 callbacks, command
-grant and route checks. They do not establish which session a specific car or headset will address.
+1. Start Companion on the car. Open the main player. The headset should turn green with a Play
+   triangle. The triangle also identifies the action if a media host applies its own tint. Opening
+   the main player must leave Companion playing. The arrow beside the headset opens the output picker.
+2. Tap the green headset. Check that the main book resumes at its own position through the headset.
+   The car book should continue without a gap or a change of position. Check the phone speaker stays quiet.
+3. Press headset Pause, then Play. Repeat with a single-button toggle. Only the main book should
+   pause and resume. An explicit Pause on an already paused player must leave it paused. Try the
+   same controls with the phone locked. Android can send steering-wheel and headset keys through
+   the same dispatcher, so test a dashboard tap separately.
+4. Pause Companion from the dashboard. The main book should continue and the headset button should
+   return to the ordinary output picker. A cached green button must no longer start BookWave.
+5. Repeat with the headset disconnected during startup, an output lock on another route, and
+   multiple headsets without a selection. The app must never guess an endpoint or play over the
+   speaker. Try unlinking and closing each process. Check that the indication clears and the other
+   app can still pause normally. Confirm independent resume positions when both apps reopen.
+
+The automated tests cover the controls, restricted commands and focus transitions. Simultaneous
+audible playback, call handling, physical button delivery and vehicle rendering need device evidence.
 
 ### Trace a car playback start
 
