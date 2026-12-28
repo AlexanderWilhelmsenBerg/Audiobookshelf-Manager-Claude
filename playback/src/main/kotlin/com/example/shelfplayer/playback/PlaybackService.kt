@@ -1161,13 +1161,14 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun pausePairedCarForCall(current: ExoPlayer) {
+        val stillLinked = pairedPlayback?.carResumeAuthorization() ?: return
         if (!current.playWhenReady || !governor.invalidate(ResumeInvalidation.Pause)) return
         val authority = positionEffects.authority()
         val selection = currentExplicitSelectionSequence()
         pausedPairedCar = {
             val currentIntent =
                 authority == positionEffects.authority() && selection == currentExplicitSelectionSequence()
-            val routeAvailable = pairedCarSelected() && pairedPlayback?.carYielded == true
+            val routeAvailable = pairedCarSelected() && stillLinked()
             player === current && currentIntent && routeAvailable
         }
         focusPausedPlayer = current
@@ -1184,13 +1185,13 @@ class PlaybackService : MediaLibraryService() {
 
     private fun pairedMediaKey(controller: MediaSession.ControllerInfo, event: KeyEvent?): Boolean {
         val command = event?.let { pairedHeadsetKey(controller, it) } ?: return false
-        val pairing = pairedPlayback?.takeIf { pairedProjectionAvailable() } ?: return false
+        val pairing = pairedPlayback?.takeIf {
+            currentPlayerSettings.headsetButtonRouting && pairedProjectionAvailable()
+        } ?: return false
         val headset = audioOutputs.headsetTarget(acceptSelection = false)
         if (headset == null && !pairing.carYielded && !companionPlaying()) return false
         buttonRouting.clear()
-        if (headset != null && currentPlayerSettings.headsetButtonRouting) {
-            dispatchPairedKey(pairing, event, headset, command)
-        }
+        if (headset != null) dispatchPairedKey(pairing, event, headset, command)
         return true
     }
 

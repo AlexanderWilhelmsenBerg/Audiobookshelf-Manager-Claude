@@ -47,6 +47,12 @@ BookWave. Choose a different book in Companion on projected Android Auto.
    multiple headsets without a selection. The app must never guess an endpoint or play over the
    speaker. Try unlinking and closing each process. Check that the indication clears and the other
    app can still pause normally. Confirm independent resume positions when both apps reopen.
+6. Turn off **Headset Play selects its output**. A headset key delivered to the active app should
+   follow that app's normal media controls and keep its selected output. Turn the setting back on
+   and confirm that headset Pause still targets BookWave while Companion plays in the car.
+7. While both books are playing, take a call. Repeat after unlinking BookWave during the call
+   and after disconnecting and reconnecting the main app. Companion must stay paused when the
+   original link is gone. Use dashboard Play to resume it explicitly.
 
 The automated tests cover the controls, restricted commands and focus transitions. Simultaneous
 audible playback, call handling, physical button delivery and vehicle rendering need device evidence.

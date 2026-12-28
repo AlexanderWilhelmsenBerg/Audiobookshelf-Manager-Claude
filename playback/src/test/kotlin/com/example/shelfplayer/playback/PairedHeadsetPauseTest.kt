@@ -8,6 +8,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
+import com.example.shelfplayer.core.model.playback.PlaybackSettings
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runCurrent
@@ -114,23 +115,8 @@ class PairedHeadsetPauseTest {
     fun `Companion consumes the headset key before Media3 can pause the car but leaves dashboard pause alone`() =
         runTest {
             PlaybackServiceCommandContinuityFixture(this, AudioDeviceInfo.TYPE_WIRED_HEADSET).use { fixture ->
-                fixture.configurePostConnectRace()
+                configurePairedCar(fixture)
                 val service = fixture.service
-                service.pairedPlaybackIdentity = object : PairedPlaybackIdentity {
-                    override val isCompanion = true
-                    override fun peer() = PairedPlaybackPeer("org.homebord.bookwave.debug", "fixture")
-                }
-                service.peerSessionConnector = SessionConnector(
-                    RuntimeEnvironment.getApplication(),
-                    service.logger,
-                    LivePlaybackSession(),
-                )
-                val projected = AndroidAutoProjectionMonitor.State.Projection
-                service.carConnections.onConnected()
-                service.carLifecycle.onProjectionReported(projected)
-                service.carLifecycle.onProjectionBoundary(AndroidAutoProjectionMonitor.Update(null, projected))
-                fixture.returnHeadset()
-                fixture.selectCar()
                 runCurrent()
                 val pause = Intent(Intent.ACTION_MEDIA_BUTTON)
                     .putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE))
@@ -150,6 +136,64 @@ class PairedHeadsetPauseTest {
                 }
             }
         }
+
+    @Test
+    fun `disabled headset routing leaves paired keys to the current Media3 session`() = runTest {
+        PlaybackServiceCommandContinuityFixture(this, AudioDeviceInfo.TYPE_WIRED_HEADSET).use { fixture ->
+            configurePairedCar(fixture)
+            runCurrent()
+            val settings = PlaybackSettings(headsetButtonRouting = false)
+            fixture.service.setPlaybackField("currentPlayerSettings", settings)
+            (fixture.service.playbackCall("getButtonRouting") as ServiceButtonRouting).settings(settings)
+            fixture.fromController("com.android.bluetooth") { session, caller ->
+                for (code in listOf(KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE)) {
+                    val intent = Intent(Intent.ACTION_MEDIA_BUTTON)
+                        .putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, code))
+                    assertFalse(fixture.libraryCallback().onMediaButtonEvent(session, caller, intent))
+                }
+            }
+            assertEquals(OutputIntentOwner.Destination.Car, fixture.explicitDestination())
+        }
+    }
+
+    @Test
+    fun `ending a call cannot resume Companion after the main installation is unlinked`() = runTest {
+        PlaybackServiceCommandContinuityFixture(this, AudioDeviceInfo.TYPE_WIRED_HEADSET).use { fixture ->
+            val main = PairedPlaybackPeer("org.homebord.bookwave.debug", "fixture")
+            var linked: PairedPlaybackPeer? = main
+            configurePairedCar(fixture) { linked }
+            runCurrent()
+            val pairing = fixture.service.playbackCall("getPairedPlayback") as PairedPlayback
+            pairing.authorizeCarLease(controller(main.packageName))
+            val resume = interruptCar(fixture)
+            assertTrue(resume())
+            linked = null
+            assertFalse(resume())
+        }
+    }
+
+    @Test
+    fun `a replacement main connection cannot inherit the old call resume`() = runTest {
+        PlaybackServiceCommandContinuityFixture(this, AudioDeviceInfo.TYPE_WIRED_HEADSET).use { fixture ->
+            configurePairedCar(fixture)
+            runCurrent()
+            val pairing = fixture.service.playbackCall("getPairedPlayback") as PairedPlayback
+            val main = controller("org.homebord.bookwave.debug")
+            pairing.authorizeCarLease(main)
+            val resume = interruptCar(fixture)
+            assertTrue(resume())
+            pairing.retireCarLease(main)
+            pairing.authorizeCarLease(controller(main.packageName))
+            assertFalse(resume())
+        }
+    }
+
+    private fun interruptCar(fixture: PlaybackServiceCommandContinuityFixture): () -> Boolean {
+        fixture.player.playWhenReady = true
+        fixture.service.playbackCall("pausePairedCarForCall", ExoPlayer::class.java, fixture.player)
+        assertFalse(fixture.player.playWhenReady)
+        return fixture.service.playbackField("pausedPairedCar")
+    }
 
     @Test
     fun `Companion grants a linked main player only focus handoff and no general playback commands`() = runTest {
@@ -230,6 +274,29 @@ class PairedHeadsetPauseTest {
             live.value = false
             assertEquals(NotificationButtons.ACTION_CYCLE_HEADSET_OUTPUT, action())
         }
+    }
+
+    private fun configurePairedCar(
+        fixture: PlaybackServiceCommandContinuityFixture,
+        currentPeer: () -> PairedPlaybackPeer? = { PairedPlaybackPeer("org.homebord.bookwave.debug", "fixture") },
+    ) {
+        fixture.configurePostConnectRace()
+        val service = fixture.service
+        service.pairedPlaybackIdentity = object : PairedPlaybackIdentity {
+            override val isCompanion = true
+            override fun peer() = currentPeer()
+        }
+        service.peerSessionConnector = SessionConnector(
+            RuntimeEnvironment.getApplication(),
+            service.logger,
+            LivePlaybackSession(),
+        )
+        val projected = AndroidAutoProjectionMonitor.State.Projection
+        service.carConnections.onConnected()
+        service.carLifecycle.onProjectionReported(projected)
+        service.carLifecycle.onProjectionBoundary(AndroidAutoProjectionMonitor.Update(null, projected))
+        fixture.returnHeadset()
+        fixture.selectCar()
     }
 
     private fun controller(pkg: String, verified: Boolean = true, installation: String = "fixture") =

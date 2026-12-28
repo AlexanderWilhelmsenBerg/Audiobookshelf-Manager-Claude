@@ -90,6 +90,12 @@ internal class PairedPlayback(private val identity: PairedPlaybackIdentity, priv
         carLease = controller
     }
 
+    /** A call may outlive the link or the controller that originally shared focus. */
+    fun carResumeAuthorization(): (() -> Boolean)? {
+        val original = carLease ?: return null
+        return { carLease === original && accepts(original) }
+    }
+
     fun retireCarLease(controller: MediaSession.ControllerInfo): Boolean {
         if (carLease != controller) return false
         carLease = null
