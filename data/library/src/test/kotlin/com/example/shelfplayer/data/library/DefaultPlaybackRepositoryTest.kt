@@ -71,36 +71,34 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/**
- * PRODUCT_SPEC PLAY-004 — the progress journal, against a real database.
- *
- * The two properties tested here are the ones product priority 2 depends on, and neither is visible by
- * reading the class: a journaled position is flagged unsynced so the next account sync cannot rewind
- * it, and a finished book cannot be un-finished by replaying its last minute.
- */
-@OptIn(ExperimentalCoroutinesApi::class)
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
-class DefaultPlaybackRepositoryTest {
+private const val SERVER = "fixture-server"
 
+/** PRODUCT_SPEC 6.5 — the account a switch moves *to*, which must not inherit the other's writes. */
+private val OTHER_PROFILE = ProfileId("other-profile")
+
+/** A book the fixture library actually holds, so the row has something to attach to. */
+private val BOOK = LibraryItemId("book-voyage-1")
+
+@OptIn(ExperimentalCoroutinesApi::class)
+internal open class PlaybackJournalFixture {
     @get:Rule
     val mediaFiles = TemporaryFolder()
 
-    private lateinit var database: ShelfPlayerDatabase
-    private lateinit var repository: DefaultPlaybackRepository
-    private lateinit var libraryRepository: DefaultLibraryRepository
-    private val sink = RecordingLogSink()
-    private val profileId = ProfileId("fixture-profile")
-    private val downloadManifest = MutableStateFlow<OfflineBook?>(null)
+    protected lateinit var database: ShelfPlayerDatabase
+    protected lateinit var repository: DefaultPlaybackRepository
+    protected lateinit var libraryRepository: DefaultLibraryRepository
+    protected val sink = RecordingLogSink()
+    protected val profileId = ProfileId("fixture-profile")
+    protected val downloadManifest = MutableStateFlow<OfflineBook?>(null)
 
     /** PRODUCT_SPEC 6.5 — mutable, so a test can switch the app to another account mid-journal. */
-    private val profiles = StubProfileRepository(profileId)
+    protected val profiles = StubProfileRepository(profileId)
 
     /** PRODUCT_SPEC DL-005 / 6.5 — records the halfway triggers a write produced, so absence is assertable. */
-    private val smartDownloads = mutableListOf<LibraryItemId>()
+    protected val smartDownloads = mutableListOf<LibraryItemId>()
 
     /** PRODUCT_SPEC SYNC-002 — the scripted half of the gateway, set up in [setUp]. */
-    private lateinit var serverProgress: ScriptedProgressGateway
+    protected lateinit var serverProgress: ScriptedProgressGateway
 
     @Before
     fun setUp() = runTest {
@@ -142,7 +140,7 @@ class DefaultPlaybackRepositoryTest {
         libraryRepository.refresh(profileId)
     }
 
-    private fun journalRepository(
+    protected fun journalRepository(
         profileDao: ProfileDao = database.profileDao(),
         activeProfiles: ProfileRepository = profiles,
     ) = DefaultPlaybackRepository(
@@ -178,7 +176,7 @@ class DefaultPlaybackRepositoryTest {
      * Parameterised since PRODUCT_SPEC 6.5: a test about a write landing on the wrong account needs a
      * second account for it to land on, and `recordPosition` reads the row to find the server key.
      */
-    private suspend fun seedProfile(id: ProfileId = profileId) {
+    protected suspend fun seedProfile(id: ProfileId = profileId) {
         database.profileDao().upsertServer(
             ServerEntity(
                 serverId = SERVER,
@@ -214,8 +212,34 @@ class DefaultPlaybackRepositoryTest {
     @After
     fun tearDown() = database.close()
 
+    protected fun openedAtStart(owner: ProfileId, bookId: LibraryItemId): AppResult<PlaybackSession> =
+        AppResult.Success(
+            PlaybackSession(
+                id = "race-reproduction-session",
+                profileId = owner,
+                bookId = bookId,
+                title = "Test audiobook",
+                author = null,
+                coverUrl = null,
+                startAt = Duration.ZERO,
+                duration = 2.hours,
+                tracks = emptyList(),
+                chapters = emptyList(),
+            ),
+        )
+
+    protected suspend fun storedProgress(): MediaProgressEntity =
+        requireNotNull(database.progressDao().findProgress(profileId.value, EntityKey.of(SERVER, BOOK.value))) {
+            "no progress row was written"
+        }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+internal class PlaybackRestartTest : PlaybackJournalFixture() {
     @Test
-    fun reviewSupersededReplay() = runTest {
+    fun `a cancelled replay lookup leaves the finished book and server untouched`() = runTest {
         repository.recordPosition(BOOK, position = 2.hours, duration = 2.hours, owner = profileId)
         val before = storedProgress()
         assertTrue(before.isFinished)
@@ -232,73 +256,6 @@ class DefaultPlaybackRepositoryTest {
 
         assertEquals(before, storedProgress())
         assertTrue(serverProgress.finishWrites.isEmpty())
-    }
-
-    @Test
-    fun `a delayed journal tick cannot overwrite a later backwards seek`() = runTest {
-        val releaseTick = CompletableDeferred<Unit>()
-        var reads = 0
-        val profileDao = database.profileDao()
-        val delayed = journalRepository(
-            object : ProfileDao by profileDao {
-                override suspend fun findProfile(profileId: String): ProfileEntity? {
-                    if (++reads == 1) releaseTick.await()
-                    return profileDao.findProfile(profileId)
-                }
-            },
-        )
-        val tick = async(start = CoroutineStart.UNDISPATCHED) {
-            delayed.recordPosition(BOOK, 40.minutes, 2.hours, owner = profileId)
-        }
-        val seek = async(start = CoroutineStart.UNDISPATCHED) {
-            delayed.recordPosition(BOOK, 3.minutes, 2.hours, owner = profileId)
-        }
-        // If the second write overtook the first, finish it before resuming the delayed tick.
-        if (reads == 2) seek.await()
-        releaseTick.complete(Unit)
-        assertIs<AppResult.Success<Unit>>(tick.await())
-        assertIs<AppResult.Success<Unit>>(seek.await())
-        val saved = storedProgress()
-        assertEquals(3.minutes.inWholeMilliseconds, saved.positionMillis)
-        assertTrue(saved.hasUnsyncedChanges)
-    }
-
-    @Test
-    fun `a journaled position is stored against the profile that was listening`() = runTest {
-        repository.recordPosition(BOOK, position = 3.minutes, duration = 2.hours)
-
-        val stored = storedProgress()
-        assertEquals(180_000L, stored.positionMillis)
-        assertEquals(2.hours.inWholeMilliseconds, stored.durationMillis)
-        assertEquals(profileId.value, stored.profileId)
-    }
-
-    /**
-     * The flag that stops the server rewinding a book being listened to right now.
-     *
-     * `DefaultLibraryRepository.writeProgress` declines to overwrite an unsynced row. This is the write
-     * that sets the flag, and the second half of the test is the rule it buys: the account sync arrives
-     * carrying the server's older position and does not apply it.
-     */
-    @Test
-    fun `a journaled position is not overwritten by the server's older one`() = runTest {
-        repository.recordPosition(BOOK, position = 40.minutes, duration = 2.hours)
-        assertTrue(storedProgress().hasUnsyncedChanges)
-
-        libraryRepository.writeProgress(
-            profileId,
-            listOf(
-                AccountProgress(
-                    bookId = BOOK,
-                    position = 5.minutes,
-                    duration = 2.hours,
-                    isFinished = false,
-                    updatedAt = Instant.ofEpochMilli(Long.MAX_VALUE / 2),
-                ),
-            ),
-        )
-
-        assertEquals(40.minutes.inWholeMilliseconds, storedProgress().positionMillis)
     }
 
     /**
@@ -454,6 +411,85 @@ class DefaultPlaybackRepositoryTest {
         assertFalse(storedProgress().isFinished)
         assertEquals(listOf(false to 3.seconds), serverProgress.finishWrites)
     }
+}
+
+/**
+ * PRODUCT_SPEC PLAY-004 — the progress journal, against a real database.
+ *
+ * The two properties tested here are the ones product priority 2 depends on, and neither is visible by
+ * reading the class: a journaled position is flagged unsynced so the next account sync cannot rewind
+ * it, and a finished book cannot be un-finished by replaying its last minute.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+internal class DefaultPlaybackRepositoryTest : PlaybackJournalFixture() {
+    @Test
+    fun `a delayed journal tick cannot overwrite a later backwards seek`() = runTest {
+        val releaseTick = CompletableDeferred<Unit>()
+        var reads = 0
+        val profileDao = database.profileDao()
+        val delayed = journalRepository(
+            object : ProfileDao by profileDao {
+                override suspend fun findProfile(profileId: String): ProfileEntity? {
+                    if (++reads == 1) releaseTick.await()
+                    return profileDao.findProfile(profileId)
+                }
+            },
+        )
+        val tick = async(start = CoroutineStart.UNDISPATCHED) {
+            delayed.recordPosition(BOOK, 40.minutes, 2.hours, owner = profileId)
+        }
+        val seek = async(start = CoroutineStart.UNDISPATCHED) {
+            delayed.recordPosition(BOOK, 3.minutes, 2.hours, owner = profileId)
+        }
+        // If the second write overtook the first, finish it before resuming the delayed tick.
+        if (reads == 2) seek.await()
+        releaseTick.complete(Unit)
+        assertIs<AppResult.Success<Unit>>(tick.await())
+        assertIs<AppResult.Success<Unit>>(seek.await())
+        val saved = storedProgress()
+        assertEquals(3.minutes.inWholeMilliseconds, saved.positionMillis)
+        assertTrue(saved.hasUnsyncedChanges)
+    }
+
+    @Test
+    fun `a journaled position is stored against the profile that was listening`() = runTest {
+        repository.recordPosition(BOOK, position = 3.minutes, duration = 2.hours)
+
+        val stored = storedProgress()
+        assertEquals(180_000L, stored.positionMillis)
+        assertEquals(2.hours.inWholeMilliseconds, stored.durationMillis)
+        assertEquals(profileId.value, stored.profileId)
+    }
+
+    /**
+     * The flag that stops the server rewinding a book being listened to right now.
+     *
+     * `DefaultLibraryRepository.writeProgress` declines to overwrite an unsynced row. This is the write
+     * that sets the flag, and the second half of the test is the rule it buys: the account sync arrives
+     * carrying the server's older position and does not apply it.
+     */
+    @Test
+    fun `a journaled position is not overwritten by the server's older one`() = runTest {
+        repository.recordPosition(BOOK, position = 40.minutes, duration = 2.hours)
+        assertTrue(storedProgress().hasUnsyncedChanges)
+
+        libraryRepository.writeProgress(
+            profileId,
+            listOf(
+                AccountProgress(
+                    bookId = BOOK,
+                    position = 5.minutes,
+                    duration = 2.hours,
+                    isFinished = false,
+                    updatedAt = Instant.ofEpochMilli(Long.MAX_VALUE / 2),
+                ),
+            ),
+        )
+
+        assertEquals(40.minutes.inWholeMilliseconds, storedProgress().positionMillis)
+    }
 
     @Test
     fun `offline playback refuses a catalogue track missing from a completed manifest`() = runTest {
@@ -549,21 +585,6 @@ class DefaultPlaybackRepositoryTest {
         )
         return files.associate { it.index to it.uri }
     }
-
-    private fun openedAtStart(owner: ProfileId, bookId: LibraryItemId): AppResult<PlaybackSession> = AppResult.Success(
-        PlaybackSession(
-            id = "race-reproduction-session",
-            profileId = owner,
-            bookId = bookId,
-            title = "Test audiobook",
-            author = null,
-            coverUrl = null,
-            startAt = Duration.ZERO,
-            duration = 2.hours,
-            tracks = emptyList(),
-            chapters = emptyList(),
-        ),
-    )
 
     /**
      * A duration the player does not know yet must not erase the one the library stored.
@@ -1038,11 +1059,6 @@ class DefaultPlaybackRepositoryTest {
         )
     }
 
-    private suspend fun storedProgress(): MediaProgressEntity =
-        requireNotNull(database.progressDao().findProgress(profileId.value, EntityKey.of(SERVER, BOOK.value))) {
-            "no progress row was written"
-        }
-
     /* The active profile, without a database of profiles behind it. */
     // ------------------------------------------- PRODUCT_SPEC 6.5, whose row a write lands on
 
@@ -1112,14 +1128,6 @@ class DefaultPlaybackRepositoryTest {
     }
 
     private companion object {
-        const val SERVER = "fixture-server"
-
-        /** PRODUCT_SPEC 6.5 — the account a switch moves *to*, which must not inherit the other's writes. */
-        val OTHER_PROFILE = ProfileId("other-profile")
-
-        /** A book the fixture library actually holds, so the row has something to attach to. */
-        val BOOK = LibraryItemId("book-voyage-1")
-
         /** The position `demo-library.json` gives [BOOK]: the "before" a remote change lands on top of. */
         val FIXTURE_POSITION = 12_480.seconds
 
@@ -1147,7 +1155,7 @@ class DefaultPlaybackRepositoryTest {
  * [requests] exists because the defect being fixed was a cost, not a wrong answer — a version that
  * returned the right outcome after four round trips would pass every assertion above it.
  */
-private class ScriptedProgressGateway(private val delegate: AudiobookshelfGateway) :
+internal class ScriptedProgressGateway(private val delegate: AudiobookshelfGateway) :
     AudiobookshelfGateway by delegate,
     PlaybackApi by delegate.playback {
     var answer: AppResult<ServerProgress> = AppResult.Failure(AppError.Network(summary = "not scripted"))
@@ -1180,7 +1188,7 @@ private class ScriptedProgressGateway(private val delegate: AudiobookshelfGatewa
     }
 }
 
-private class StubProfileRepository(private var active: ProfileId?) : ProfileRepository {
+internal class StubProfileRepository(private var active: ProfileId?) : ProfileRepository {
     override fun observeProfiles(): Flow<List<Profile>> = flowOf(emptyList())
 
     override fun observeServers(): Flow<List<Server>> = flowOf(emptyList())

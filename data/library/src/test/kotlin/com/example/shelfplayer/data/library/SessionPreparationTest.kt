@@ -34,16 +34,12 @@ import kotlin.time.Duration.Companion.seconds
 @Config(sdk = [34])
 internal class SessionPreparationTest : SessionSyncRepositoryFixture() {
     @Test
-    fun `a live pause excludes its interval from a concurrent offline drain`() = runTest {
-        checkLiveDelivery(closing = false)
-    }
+    fun `a live pause excludes its interval from a concurrent offline drain`() = checkLiveDelivery(closing = false)
 
     @Test
-    fun `a shutdown close excludes its interval from a concurrent offline drain`() = runTest {
-        checkLiveDelivery(closing = true)
-    }
+    fun `a shutdown close excludes its interval from a concurrent offline drain`() = checkLiveDelivery(closing = true)
 
-    private suspend fun kotlinx.coroutines.test.TestScope.checkLiveDelivery(closing: Boolean) {
+    private fun checkLiveDelivery(closing: Boolean) = runTest {
         val id = openId()
         val progress = SessionProgress(40.minutes, 6.hours, 12.seconds)
         val delivering = CompletableDeferred<Unit>()
