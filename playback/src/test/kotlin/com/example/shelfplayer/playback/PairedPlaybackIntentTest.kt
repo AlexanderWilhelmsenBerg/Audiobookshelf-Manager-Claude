@@ -3,6 +3,7 @@ package com.example.shelfplayer.playback
 import android.content.Intent
 import android.media.AudioDeviceInfo
 import android.media.AudioTrack
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
@@ -309,8 +310,11 @@ class PairedPlaybackIntentTest {
         reportedIsPlaying = true
     }
 
-    private fun remoteSubmix(): AudioDeviceInfo =
+    private fun remoteSubmix(): AudioDeviceInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_REMOTE_SUBMIX).build()
+    } else {
+        error("The remote-mix fixture requires Android 12 or later")
+    }
 
     private fun PlaybackServiceCommandContinuityFixture.observeTrack(
         route: AudioDeviceInfo?,

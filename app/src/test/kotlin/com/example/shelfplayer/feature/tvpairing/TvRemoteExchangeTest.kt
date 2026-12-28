@@ -69,11 +69,11 @@ class TvRemoteExchangeTest {
         val sent = mutableListOf<TvPacket>()
         val pipe = TvPipe({ sent.add(it) }, {
             val packet = sent.last()
-            when (packet.op) {
-                TvOp.Begin -> packet.copy(op = TvOp.Idle, proof = randomTvId())
-                TvOp.Handoff -> packet.copy(op = TvOp.Ready)
-                TvOp.Position -> finalReply(packet)
-                else -> error("Unexpected phone command")
+            when (sent.size) {
+                1 -> packet.copy(op = TvOp.Idle, proof = randomTvId())
+                2 -> packet.copy(op = TvOp.Ready)
+                3 -> finalReply(packet)
+                else -> error("Unexpected extra phone command")
             }
         })
         val route = TvCommandRoute { true }
