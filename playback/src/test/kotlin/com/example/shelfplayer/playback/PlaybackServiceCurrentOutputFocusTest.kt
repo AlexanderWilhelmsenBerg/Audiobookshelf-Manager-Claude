@@ -11,6 +11,7 @@ import com.example.shelfplayer.core.model.playback.FocusBehaviour
 import com.example.shelfplayer.core.model.playback.PlaybackSettings
 import com.google.common.collect.ImmutableList
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -69,6 +70,10 @@ class PlaybackServiceCurrentOutputFocusTest {
 
     @Test
     fun audioRemainsPausedIfTheOriginalOutputCannotBeVerified() = checkPromptResume(monitoredRouteReturns = false)
+
+    @Test
+    fun listenerPauseWhileInterruptedDefeatsLateFocusGainOnTheSameHeadset() =
+        checkPromptResume(monitoredRouteReturns = true, pauseBeforeGain = true)
 
     @Test
     fun callEndRestoresTheVerifiedHeadsetWithoutTakingTheCarPlayersFocus() = runTest {
@@ -143,7 +148,7 @@ class PlaybackServiceCurrentOutputFocusTest {
         return car
     }
 
-    private fun checkPromptResume(monitoredRouteReturns: Boolean) = runTest {
+    private fun checkPromptResume(monitoredRouteReturns: Boolean, pauseBeforeGain: Boolean = false) = runTest {
         val service = Robolectric.buildService(PlaybackService::class.java).get()
         PlaybackServiceCommandContinuityFixture(this, service = service).use { f ->
             f.configureNoManualGuard()
@@ -179,6 +184,10 @@ class PlaybackServiceCurrentOutputFocusTest {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
             assertFalse(f.player.playWhenReady)
 
+            if (pauseBeforeGain) {
+                checkPausedAtGain(f, listener, native)
+                return@use
+            }
             listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
             assertTrue(f.player.playWhenReady)
             assertTrue(f.isRouteMuted())
@@ -199,6 +208,23 @@ class PlaybackServiceCurrentOutputFocusTest {
             assertFalse(f.isRouteMuted())
             assertEquals(12_000L, f.player.currentPosition)
         }
+    }
+
+    private fun TestScope.checkPausedAtGain(
+        f: PlaybackServiceCommandContinuityFixture,
+        listener: AudioManager.OnAudioFocusChangeListener,
+        native: AudioTrackRouteQueryTest.QueryAudioTrack,
+    ) {
+        f.forwarding.handleSetPlayWhenReady(false).get()
+        listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        native.trackPlayState = AudioTrack.PLAYSTATE_PLAYING
+        f.service.audioOutputs.onActualTrackRouteChanged()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        runCurrent()
+        assertFalse(f.player.playWhenReady)
+        assertEquals(1, f.rawPlayCalls, "Only the original explicit Play may reach the player")
+        assertEquals(0, f.headsetPreferenceRequests)
+        assertEquals(12_000L, f.player.currentPosition)
     }
 
     private fun listener(request: AudioFocusRequest): AudioManager.OnAudioFocusChangeListener =
