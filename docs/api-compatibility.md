@@ -638,6 +638,13 @@ PLAY-005 keeps a local candidate in `Prepared` while playback checks the outgoin
 and the current request. The outbox excludes these rows from offline upload and pending counts.
 A rejected candidate must never become listening history. This adds no server fields or Room columns.
 
+PLAY-004 and PLAY-005 keep playback lookup separate from the existing progress update for
+a finished book. That update follows audible playback of an accepted restart. A newer phone
+request can withdraw a retry without interrupting a credential rotation already in progress.
+A live sync or close owns its listening interval while pending, so an overlapping
+`/api/session/local-all` upload must exclude that checkpoint. These changes use the existing
+contracts and add no server version claim.
+
 Both answer **`200` with an empty `text/plain` body**. No JSON, no echo of the accepted position, no
 session state.
 

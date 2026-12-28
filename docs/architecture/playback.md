@@ -81,11 +81,34 @@ discards its preparation. An accepted request publishes the new owner and retire
 session using its captured checkpoint. Cleanup of an interrupted preparation must leave
 legitimate open sessions recoverable, including sessions with zero listening time.
 
+Opening a session does not reset a completed book. For an online restart, the service
+binds the accepted request to the installed media item. The first audible position and
+the original start must both be within the first minute. The local journal orders that
+change with later seeks. A late server response cannot rewrite the journal.
+
+An outgoing offline checkpoint consumes listening time only once Room has saved it.
+A live checkpoint still belongs to the original session if a switch is rejected. While
+that session owes a live interval, the uploader skips its reserved row and can still
+send other books. Reservations are local to the running process. After process death
+the durable row is available to the next upload.
+
 Queue installation and the Room state change cannot be atomic across a process death.
 A kill after acceptance but before publication can leave a private preparation. The next
 process must exclude that candidate from upload. A later cleanup retires preparations older
 than the retention cutoff established at repository creation. The server close runs outside
 the caller after publication, and later sync work waits for that close.
+
+## Transferring or resuming interrupted playback
+
+A phone-to-TV transfer sends Pause to the live service even during a temporary interruption.
+It waits for the service and controller to agree under that Pause command before saving a
+checkpoint. A new phone selection revokes any earlier TV confirmation immediately, including
+while the new selection is still loading.
+
+When Companion holds the paired car session on Automatic, it must verify the playing
+projection again after a call. The existing route guard mutes the track, holds the position
+and checks for Android Auto output before restoring sound. Losing the pairing, timing out or
+measuring another output leaves the book paused. This never changes the listener's selection.
 
 ## Realtime is evidence, never a direct seek command
 

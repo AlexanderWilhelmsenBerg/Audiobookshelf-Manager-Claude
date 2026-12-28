@@ -116,8 +116,10 @@ the call. BookWave should stay paused in both cases.
 Repeat with Companion on Automatic. Check the first sound after the call as well as the
 eventual output. A brief switch to the phone speaker counts as a failure. Repeat after
 ending projection during the call and verify that Companion does not restart on the phone.
-The host tests cover authorization for the prior paired session. This device check covers
-actual focus transfer and the first audio path.
+Companion must stay on Automatic. Check the playback position after each attempt. Time
+spent verifying the car route while muted must not move the saved position. Host tests
+simulate a playing projected track, a speaker, missing output and a revoked pairing.
+The device check covers actual focus transfer and the first audio path.
 
 The permission-protected handshake serves the approved profile only and validates the caller's package and signer.
 Companion holds access tokens in memory. BookWave keeps the refresh token and owns token renewal. Each app keeps

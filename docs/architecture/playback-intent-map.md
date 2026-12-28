@@ -21,20 +21,39 @@ different observations.
 | Restart with no player, then use Play from a notification, headset or Auto | A resume holder is silent. Resolve an authorized, fresh position on valid Play. Refuse a stale owner, unavailable book or cancelled request. | `PlaybackService` → `PlaybackResumeEffects`. `IdleResumeWiringTest`, `ColdPlaybackResumptionFreshnessTest` (S17, S20) | Exercise each cold entry point with a locked, empty and playable profile. Stop while the open is suspended. |
 | Tap the green headset while Companion plays in the car | Verified projection can qualify on Automatic. Start the main book at its own position on the eligible headset. Keep the car book playing. The grey button or the arrow beside the green button opens the chooser without changing playback. | `PlayerViewModel.onPlayInHeadset` → `SystemAccess.playInHeadset` → `PlaybackService.playPairedHeadset`. `AudioOutputLockChooserScreenTest`, `PairedHeadsetPauseTest` | Remove the headset or revoke pairing mid-start. Verify no speaker fallback, no car interruption and no cross-book position write. |
 | Press headset Pause, Play or toggle during paired playback | With routing enabled, recognized headset commands target main. After PIN relock they may pause or resume the same loaded book only. Verified dashboard controls target Companion. An ambiguous toggle must leave the car playing. | `PairedPlayback`, `PairedHeadsetPause`. `PairedHeadsetKeyTest`, `PairedHeadsetPauseTest` | Repeat locked and unlocked. Check two different positions after reopening both apps. Repeat with routing disabled. |
-| Receive a call while both are playing | Both yield to the call. A book already paused stays paused. Revoking the link or a later listener Pause must defeat stale resume. | `PairedCarFocus`. `PairedCarFocusTest`, `PlaybackFocusMedia3Test` | Repeat call-end callbacks after unlink and reconnect. Check the audible output of each book. |
-| Transfer the phone book to a TV | The authorized TV opens its own session before requesting the phone checkpoint. Only a matching acknowledgement can retire that paused session once. Idle or a different saved TV book means keep the phone paused and check the TV. | `TvBookHandoff` or `TvRemoteClient` → `receiveFromPhone`, `releaseForTv`, `finishTvTransfer`. `TvPairingTransportProtocolTest`, `TvRemoteExchangeTest` | Exercise both transfer modes. Reject before Pause, drop the reply after Pause, then deliver a late acknowledgement after a phone seek or profile change. Verify queue and position on both sides. |
+| Receive a call while both are playing | Both yield to the call. A book already paused stays paused. Revoking the link or a later listener Pause must defeat stale resume. Automatic must verify the playing car track again while muted and stay paused if verification fails. | `PairedCarFocus`. `PairedCarFocusTest`, `PlaybackFocusMedia3Test` | Repeat call-end callbacks after unlink and reconnect. Check the audible output of each book. |
+| Transfer the phone book to a TV | The authorized TV opens its own session before requesting the phone checkpoint. The service must cancel any pending automatic resume, even during an interruption. Only a matching acknowledgement can retire the paused session once, and a new phone tap revokes it. Idle or a different saved TV book means keep the phone paused and check the TV. | `TvBookHandoff` or `TvRemoteClient` → `receiveFromPhone`, `releaseForTv`, `finishTvTransfer`. `TvPairingTransportProtocolTest`, `TvRemoteExchangeTest` | Exercise both transfer modes. Reject before Pause, drop the reply after Pause, then deliver a late acknowledgement after a phone seek or profile change. Verify queue and position on both sides. |
 
 ## Which request can change books?
 
 The phone controller is shared across the shelf and details screens. A new request supersedes
 the old lookup, including when the new book fails. The controller checks the request again
 before installing a prepared queue. Pause, Resume, Retry or Stop on the loaded book also
-withdraw a pending phone request. A progress refresh must keep the pending book visible as
+withdraw a pending phone request. The service command at the time of the tap covers
+headset and notification controls, even before a screen attaches. A progress refresh must keep the pending book visible as
 loading without disabling Play on another title.
 
 Startup restoration and Android system requests have separate authorization paths. A delayed
 opt-in **Resume on open** overlapping a manual book selection remains a separate scenario
 to verify.
+
+### Checks for a superseded start
+
+Use two short books at recognizable positions and an account reserved for testing.
+
+- Finish one book, then open it from the beginning and immediately choose another.
+  If the replay never starts, the finished flag and position must survive a restart.
+  Let the replay become audible on a second attempt and verify the intentional restart.
+- Use a test server that delays a credential refresh. Choose another title while the first
+  lookup is renewing the session. Verify that only the second title can start and that
+  the account stays signed in. Keep tokens and account details out of diagnostics.
+- From a headset or notification, pause the playing book while a second book opens.
+  Repeat during local preparation. The player must stay paused in both cases without
+  an error about the withdrawn request.
+- Interrupt a replacement just before the offline checkpoint is saved. After reconnecting,
+  compare the listening interval with the elapsed playing time. Repeat online with a
+  pending upload between requests. A rejected switch must neither erase nor double count
+  that interval.
 
 ## What can change the output or saved position?
 

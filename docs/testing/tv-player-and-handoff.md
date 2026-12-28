@@ -71,6 +71,13 @@ A one-time transfer does not provide those features.
 
 ## Device acceptance
 
+- Test both QR and saved transfers while audio focus is temporarily lost. Withhold the
+  TV reply, restore focus and confirm that the phone stays paused. Compare a normal
+  interruption without a transfer, which should still resume when eligible.
+- Start transferring A and hold the acknowledgement. Choose B on the phone. Release
+  the reply while B is still loading. The phone should start B without reporting an
+  error or clearing the new queue.
+
 - For a saved TV, verify both Playing and Paused on the transferred book confirm the handoff.
   Interrupt the transfer after the phone pauses. A missing reply, Idle or a different book must
   leave the phone queue paused at the checkpoint and prompt you to check the TV. Check that no
