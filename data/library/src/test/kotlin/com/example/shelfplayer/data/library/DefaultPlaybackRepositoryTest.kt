@@ -7,6 +7,7 @@ import com.example.shelfplayer.core.common.log.DefaultRedactor
 import com.example.shelfplayer.core.common.log.RedactingLogger
 import com.example.shelfplayer.core.common.log.RedactionPolicy
 import com.example.shelfplayer.core.database.ShelfPlayerDatabase
+import com.example.shelfplayer.core.database.dao.ProfileDao
 import com.example.shelfplayer.core.database.entity.AudioTrackEntity
 import com.example.shelfplayer.core.database.entity.EntityKey
 import com.example.shelfplayer.core.database.entity.MediaProgressEntity
@@ -117,32 +118,7 @@ class DefaultPlaybackRepositoryTest {
         )
         serverProgress = gateway
 
-        repository = DefaultPlaybackRepository(
-            profileRepository = profiles,
-            profileDao = database.profileDao(),
-            progressDao = database.progressDao(),
-            libraryDao = database.libraryDao(),
-            gateway = gateway,
-            downloads = DownloadSupport(
-                sessions = OfflineSessionBuilder(
-                    libraryDao = database.libraryDao(),
-                    progressDao = database.progressDao(),
-                    downloads = object : DownloadRepository by NoDownloads {
-                        override fun observe(serverId: ServerId, itemId: LibraryItemId): Flow<OfflineBook?> =
-                            downloadManifest
-                    },
-                    locations = InternalDownloadLocations,
-                ),
-                // PRODUCT_SPEC DL-005 — recorded rather than performed. These cases are about the journal,
-                // and a trigger that fetched a book would make every one of them depend on a catalogue; but
-                // 6.5 needs to assert that a write for a departed account produces *no* trigger, and
-                // `SmartDownload.Disabled` cannot tell "not called" from "called and did nothing".
-                smartDownload = SmartDownload { bookId, _, _, _ -> smartDownloads += bookId },
-            ),
-            clock = TestAppClock(),
-            logger = logger,
-            ioDispatcher = dispatcher,
-        )
+        repository = journalRepository(database.profileDao())
         libraryRepository = DefaultLibraryRepository(
             libraryDao = database.libraryDao(),
             profileDao = database.profileDao(),
@@ -163,6 +139,33 @@ class DefaultPlaybackRepositoryTest {
         seedProfile()
         libraryRepository.refresh(profileId)
     }
+
+    private fun journalRepository(profileDao: ProfileDao) = DefaultPlaybackRepository(
+            profileRepository = profiles,
+            profileDao = profileDao,
+            progressDao = database.progressDao(),
+            libraryDao = database.libraryDao(),
+            gateway = serverProgress,
+            downloads = DownloadSupport(
+                sessions = OfflineSessionBuilder(
+                    libraryDao = database.libraryDao(),
+                    progressDao = database.progressDao(),
+                    downloads = object : DownloadRepository by NoDownloads {
+                        override fun observe(serverId: ServerId, itemId: LibraryItemId): Flow<OfflineBook?> =
+                            downloadManifest
+                    },
+                    locations = InternalDownloadLocations,
+                ),
+                // PRODUCT_SPEC DL-005 — recorded rather than performed. These cases are about the journal,
+                // and a trigger that fetched a book would make every one of them depend on a catalogue; but
+                // 6.5 needs to assert that a write for a departed account produces *no* trigger, and
+                // `SmartDownload.Disabled` cannot tell "not called" from "called and did nothing".
+                smartDownload = SmartDownload { bookId, _, _, _ -> smartDownloads += bookId },
+            ),
+            clock = TestAppClock(),
+            logger = RedactingLogger(sink, DefaultRedactor(RedactionPolicy.Default)),
+            ioDispatcher = UnconfinedTestDispatcher(),
+        )
 
     /**
      * A profile row, and the server it belongs to.
@@ -205,6 +208,35 @@ class DefaultPlaybackRepositoryTest {
 
     @After
     fun tearDown() = database.close()
+
+    @Test
+    fun `a delayed journal tick cannot overwrite a later backwards seek`() = runTest {
+        val releaseTick = CompletableDeferred<Unit>()
+        var reads = 0
+        val profileDao = database.profileDao()
+        val delayed = journalRepository(
+            object : ProfileDao by profileDao {
+                override suspend fun findProfile(profileId: String): ProfileEntity? {
+                    if (++reads == 1) releaseTick.await()
+                    return profileDao.findProfile(profileId)
+                }
+            },
+        )
+        val tick = async(start = CoroutineStart.UNDISPATCHED) {
+            delayed.recordPosition(BOOK, 40.minutes, 2.hours, owner = profileId)
+        }
+        val seek = async(start = CoroutineStart.UNDISPATCHED) {
+            delayed.recordPosition(BOOK, 3.minutes, 2.hours, owner = profileId)
+        }
+        // If the second write overtook the first, finish it before resuming the delayed tick.
+        if (reads == 2) seek.await()
+        releaseTick.complete(Unit)
+        assertIs<AppResult.Success<Unit>>(tick.await())
+        assertIs<AppResult.Success<Unit>>(seek.await())
+        val saved = storedProgress()
+        assertEquals(3.minutes.inWholeMilliseconds, saved.positionMillis)
+        assertTrue(saved.hasUnsyncedChanges)
+    }
 
     @Test
     fun `a journaled position is stored against the profile that was listening`() = runTest {

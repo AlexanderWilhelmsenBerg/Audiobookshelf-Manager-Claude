@@ -10,6 +10,7 @@ import com.example.shelfplayer.core.common.log.RedactionPolicy
 import com.example.shelfplayer.core.common.time.ServerClock
 import com.example.shelfplayer.core.database.RoomDatabaseTransactionRunner
 import com.example.shelfplayer.core.database.ShelfPlayerDatabase
+import com.example.shelfplayer.core.database.dao.SessionOutboxDao
 import com.example.shelfplayer.core.database.entity.BookEntity
 import com.example.shelfplayer.core.database.entity.EntityKey
 import com.example.shelfplayer.core.database.entity.LibraryEntity
@@ -81,10 +82,17 @@ internal open class SessionSyncRepositoryFixture {
             ),
             logger = logger,
         )
-        repository = DefaultSessionSyncRepository(
+        repository = newRepository()
+        seedProfile()
+        settings.setActiveProfile(profileId)
+    }
+
+    protected fun newRepository(outbox: SessionOutboxDao = database.sessionOutboxDao()): DefaultSessionSyncRepository {
+        val logger = RedactingLogger(sink, DefaultRedactor(RedactionPolicy.Default))
+        return DefaultSessionSyncRepository(
             settings = settings,
             profileDao = database.profileDao(),
-            outbox = database.sessionOutboxDao(),
+            outbox = outbox,
             progressDao = database.progressDao(),
             transaction = RoomDatabaseTransactionRunner(database),
             requests = SessionSyncRequests(gateway, auth),
@@ -93,8 +101,6 @@ internal open class SessionSyncRepositoryFixture {
             logger = logger,
             ioDispatcher = UnconfinedTestDispatcher(),
         )
-        seedProfile()
-        settings.setActiveProfile(profileId)
     }
 
     @After

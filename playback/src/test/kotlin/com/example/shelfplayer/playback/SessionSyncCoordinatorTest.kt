@@ -7,6 +7,7 @@ import androidx.media3.common.Player
 import com.example.shelfplayer.core.common.log.LogEvent
 import com.example.shelfplayer.core.common.log.Logger
 import com.example.shelfplayer.core.common.time.AppClock
+import com.example.shelfplayer.core.model.AppError
 import com.example.shelfplayer.core.model.AppResult
 import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ProfileId
@@ -18,6 +19,7 @@ import com.example.shelfplayer.core.model.playback.SyncTrigger
 import com.example.shelfplayer.core.testing.TestAppClock
 import com.example.shelfplayer.domain.playback.ResumeBaseline
 import com.example.shelfplayer.domain.repository.SessionSyncRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -159,6 +161,61 @@ class SessionSyncCoordinatorTest {
         coordinator.sync(SyncTrigger.Paused)
         assertEquals("local-book-a", repository.lastSyncedSession)
         assertEquals(0, repository.closeCalls)
+        coordinator.detach()
+    }
+
+    @Test
+    fun `a failed newer book leaves the original owner live when superseding a delayed checkpoint`() = runTest {
+        val current = LibraryItemId("current")
+        val first = LibraryItemId("first")
+        val latest = LibraryItemId("latest")
+        val records = RecordingSessionSyncRepository()
+        val checkpoint = CompletableDeferred<SessionProgress>()
+        val release = CompletableDeferred<Unit>()
+        val repository = object : SessionSyncRepository by records {
+            override suspend fun openSession(session: PlaybackSession, startedAt: Instant): AppResult<String> =
+                if (session.bookId == latest) {
+                    AppResult.Failure(AppError.Network())
+                } else {
+                    records.openSession(session, startedAt)
+                }
+
+            override suspend fun closeSession(
+                sessionId: String,
+                progress: SessionProgress,
+                updatedAt: Instant,
+                trigger: SyncTrigger,
+            ): AppResult<SyncOutcome> {
+                checkpoint.complete(progress)
+                release.await()
+                return records.closeSession(sessionId, progress, updatedAt, trigger)
+            }
+        }
+        val coordinator = coordinator(repository)
+        var position = 42.minutes
+        coordinator.attach(playerFor(current)) { position }
+        val installed = mutableListOf<LibraryItemId>()
+        assertTrue(coordinator.acceptSession(session(current), { true }) { installed += current })
+        var selected = first
+        val opening = async(start = CoroutineStart.UNDISPATCHED) {
+            coordinator.acceptSession(session(first), { selected == first }) { installed += first }
+        }
+        val captured = checkpoint.await()
+        selected = latest
+        val replacement = async(start = CoroutineStart.UNDISPATCHED) {
+            coordinator.acceptSession(session(latest), { selected == latest }) { installed += latest }
+        }
+        release.complete(Unit)
+
+        assertEquals(42.minutes, captured.position)
+        assertFalse(opening.await())
+        assertFalse(replacement.await())
+        assertEquals(listOf(current), installed)
+        position = 39.minutes
+        assertTrue(coordinator.sync(SyncTrigger.Paused), "the audible book lost its sync owner")
+        assertEquals("local-current", records.lastSyncedSession)
+        assertEquals(position, records.lastSyncedProgress?.position)
+        assertEquals(0, records.closeCalls, "the audible session must still accept future checkpoints")
         coordinator.detach()
     }
 
@@ -541,6 +598,10 @@ class SessionSyncCoordinatorTest {
 
     private class RecordingSessionSyncRepository : SessionSyncRepository {
         var openCalls = 0
+        var lastSyncedSession: String? = null
+            private set
+        var lastSyncedProgress: SessionProgress? = null
+            private set
         var syncCalls: Int = 0
             private set
         var closeCalls: Int = 0
@@ -562,6 +623,8 @@ class SessionSyncCoordinatorTest {
             trigger: SyncTrigger,
         ): AppResult<SyncOutcome> {
             syncCalls += 1
+            lastSyncedSession = sessionId
+            lastSyncedProgress = progress
             return AppResult.Success(SyncOutcome.Accepted)
         }
 
