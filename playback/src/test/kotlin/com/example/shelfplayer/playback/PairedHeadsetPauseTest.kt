@@ -190,9 +190,9 @@ class PairedHeadsetPauseTest {
 
     private fun interruptCar(fixture: PlaybackServiceCommandContinuityFixture): () -> Boolean {
         fixture.player.playWhenReady = true
-        fixture.service.playbackCall("pausePairedCarForCall", ExoPlayer::class.java, fixture.player)
+        val resume = ReflectionHelpers.callInstanceMethod<() -> Boolean>(fixture.service, "pausePairedCarForCall")
         assertFalse(fixture.player.playWhenReady)
-        return fixture.service.playbackField("pausedPairedCar")
+        return resume
     }
 
     @Test

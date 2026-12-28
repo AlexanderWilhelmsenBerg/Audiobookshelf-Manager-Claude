@@ -310,9 +310,13 @@ class PlaybackService : MediaLibraryService() {
             null
         }
     }
-    private var carPlayingWithoutFocus = false
-    private var stopPairedCarCallObservation: (() -> Unit)? = null
-    private var pausedPairedCar: (() -> Boolean)? = null
+    private val pairedCarFocus = PairedCarFocus(
+        inCall = { focusOutputEvidence.isCall() },
+        pause = ::pausePairedCarForCall,
+        resume = { authorized ->
+            scope.launch { governor.resume(explicit = false, bypassFreshness = false, authorized) }
+        },
+    )
     private var appliedFocus = FocusBehaviour.Default
     private var focusPlayCommand: Long? = null
     private var focusPausedPlayer: ExoPlayer? = null
@@ -1108,7 +1112,7 @@ class PlaybackService : MediaLibraryService() {
         val explicit = focusPlayCommand == controllerCommandGeneration
         focusPlayCommand = null
         return when {
-            carPlayingWithoutFocus -> !focusOutputEvidence.isCall()
+            pairedCarFocus.active -> !focusOutputEvidence.isCall()
             pairedPlayback?.mainOwnsFocus == true -> manualFocus.playAlongsideCompanion(explicit)
             appliedFocus.manual -> manualFocus.play(explicit)
             else -> true
@@ -1121,13 +1125,9 @@ class PlaybackService : MediaLibraryService() {
     private suspend fun yieldCarFocus(controller: MediaSession.ControllerInfo, authorized: () -> Boolean): Boolean {
         val current = player ?: return false
         if (!isAudibleOnProjectedCar(current) || focusOutputEvidence.isCall()) return false
-        if (!carPlayingWithoutFocus) {
-            stopPairedCarCallObservation = focusOutputEvidence.observe(::checkPairedCarCall) ?: return false
-            carPlayingWithoutFocus = true
-            manualFocus.release()
-        }
+        if (!pairedCarFocus.begin(focusOutputEvidence::observe) { manualFocus.release() }) return false
         pairedPlayback?.authorizeCarLease(controller)
-        checkPairedCarCall()
+        pairedCarFocus.checkCall()
         var accepted = false
         try {
             accepted = releaseMedia3FocusForHeadset(current) && authorized() &&
@@ -1154,32 +1154,18 @@ class PlaybackService : MediaLibraryService() {
         pairedPlaybackIdentity.reportCarPlaying(playing)
     }
 
-    private fun checkPairedCarCall() {
-        val current = player ?: return
-        if (!carPlayingWithoutFocus || pairedPlayback?.carYielded != true) return
-        if (focusOutputEvidence.isCall()) pausePairedCarForCall(current) else resumePairedCarAfterCall()
-    }
-
-    private fun pausePairedCarForCall(current: ExoPlayer) {
-        val stillLinked = pairedPlayback?.carResumeAuthorization() ?: return
-        if (!current.playWhenReady || !governor.invalidate(ResumeInvalidation.Pause)) return
+    private fun pausePairedCarForCall(): (() -> Boolean)? {
+        val current = player ?: return null
+        val stillLinked = pairedPlayback?.carResumeAuthorization() ?: return null
+        if (!current.playWhenReady || !governor.invalidate(ResumeInvalidation.Pause)) return null
         val authority = positionEffects.authority()
         val selection = currentExplicitSelectionSequence()
-        pausedPairedCar = {
-            val currentIntent =
-                authority == positionEffects.authority() && selection == currentExplicitSelectionSequence()
-            val routeAvailable = pairedCarSelected() && stillLinked()
-            player === current && currentIntent && routeAvailable
-        }
         focusPausedPlayer = current
         current.pause()
-    }
-
-    private fun resumePairedCarAfterCall() {
-        val authorized = pausedPairedCar ?: return
-        pausedPairedCar = null
-        scope.launch {
-            governor.resume(explicit = false, bypassFreshness = false) { authorized() && !focusOutputEvidence.isCall() }
+        return {
+            val currentIntent =
+                authority == positionEffects.authority() && selection == currentExplicitSelectionSequence()
+            player === current && currentIntent && pairedCarSelected() && stillLinked()
         }
     }
 
@@ -1573,7 +1559,7 @@ class PlaybackService : MediaLibraryService() {
         governor.close()
         if (::pairedPlaybackIdentity.isInitialized) pairedPlaybackIdentity.reportCarPlaying(false)
         pairedPlayback?.close()
-        stopPairedCarCallObservation?.invoke()
+        pairedCarFocus.close()
         if (appliedFocus.manual) manualFocus.release()
         buttonRouting.close()
         routeObservationEffects.detach()
@@ -2536,14 +2522,9 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun applyTransportFocus(current: ExoPlayer) {
-        val restoreCarFocus = carPlayingWithoutFocus && pairedPlayback?.carYielded != true
+        val restoreCarFocus = pairedCarFocus.active && pairedPlayback?.carYielded != true
         if (current.playWhenReady && !restoreCarFocus) return
-        if (restoreCarFocus) {
-            carPlayingWithoutFocus = false
-            pausedPairedCar = null
-            stopPairedCarCallObservation?.invoke()
-            stopPairedCarCallObservation = null
-        }
+        if (restoreCarFocus) pairedCarFocus.close()
         val focus = effectiveFocus()
         if (appliedFocus == focus && !restoreCarFocus) return
         if (appliedFocus.manual) manualFocus.release()
@@ -2572,7 +2553,7 @@ class PlaybackService : MediaLibraryService() {
         }
         current.setAudioAttributes(
             playbackAudioAttributes(appliedFocus, test),
-            !appliedFocus.manual && !carPlayingWithoutFocus,
+            !appliedFocus.manual && !pairedCarFocus.active,
         )
     }
 

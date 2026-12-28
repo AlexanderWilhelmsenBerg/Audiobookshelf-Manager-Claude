@@ -59,11 +59,11 @@ class PlaybackFocusMedia3Test {
             // The main process can disappear mid-chapter. Restore focus even though the car is still playing.
             val service = PlaybackService()
             var observingCalls = true
-            service.setPlaybackField("carPlayingWithoutFocus", true)
-            service.setPlaybackField("stopPairedCarCallObservation", { observingCalls = false })
+            val focus = service.playbackField<PairedCarFocus>("pairedCarFocus")
+            assertTrue(focus.begin({ { observingCalls = false } }) {})
             service.playbackCall("applyTransportFocus", ExoPlayer::class.java, f.player)
             assertFalse(observingCalls)
-            assertFalse(service.playbackField<Boolean>("carPlayingWithoutFocus"))
+            assertFalse(focus.active)
             // Media3 can reuse its AudioFocusRequest. Observe the platform call and the subsequent loss.
             f.await { f.audio.lastAudioFocusRequest !== initialRequest }
             assertTrue(f.player.playWhenReady)

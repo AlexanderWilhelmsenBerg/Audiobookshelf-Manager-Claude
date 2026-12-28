@@ -54,8 +54,11 @@ BookWave. Choose a different book in Companion on projected Android Auto.
    and after disconnecting and reconnecting the main app. Companion must stay paused when the
    original link is gone. Use dashboard Play to resume it explicitly.
 
-The automated tests cover the controls, restricted commands and focus transitions. Simultaneous
-audible playback, call handling, physical button delivery and vehicle rendering need device evidence.
+`PairedCarFocusTest` covers failed registration, duplicate notifications, an already paused car and
+late callbacks after a reconnect. `PairedHeadsetPauseTest` checks controller permissions, disabled
+routing and revocation of call resume when the link changes. `PlaybackFocusMedia3Test` checks that
+Media3 takes focus back on disconnect. Simultaneous audible playback, call handling, physical button
+delivery and vehicle rendering still need device evidence.
 
 ### Trace a car playback start
 
