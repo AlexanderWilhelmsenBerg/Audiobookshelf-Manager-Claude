@@ -355,6 +355,9 @@ They may display a projection of durable BookWave state; they do not own:
 
 ## Testing contract
 
+Use the [playback intent and verification map](playback-intent-map.md) to trace an action to the
+correct installation, expected output, position owner and regression tests before refactoring.
+
 Playback correctness should be proven at the lowest level that can actually prove the claim:
 
 - **pure JVM/domain tests:** policy/state-machine decisions, ownership, generation/profile/book rejection;
