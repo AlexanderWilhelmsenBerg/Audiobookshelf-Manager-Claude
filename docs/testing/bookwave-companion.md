@@ -113,6 +113,12 @@ already playing. The BookWave decisions should show `Pause:Call` followed by one
 Repeat with a listener Pause on BookWave during the call and with the headset disconnected during
 the call. BookWave should stay paused in both cases.
 
+Repeat with Companion on Automatic. Check the first sound after the call as well as the
+eventual output. A brief switch to the phone speaker counts as a failure. Repeat after
+ending projection during the call and verify that Companion does not restart on the phone.
+The host tests cover authorization for the prior paired session. This device check covers
+actual focus transfer and the first audio path.
+
 The permission-protected handshake serves the approved profile only and validates the caller's package and signer.
 Companion holds access tokens in memory. BookWave keeps the refresh token and owns token renewal. Each app keeps
 its own database and playback state. The in-car layout and media-button dispatch require a vehicle or DHU test.

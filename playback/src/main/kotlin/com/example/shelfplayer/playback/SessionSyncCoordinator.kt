@@ -72,11 +72,7 @@ class SessionSyncCoordinator @Inject constructor(
     private val gate = Mutex()
 
     /** Given the player it reads positions from, as the sleep timer is. `null` on teardown. */
-    fun attach(
-        player: Player,
-        commandGeneration: () -> Long = { 0L },
-        effectivePosition: (Player) -> Duration,
-    ) {
+    fun attach(player: Player, commandGeneration: () -> Long = { 0L }, effectivePosition: (Player) -> Duration) {
         this.player = player
         this.commandGeneration = commandGeneration
         this.effectivePosition = effectivePosition

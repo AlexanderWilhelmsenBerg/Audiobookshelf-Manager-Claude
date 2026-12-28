@@ -81,6 +81,12 @@ discards its preparation. An accepted request publishes the new owner and retire
 session using its captured checkpoint. Cleanup of an interrupted preparation must leave
 legitimate open sessions recoverable, including sessions with zero listening time.
 
+Queue installation and the Room state change cannot be atomic across a process death.
+A kill after acceptance but before publication can leave a private preparation. The next
+process must exclude that candidate from upload. A later cleanup retires preparations older
+than the retention cutoff established at repository creation. The server close runs outside
+the caller after publication, and later sync work waits for that close.
+
 ## Realtime is evidence, never a direct seek command
 
 Realtime progress events may tell BookWave that another device moved or finished a book. They update evidence/state used by the resume policy and history, but the socket does not directly seek the player.

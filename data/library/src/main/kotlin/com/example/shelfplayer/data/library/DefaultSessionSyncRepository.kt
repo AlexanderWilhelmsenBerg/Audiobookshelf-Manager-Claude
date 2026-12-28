@@ -249,17 +249,14 @@ constructor(
         sendRecorded(row, progress, trigger, closing)
     }
 
-    private fun PlaybackSessionEntity.withProgress(
-        progress: SessionProgress,
-        updatedAt: Instant,
-        closing: Boolean,
-    ) = copy(
-        positionMillis = progress.position.inWholeMilliseconds.coerceAtLeast(0),
-        durationMillis = progress.duration.inWholeMilliseconds.takeIf { it > 0 } ?: durationMillis,
-        timeListenedMillis = listeningTimeForOutbox(progress.timeListened),
-        updatedAt = updatedAt.toEpochMilli(),
-        state = if (closing) SessionOutboxState.PENDING else SessionOutboxState.OPEN,
-    )
+    private fun PlaybackSessionEntity.withProgress(progress: SessionProgress, updatedAt: Instant, closing: Boolean) =
+        copy(
+            positionMillis = progress.position.inWholeMilliseconds.coerceAtLeast(0),
+            durationMillis = progress.duration.inWholeMilliseconds.takeIf { it > 0 } ?: durationMillis,
+            timeListenedMillis = listeningTimeForOutbox(progress.timeListened),
+            updatedAt = updatedAt.toEpochMilli(),
+            state = if (closing) SessionOutboxState.PENDING else SessionOutboxState.OPEN,
+        )
 
     private suspend fun sendRecorded(
         stored: PlaybackSessionEntity,

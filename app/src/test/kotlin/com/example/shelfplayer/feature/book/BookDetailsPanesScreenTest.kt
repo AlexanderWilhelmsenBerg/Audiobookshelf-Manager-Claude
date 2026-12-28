@@ -103,11 +103,7 @@ class BookDetailsPanesScreenTest {
     /** Where the synopsis heading starts, in dp from the left edge of the window. */
     private fun aboutHeadingLeftEdge(): Dp = composeRule.onNodeWithText(ABOUT).getUnclippedBoundsInRoot().left
 
-    private fun render(
-        fontScale: Float = 1f,
-        opening: LibraryItemId? = null,
-        onPlay: (LibraryItemId) -> Unit = {},
-    ) {
+    private fun render(fontScale: Float = 1f, opening: LibraryItemId? = null, onPlay: (LibraryItemId) -> Unit = {}) {
         composeRule.setContent {
             val density = Density(density = LocalDensity.current.density, fontScale = fontScale)
             CompositionLocalProvider(LocalDensity provides density) {
