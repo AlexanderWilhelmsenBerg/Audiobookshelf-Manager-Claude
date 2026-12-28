@@ -44,6 +44,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.absoluteValue
@@ -95,6 +96,10 @@ constructor(
     // ABS replaces the history values when the same UUID is uploaded again. Two drains must deliver
     // those snapshots in order, while local playback can keep recording new progress during upload.
     private val drainGate = Mutex()
+
+    // Reserve the durable row while its live delta is staged or in flight. Process death drops
+    // these transient reservations, so the next drain can recover the stored intervals.
+    private val liveCheckpoints = ConcurrentHashMap<String, Any>()
 
     // A drain can overlap a preparation. Never advance this cutoff during the repository lifetime.
     private val abandonedBefore = clock.now().minusMillis(RETENTION.inWholeMilliseconds).toEpochMilli()
@@ -172,20 +177,57 @@ constructor(
     ): AppResult<BookChangeClose> = withContext(ioDispatcher) {
         val stored = committedSession(sessionId) ?: return@withContext missingSession()
         val row = stored.withProgress(progress, updatedAt, closing = false)
-        outbox.upsert(row)
-        AppResult.Success(BookChangeClose { closeCheckpoint(row, progress) })
+        val reservation = row.remoteSessionId?.let { Any() }
+        record(row, reservation)
+        AppResult.Success(object : BookChangeClose {
+            override suspend fun send() = closeCheckpoint(row, progress, reservation)
+            override fun release() = releaseReservation(sessionId, reservation)
+        })
+    }
+
+    private suspend fun record(row: PlaybackSessionEntity, reservation: Any?) {
+        if (reservation == null) return outbox.upsert(row)
+        transaction {
+            outbox.upsert(row)
+            liveCheckpoints[row.sessionId] = reservation
+        }
     }
 
     /** Seal exactly this snapshot. A newer seek, an intervening drain or a duplicate close wins. */
     private suspend fun closeCheckpoint(
         row: PlaybackSessionEntity,
         progress: SessionProgress,
-    ): AppResult<SyncOutcome> = withContext(ioDispatcher) {
-        val claimed = transaction {
-            outbox.find(row.sessionId) == row && outbox.finishOpen(row.sessionId) == 1
+        reservation: Any?,
+    ): AppResult<SyncOutcome> = deliver(row, reservation) { delivery ->
+        withContext(ioDispatcher) {
+            val claimed = transaction {
+                val matches = liveCheckpoints[row.sessionId] === reservation &&
+                    outbox.find(row.sessionId) == row && outbox.finishOpen(row.sessionId) == 1
+                if (matches && delivery != null) liveCheckpoints[row.sessionId] = delivery
+                matches
+            }
+            if (!claimed) return@withContext AppResult.Success(SyncOutcome.Unacknowledged)
+            sendRecorded(row, progress, SyncTrigger.BookChanged, closing = true)
         }
-        if (!claimed) return@withContext AppResult.Success(SyncOutcome.Unacknowledged)
-        sendRecorded(row, progress, SyncTrigger.BookChanged, closing = true)
+    }
+
+    /** A stale close cannot expose a new live send to a drain. Failed delivery allows an offline retry. */
+    private suspend fun deliver(
+        row: PlaybackSessionEntity,
+        previous: Any?,
+        send: suspend (Any?) -> AppResult<SyncOutcome>,
+    ): AppResult<SyncOutcome> {
+        val delivery = row.remoteSessionId?.let { Any() }
+        return try {
+            send(delivery)
+        } finally {
+            releaseReservation(row.sessionId, delivery)
+            releaseReservation(row.sessionId, previous)
+        }
+    }
+
+    private fun releaseReservation(sessionId: String, reservation: Any?) {
+        if (reservation != null) liveCheckpoints.remove(sessionId, reservation)
     }
 
     private suspend fun committedSession(sessionId: String) =
@@ -245,8 +287,10 @@ constructor(
             return@withContext AppResult.Success(SyncOutcome.Accepted)
         }
         val row = stored.withProgress(progress, updatedAt, closing)
-        outbox.upsert(row)
-        sendRecorded(row, progress, trigger, closing)
+        deliver(row, liveCheckpoints[sessionId]) { delivery ->
+            record(row, delivery)
+            sendRecorded(row, progress, trigger, closing)
+        }
     }
 
     private fun PlaybackSessionEntity.withProgress(progress: SessionProgress, updatedAt: Instant, closing: Boolean) =
@@ -313,10 +357,13 @@ constructor(
     }
 
     private suspend fun drainProfile(profileId: ProfileId): AppResult<Int> {
-        // A session left `Open` by a process death is finalized before the drain rather than skipped. Nobody
-        // is coming back to it in this process, and leaving it open is how it would sit in the table forever.
-        outbox.closeOpen(profileId.value, SessionOutboxState.OPEN, SessionOutboxState.PENDING)
-        val queued = outbox.pending(profileId.value, BATCH_SIZE)
+        // Read ownership and the queue in the same transaction as each other. A concurrently
+        // staged row cannot appear between choosing the exclusion list and taking the snapshot.
+        val queued = transaction {
+            val reserved = liveCheckpoints.keys.toMutableList()
+            outbox.closeOpen(profileId.value, SessionOutboxState.OPEN, SessionOutboxState.PENDING, reserved)
+            outbox.pending(profileId.value, BATCH_SIZE, reserved)
+        }
         if (queued.isEmpty()) {
             compact()
             return AppResult.Success(0)
@@ -388,7 +435,8 @@ constructor(
         sent: PlaybackSessionEntity,
         completedAt: Instant,
     ): PlaybackSessionEntity? = outbox.find(sent.sessionId)?.takeIf { current ->
-        current.state != SessionOutboxState.SYNCED && current.positionMillis != sent.positionMillis &&
+        !liveCheckpoints.containsKey(sent.sessionId) &&
+            current.state != SessionOutboxState.SYNCED && current.positionMillis != sent.positionMillis &&
             current.updatedAt <= completedAt.toEpochMilli()
     }
 
@@ -397,6 +445,7 @@ constructor(
         result: OfflineSessionResult,
         syncedAt: Long,
     ): Boolean = transaction {
+        if (liveCheckpoints.containsKey(sent.sessionId)) return@transaction false
         val current = outbox.find(sent.sessionId) ?: return@transaction false
         // Compare the submitted snapshot rather than just clock time. A seek can move backwards,
         // and two local observations can have the same timestamp.

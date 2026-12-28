@@ -67,11 +67,16 @@ interface SessionOutboxDao {
         """
         SELECT * FROM playback_sessions
         WHERE profileId = :profileId AND state IN ('${SessionOutboxState.OPEN}', '${SessionOutboxState.PENDING}')
+            AND sessionId NOT IN (:reserved)
         ORDER BY updatedAt ASC
         LIMIT :limit
         """,
     )
-    suspend fun pending(profileId: String, limit: Int): List<PlaybackSessionEntity>
+    suspend fun pending(
+        profileId: String,
+        limit: Int,
+        reserved: List<String> = emptyList(),
+    ): List<PlaybackSessionEntity>
 
     /**
      * Marks a session the server accepted.
@@ -106,15 +111,20 @@ interface SessionOutboxDao {
     )
     suspend fun markAttempted(sessionIds: List<String>, errorCode: String?): Int
 
-    /** Closes a session left `Open` by a process death, so the drain can finalize it. */
+    /** Finalize interrupted sessions, preserving live checkpoints reserved by the current process. */
     @Query(
         """
         UPDATE playback_sessions
         SET state = :pendingState
-        WHERE profileId = :profileId AND state = :openState
+        WHERE profileId = :profileId AND state = :openState AND sessionId NOT IN (:reserved)
         """,
     )
-    suspend fun closeOpen(profileId: String, openState: String, pendingState: String): Int
+    suspend fun closeOpen(
+        profileId: String,
+        openState: String,
+        pendingState: String,
+        reserved: List<String> = emptyList(),
+    ): Int
 
     /**
      * PRODUCT_SPEC PLAY-005 — "synced outbox records are retained for seven days, then compacted".

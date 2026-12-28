@@ -123,4 +123,7 @@ interface SessionSyncRepository {
 /** Send a previously persisted close once the replacement owns playback. */
 fun interface BookChangeClose {
     suspend fun send(): AppResult<SyncOutcome>
+
+    /** Retire this reservation if its player can no longer send. The durable row remains queued. */
+    fun release() = Unit
 }

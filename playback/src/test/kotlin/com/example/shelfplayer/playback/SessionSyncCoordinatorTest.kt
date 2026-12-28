@@ -52,15 +52,95 @@ import kotlin.time.Duration.Companion.seconds
 class SessionSyncCoordinatorTest {
 
     @Test
-    fun reviewOfflineCancelledBeforeStorage() = runTest {
+    fun `retiring a rejected handoff without a player snapshot releases the held interval`() = runTest {
+        val current = LibraryItemId("current")
+        val records = RecordingSessionSyncRepository()
+        var accepted = true
+        var held = false
+        val repository = object : SessionSyncRepository by records {
+            override suspend fun checkpointForChange(
+                sessionId: String,
+                progress: SessionProgress,
+                updatedAt: Instant,
+            ): AppResult<BookChangeClose> {
+                assertEquals(12.seconds, progress.timeListened)
+                held = true
+                accepted = false
+                return AppResult.Success(object : BookChangeClose {
+                    override suspend fun send(): AppResult<SyncOutcome> = error("rejected switch closed the live session")
+                    override fun release() {
+                        held = false
+                    }
+                })
+            }
+        }
+        val clock = TestAppClock()
+        val coordinator = coordinator(repository, clock, PlaybackVolumeEffects(clock))
+        var position = 42.minutes
+        coordinator.attach(playerFor(current)) { position }
+        assertTrue(coordinator.acceptSession(session(current), { true }) {})
+        coordinator.onPlayingChanged(true)
+        clock.advanceBy(12.seconds)
+        assertFalse(coordinator.acceptSession(session(LibraryItemId("next")), { accepted }) {})
+        assertTrue(held)
+        position = Duration.ZERO
+        coordinator.onShutdown()
+        coordinator.detach()
+        runCurrent()
+
+        assertFalse(held, "the previous session has no owner left to send its checkpoint")
+        assertEquals(0, records.closeCalls)
+    }
+
+    @Test
+    fun `shutdown without a snapshot while a checkpoint commits releases its later reservation`() = runTest {
+        val current = LibraryItemId("current")
+        val records = RecordingSessionSyncRepository()
+        var position = 42.minutes
+        var released = false
+        lateinit var subject: SessionSyncCoordinator
+        subject = coordinator(object : SessionSyncRepository by records {
+            override suspend fun checkpointForChange(
+                sessionId: String,
+                progress: SessionProgress,
+                updatedAt: Instant,
+            ): AppResult<BookChangeClose> {
+                position = Duration.ZERO
+                subject.onShutdown()
+                subject.detach()
+                return AppResult.Success(object : BookChangeClose {
+                    override suspend fun send(): AppResult<SyncOutcome> = error("shutdown invalidated the switch")
+                    override fun release() {
+                        released = true
+                    }
+                })
+            }
+        })
+        subject.attach(playerFor(current)) { position }
+        assertTrue(subject.acceptSession(session(current), { true }) {})
+        assertFalse(subject.acceptSession(session(LibraryItemId("next")), { true }) {})
+        runCurrent()
+
+        assertTrue(released)
+        assertEquals(0, records.closeCalls)
+    }
+
+    @Test
+    fun `cancellation during an offline checkpoint records the interval exactly once`() = runTest {
         val current = LibraryItemId("current")
         val records = RecordingSessionSyncRepository()
         val reached = CompletableDeferred<SessionProgress>()
         val store = CompletableDeferred<Unit>()
+        var committed = Duration.ZERO
         val repository = object : SessionSyncRepository by records {
-            override suspend fun checkpointForChange(sessionId: String, progress: SessionProgress, updatedAt: Instant): AppResult<BookChangeClose> {
+            override suspend fun checkpointForChange(
+                sessionId: String,
+                progress: SessionProgress,
+                updatedAt: Instant,
+            ): AppResult<BookChangeClose> {
                 reached.complete(progress)
                 store.await()
+                committed += progress.timeListened
                 return records.checkpointForChange(sessionId, progress, updatedAt)
             }
         }
@@ -70,12 +150,43 @@ class SessionSyncCoordinatorTest {
         assertTrue(coordinator.acceptSession(session(current).copy(id = ""), { true }) {})
         coordinator.onPlayingChanged(true)
         clock.advanceBy(12.seconds)
-        val opening = async { coordinator.acceptSession(session(LibraryItemId("next")), { true }) {} }
+        val opening = async {
+            coordinator.acceptSession(session(LibraryItemId("next")), { true }) { error("cancelled book installed") }
+        }
         assertEquals(12.seconds, reached.await().timeListened)
-        opening.cancelAndJoin()
+        opening.cancel()
+        clock.advanceBy(3.seconds)
+        store.complete(Unit)
+        opening.join()
+        assertTrue(opening.isCancelled)
         assertTrue(coordinator.sync(SyncTrigger.Paused))
         coordinator.detach()
+        assertEquals(12.seconds, committed)
+        assertEquals(3.seconds, records.lastSyncedProgress?.timeListened)
+        assertEquals("local-current", records.lastSyncedSession)
+    }
+
+    @Test
+    fun `an offline checkpoint refused before commit leaves the interval for the next pause`() = runTest {
+        val current = LibraryItemId("current")
+        val records = RecordingSessionSyncRepository()
+        val repository = object : SessionSyncRepository by records {
+            override suspend fun checkpointForChange(
+                sessionId: String,
+                progress: SessionProgress,
+                updatedAt: Instant,
+            ): AppResult<BookChangeClose> = AppResult.Failure(AppError.Conflict(summary = "missing row"))
+        }
+        val clock = TestAppClock()
+        val coordinator = coordinator(repository, clock, PlaybackVolumeEffects(clock))
+        coordinator.attach(playerFor(current)) { 42.minutes }
+        assertTrue(coordinator.acceptSession(session(current).copy(id = ""), { true }) {})
+        coordinator.onPlayingChanged(true)
+        clock.advanceBy(12.seconds)
+        assertFalse(coordinator.acceptSession(session(LibraryItemId("next")), { true }) {})
+        assertTrue(coordinator.sync(SyncTrigger.Paused))
         assertEquals(12.seconds, records.lastSyncedProgress?.timeListened)
+        coordinator.detach()
     }
 
     @Test
@@ -293,7 +404,19 @@ class SessionSyncCoordinatorTest {
         val original = LibraryItemId("original")
         val next = LibraryItemId("next")
         val published = mutableListOf<String>()
+        var released = false
         val coordinator = coordinator(object : SessionSyncRepository by records {
+            override suspend fun checkpointForChange(
+                sessionId: String,
+                progress: SessionProgress,
+                updatedAt: Instant,
+            ): AppResult<BookChangeClose> = AppResult.Success(object : BookChangeClose {
+                override suspend fun send(): AppResult<SyncOutcome> = error("cancelled app must not close remotely")
+                override fun release() {
+                    released = true
+                }
+            })
+
             override suspend fun resolvePreparation(sessionId: String, installed: Boolean) {
                 delay(1)
                 if (installed) published += sessionId
@@ -309,6 +432,7 @@ class SessionSyncCoordinatorTest {
         advanceTimeBy(2)
         val pause = async(start = CoroutineStart.UNDISPATCHED) { coordinator.sync(SyncTrigger.Paused) }
         runCurrent()
+        assertTrue(released, "publication leaked the previous live reservation")
         assertTrue(pause.isCompleted, "publication leaked the gate")
         assertTrue(pause.await())
         assertEquals(listOf("local-next"), published)

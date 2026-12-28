@@ -147,26 +147,11 @@ class SessionSyncCoordinator @Inject constructor(
             if (!authorized()) return@withContext false
             val checkpoint = captureClose(SyncTrigger.BookChanged)
             if (checkpoint != null) {
-                val result = repository.checkpointForChange(
-                    checkpoint.active.sessionId,
-                    checkpoint.progress(),
-                    clock.now(),
-                )
-                when (result) {
-                    is AppResult.Failure -> {
-                        logger.debugFailure(
-                            "Could not save the outgoing position",
-                            SyncTrigger.BookChanged,
-                            error = result.error,
-                        )
-                        return@withContext false
-                    }
-
-                    is AppResult.Success -> close = result.value
-                }
+                close = stageCheckpoint(checkpoint) ?: return@withContext false
             }
             if (!authorized()) return@withContext false
             ensureActive()
+            if (close == null) previous?.retire()
             current = Active(next, session)
             listened.reset(clock.elapsed())
             installed = true
@@ -184,6 +169,24 @@ class SessionSyncCoordinator @Inject constructor(
                     gate.unlock()
                 }
             }
+        }
+    }
+
+    // Resolve local ownership before observing cancellation. Otherwise a committed offline
+    // interval could be indistinguishable from one still owed to Room.
+    private suspend fun stageCheckpoint(checkpoint: PreparedClose): BookChangeClose? = withContext(NonCancellable) {
+        val result = repository.checkpointForChange(
+            checkpoint.active.sessionId,
+            checkpoint.progress(staging = true),
+            clock.now(),
+        )
+        when (result) {
+            is AppResult.Failure -> {
+                logger.debugFailure("Could not save the outgoing position", SyncTrigger.BookChanged, result.error)
+                null
+            }
+
+            is AppResult.Success -> result.value.also(checkpoint.active::checkpointStored)
         }
     }
 
@@ -209,6 +212,7 @@ class SessionSyncCoordinator @Inject constructor(
                 ensureActive()
                 close?.send()?.reportClose(SyncTrigger.BookChanged)
             } finally {
+                close?.release()
                 gate.unlock()
             }
         }
@@ -247,8 +251,12 @@ class SessionSyncCoordinator @Inject constructor(
      */
     fun onShutdown() {
         val prepared = prepareClose(SyncTrigger.ServiceShutdown) ?: return
-        applicationScope.launch {
-            gate.withLock { closePrepared(prepared, SyncTrigger.ServiceShutdown) }
+        applicationScope.launch(mainDispatcher, start = CoroutineStart.UNDISPATCHED) {
+            try {
+                gate.withLock { closePrepared(prepared, SyncTrigger.ServiceShutdown) }
+            } finally {
+                prepared.active.retire()
+            }
         }
     }
 
@@ -336,8 +344,11 @@ class SessionSyncCoordinator @Inject constructor(
      */
     private fun prepareClose(trigger: SyncTrigger): PreparedClose? {
         val prepared = captureClose(trigger)
+        if (prepared == null) {
+            current?.retire()
+            listened.reset(clock.elapsed())
+        }
         current = null
-        if (prepared == null) listened.reset(clock.elapsed())
         return prepared
     }
 
@@ -352,18 +363,17 @@ class SessionSyncCoordinator @Inject constructor(
             )
             return null
         }
-        val delta = listened.drain(clock.elapsed())
         return PreparedClose(
             active = active,
             snapshot = snapshot,
-            timeListened = active.interval(delta, staging = trigger == SyncTrigger.BookChanged),
+            timeListened = listened.drain(clock.elapsed()),
         )
     }
 
     private suspend fun closePrepared(prepared: PreparedClose, trigger: SyncTrigger) {
         repository.closeSession(
             sessionId = prepared.active.sessionId,
-            progress = prepared.progress(),
+            progress = prepared.progress(staging = false),
             updatedAt = clock.now(),
             trigger = trigger,
         ).reportClose(trigger)
@@ -473,13 +483,29 @@ class SessionSyncCoordinator @Inject constructor(
         val profileId = session.profileId
         private val live = session.id.isNotBlank()
         private var unsent = Duration.ZERO
+        private var held: BookChangeClose? = null
+        private var retired = false
 
-        // Offline rows accumulate the interval in Room during staging. A live route sends deltas,
-        // so a rejected handoff must carry the staged delta into this owner's next actual send.
+        // Accessed under gate. Shutdown captures the player immediately but combines its new
+        // interval with any uncommitted checkpoint only after the pending write has resolved.
         fun interval(delta: Duration, staging: Boolean): Duration {
             val total = unsent + delta
-            unsent = if (staging && live) total else Duration.ZERO
+            unsent = if (staging) total else Duration.ZERO
             return total
+        }
+
+        fun checkpointStored(checkpoint: BookChangeClose) {
+            // Offline Room rows already accumulated this interval. A live session still owes
+            // the delta to its server if the proposed book change is rejected.
+            if (!live) unsent = Duration.ZERO
+            // Shutdown can retire a cleared player while its checkpoint is still being written.
+            if (retired) checkpoint.release() else held = checkpoint
+        }
+
+        fun retire() {
+            retired = true
+            held?.release()
+            held = null
         }
     }
 
@@ -493,7 +519,8 @@ class SessionSyncCoordinator @Inject constructor(
     private data class PreparedSync(val active: Active, val snapshot: Snapshot, val timeListened: Duration)
 
     private data class PreparedClose(val active: Active, val snapshot: Snapshot, val timeListened: Duration) {
-        fun progress() = SessionProgress(snapshot.position, snapshot.duration, timeListened)
+        fun progress(staging: Boolean) =
+            SessionProgress(snapshot.position, snapshot.duration, active.interval(timeListened, staging))
     }
 
     private companion object {
