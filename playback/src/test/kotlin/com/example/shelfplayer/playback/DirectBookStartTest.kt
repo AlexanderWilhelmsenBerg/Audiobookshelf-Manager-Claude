@@ -56,16 +56,13 @@ import kotlin.time.Duration.Companion.seconds
 @LooperMode(LooperMode.Mode.PAUSED)
 class DirectBookStartTest {
     @Test
-    fun `a phone start can complete before TV confirmation`() = runTest {
-        startWhileAwaitingTv(acknowledge = false)
-    }
+    fun `a phone start can complete before TV confirmation`() = startWhileAwaitingTv(acknowledge = false)
 
     @Test
-    fun `a late TV confirmation cannot clear the source during a newer phone start`() = runTest {
+    fun `a late TV confirmation cannot clear the source during a newer phone start`() =
         startWhileAwaitingTv(acknowledge = true)
-    }
 
-    private suspend fun TestScope.startWhileAwaitingTv(acknowledge: Boolean) {
+    private fun startWhileAwaitingTv(acknowledge: Boolean) = runTest {
         Starts(this, forwarding = true).use { starts ->
             starts.bindService()
             val checkpoint = requireNotNull(starts.controller.system.releaseForTv(OWNER, ORIGINAL) { true })
@@ -142,22 +139,22 @@ class DirectBookStartTest {
 
     @Test
     fun `service Pause during lookup keeps the original book`() = runTest {
-        supersedeStart(duringPreparation = false) { handleSetPlayWhenReady(false).get() }
+        supersedeStart(duringPreparation = false) { assertNull(handleSetPlayWhenReady(false).get()) }
     }
 
     @Test
     fun `service Pause during preparation silently discards the replacement`() = runTest {
-        supersedeStart(duringPreparation = true) { handleSetPlayWhenReady(false).get() }
+        supersedeStart(duringPreparation = true) { assertNull(handleSetPlayWhenReady(false).get()) }
     }
 
     @Test
     fun `service Stop during lookup prevents a later start`() = runTest {
-        supersedeStart(duringPreparation = false) { handleStop().get() }
+        supersedeStart(duringPreparation = false) { assertNull(handleStop().get()) }
     }
 
     @Test
     fun `service Stop during preparation silently discards the replacement`() = runTest {
-        supersedeStart(duringPreparation = true) { handleStop().get() }
+        supersedeStart(duringPreparation = true) { assertNull(handleStop().get()) }
     }
 
     private fun TestScope.supersedeStart(duringPreparation: Boolean, command: ResumeFreshnessPlayer.() -> Unit) {
@@ -184,7 +181,9 @@ class DirectBookStartTest {
     fun `a service seek before UI attachment supersedes even a failed open`() = runTest {
         Starts(this, forwarding = true).use { starts ->
             starts.tap(FIRST)
-            starts.issueServiceCommand { handleSeek(0, 5_000L, Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM).get() }
+            starts.issueServiceCommand {
+                assertNull(handleSeek(0, 5_000L, Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM).get())
+            }
             starts.finish(FIRST, fail = true)
             starts.assertNoOpenResult()
         }
@@ -345,11 +344,8 @@ class DirectBookStartTest {
         }
     }
 
-    private class Starts(
-        private val scope: TestScope,
-        playing: Boolean = false,
-        forwarding: Boolean = false,
-    ) : AutoCloseable {
+    private class Starts(private val scope: TestScope, playing: Boolean = false, forwarding: Boolean = false) :
+        AutoCloseable {
         private val fixture = PlaybackServiceCommandContinuityFixture(scope).apply {
             if (playing) {
                 reportedIsPlaying = true
@@ -360,7 +356,7 @@ class DirectBookStartTest {
         private val context = RuntimeEnvironment.getApplication()
         private val sessionPlayer = if (forwarding) fixture.forwarding else fixture.player
         private val mediaSession = MediaSession.Builder(context, sessionPlayer).build()
-        private val live = LivePlaybackSession().apply { publish(mediaSession.token) }
+        private val live = LivePlaybackSession().apply { publish(mediaSession) }
         private val pending = mutableMapOf<LibraryItemId, CompletableDeferred<AppResult<PlaybackSession>>>()
         val opened = mutableListOf<LibraryItemId>()
         val accepted = mutableListOf<LibraryItemId>()
@@ -446,7 +442,7 @@ class DirectBookStartTest {
         fun bindService() {
             if (live.currentToken() == null) {
                 service.installPositionCheckpointHandlers()
-                live.publish(mediaSession.token)
+                live.publish(mediaSession)
             }
             val queue = MediaItems.queueFor(session(ORIGINAL), openProfileGeneration = OWNER.generation)
             fixture.player.setMediaItem(queue.item, 12_000L)

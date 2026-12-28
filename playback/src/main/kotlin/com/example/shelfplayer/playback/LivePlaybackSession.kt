@@ -1,5 +1,7 @@
 package com.example.shelfplayer.playback
 
+import androidx.media3.common.MediaItem
+import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +31,7 @@ import javax.inject.Singleton
 class LivePlaybackSession @Inject constructor() {
     private val lock = Any()
     private val _token = MutableStateFlow<SessionToken?>(null)
+    private var session: MediaSession? = null
 
     /**
      * Session availability, not playback state.
@@ -41,10 +44,32 @@ class LivePlaybackSession @Inject constructor() {
     /** TV control may stay reachable for an existing session without exposing Media3 tokens to the app. */
     val available: Flow<Boolean> = token.map { it != null }.distinctUntilChanged()
 
-    /** Publishes the exact session the service just built. */
-    fun publish(sessionToken: SessionToken) = synchronized(lock) {
+    /** Only the owning service can provide the in-process TV pause target. */
+    internal fun publish(current: MediaSession) = publish(current.token, current)
+
+    fun publish(sessionToken: SessionToken) = publish(sessionToken, null)
+
+    private fun publish(sessionToken: SessionToken, current: MediaSession?) = synchronized(lock) {
+        session = current
         _token.value = sessionToken
     }
+
+    /**
+     * PLAY-002. On the player thread, route even an already-paused transfer through the normal
+     * command path. Resolve the player now because decoder recovery can replace it in this session.
+     */
+    internal fun pauseForTv(token: SessionToken, expected: MediaItem): Boolean {
+        val current = synchronized(lock) { session?.takeIf { _token.value == token } } ?: return false
+        val player = current.player as? ResumeFreshnessPlayer ?: return false
+        if (!sameBook(player.currentMediaItem, expected)) return false
+        player.pause()
+        return current.player === player && currentToken() == token
+    }
+
+    private fun sameBook(item: MediaItem?, expected: MediaItem) =
+        item != null && !MediaItems.isResumePlaceholder(item) &&
+            MediaItems.bookIdOf(item) == MediaItems.bookIdOf(expected) &&
+            MediaItems.ownerOf(item) == MediaItems.ownerOf(expected)
 
     /** Returns a direct token only when this process currently owns a live session. */
     fun currentToken(): SessionToken? = _token.value
@@ -56,6 +81,9 @@ class LivePlaybackSession @Inject constructor() {
      * must not erase the newer session's attach handle.
      */
     fun clear(sessionToken: SessionToken) = synchronized(lock) {
-        if (_token.value == sessionToken) _token.value = null
+        if (_token.value == sessionToken) {
+            session = null
+            _token.value = null
+        }
     }
 }

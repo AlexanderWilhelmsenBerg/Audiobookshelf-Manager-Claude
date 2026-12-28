@@ -384,7 +384,12 @@ class PlaybackService : MediaLibraryService() {
             itemGeneration = { mediaItemGeneration },
             isAttached = { governor.acceptingCommands && audioOutputs.isAttachedPlayer(it) },
             protectOutput = { expectedPlayer, willStartAudio, holdForSeek ->
-                audioOutputs.protectManualPlayOnGuardedHeadset(expectedPlayer, willStartAudio, holdForSeek)
+                audioOutputs.protectManualPlayOnGuardedHeadset(
+                    expectedPlayer,
+                    willStartAudio,
+                    holdForSeek,
+                    projectedLease = pairedProjectionCheck(),
+                )
             },
             canRunDecoder = { it !== decoderFailedPlayer },
             allowPlayWithFocus = ::allowPlayWithFocus,
@@ -539,7 +544,7 @@ class PlaybackService : MediaLibraryService() {
         session = mediaSession
         // Issue #75 — publish only after the real MediaSession exists. A direct session token lets a
         // recreated Activity attach to this exact session without using the service token that can start us.
-        liveSession.publish(mediaSession.token)
+        liveSession.publish(mediaSession)
         // Attach route/volume ownership before sleep and sync observe the successor. A retiring probe may
         // restore only its own old player and cannot emit an audible-resume event into the new observers.
         installPositionCheckpointHandlers()
@@ -1158,6 +1163,19 @@ class PlaybackService : MediaLibraryService() {
         if (!::pairedPlaybackIdentity.isInitialized || !pairedPlaybackIdentity.isCompanion) return
         val playing = player?.let(::isAudibleOnProjectedCar) == true
         pairedPlaybackIdentity.reportCarPlaying(playing)
+    }
+
+    /** A paired lease survives Pause, but the pre-call track cannot authorize sound on a new route. */
+    private fun pairedProjectionCheck(): (() -> Boolean)? {
+        val linked = pairedPlayback?.carResumeAuthorization() ?: return null
+        val selection = audioOutputs.explicitSelection.value
+        if (selection != null && selection.destination != OutputIntentOwner.Destination.Automatic) return null
+        val authority = positionEffects.authority()
+        return {
+            governor.acceptingCommands && authority == positionEffects.authority() &&
+                selection == audioOutputs.explicitSelection.value && carLifecycle.projectionState.carConnected &&
+                linked() && (!pairedCarFocus.active || !focusOutputEvidence.isCall())
+        }
     }
 
     private fun pausePairedCarForCall(): (() -> Boolean)? {

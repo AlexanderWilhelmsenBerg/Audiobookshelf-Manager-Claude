@@ -271,31 +271,44 @@ class PlaybackController @Inject constructor(
             }
             val claim = Any()
             pendingTvClaim = claim
-            val at = pauseForCheckpoint(media, item) ?: return@withContext null
-            val authority = audioOutputs.positions.handlers?.authority() ?: return@withContext null
-            val checkpoint = TvTransferCheckpoint(at, owner, claim, media, token, item, authority)
-            if (!checkpoint.isCurrent()) return@withContext null
-            val saved = playbackRepository.recordPosition(bookId, at, media.bookDuration(), owner = owner.profileId)
+            val checkpoint = pauseForCheckpoint(media, token, item, owner, claim) ?: return@withContext null
+            val saved = playbackRepository.recordPosition(
+                bookId,
+                checkpoint.position,
+                media.bookDuration(),
+                owner = owner.profileId,
+            )
             if (saved is AppResult.Failure || !stillAuthorized() || !owner.isCurrent(profileRepository)) {
                 return@withContext null
             }
             checkpoint.takeIf { it.isCurrent() }
         }
 
-        private suspend fun pauseForCheckpoint(media: MediaController, item: MediaItem): Duration? {
-            // A redundant Pause still reaches the governor asynchronously and would invalidate
-            // this transfer's command generation after we capture the already settled position.
-            if (media.playWhenReady || !audioOutputs.positions.isServicePaused()) media.pause()
-            // MediaController masks Pause before the service has handled it. Capture the settled position.
-            return withTimeoutOrNull(TV_PAUSE_TIMEOUT_MS) {
-                while (!audioOutputs.positions.isServicePaused()) delay(TV_PAUSE_POLL_MS)
-                audioOutputs.positions.effectivePosition(media).takeIf { stillPausedAt(media, item, it) }
+        private suspend fun pauseForCheckpoint(
+            media: MediaController,
+            token: SessionToken,
+            item: MediaItem,
+            owner: PlaybackOpenOwner,
+            claim: Any,
+        ): TvTransferCheckpoint? {
+            // An interruption can leave the player silent with a future Play pending. Dispatch the
+            // service Pause synchronously, then fence the controller update with that command.
+            val positions = audioOutputs.positions
+            val handlers = positions.handlers ?: return null
+            val before = handlers.authority()
+            if (!liveSession.pauseForTv(token, item)) return null
+            val paused = handlers.authority()
+            if (paused.command == before.command || paused.item != before.item || paused.profile != before.profile) {
+                return null
             }
-        }
-
-        private fun stillPausedAt(media: MediaController, item: MediaItem, position: Duration): Boolean {
-            val sameItem = controller === media && media.isConnected && media.currentMediaItem == item
-            return sameItem && !media.playWhenReady && audioOutputs.positions.effectivePosition(media) == position
+            return withTimeoutOrNull(TV_PAUSE_TIMEOUT_MS) {
+                while (media.playWhenReady || !positions.isServicePaused()) {
+                    if (!media.isConnected || positions.handlers?.authority() != paused) return@withTimeoutOrNull null
+                    delay(TV_PAUSE_POLL_MS)
+                }
+                val position = positions.effectivePosition(media)
+                TvTransferCheckpoint(position, owner, claim, media, token, item, paused).takeIf { it.isCurrent() }
+            }
         }
 
         private fun TvTransferCheckpoint.isCurrent(): Boolean =

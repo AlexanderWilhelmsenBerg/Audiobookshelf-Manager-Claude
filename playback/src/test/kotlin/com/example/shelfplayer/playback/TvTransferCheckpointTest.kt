@@ -19,6 +19,7 @@ import com.example.shelfplayer.domain.usecase.OpenPlaybackSessionUseCase
 import com.example.shelfplayer.domain.usecase.RenewProfileSessionUseCase
 import com.example.shelfplayer.domain.usecase.RequireProfileReauthenticationUseCase
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -36,6 +37,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -83,8 +85,26 @@ class TvTransferCheckpointTest {
     }
 
     @Test
+    fun `a playing source settles on the service and controller before returning a TV checkpoint`() = runTest {
+        val fixture = PlaybackServiceCommandContinuityFixture(this)
+        Phone(this, fixture).use { phone ->
+            fixture.player.playWhenReady = true
+            phone.flushSessionCommands()
+            assertTrue(phone.media.playWhenReady)
+            val release = async { phone.release() }
+            runCurrent()
+            assertFalse(fixture.player.playWhenReady)
+            phone.flushSessionCommands()
+            val checkpoint = release.await()
+            phone.assertPaused()
+            phone.acknowledge(checkpoint)
+            assertNull(phone.media.currentMediaItem)
+        }
+    }
+
+    @Test
     fun `a transfer from an already paused player cannot invalidate its own checkpoint`() = runTest {
-        Phone(this, forwarding = true).use { phone ->
+        Phone(this).use { phone ->
             val checkpoint = phone.release()
             phone.flushSessionCommands()
             phone.acknowledge(checkpoint)
@@ -116,8 +136,10 @@ class TvTransferCheckpointTest {
             }
         }
 
-    internal class Phone(private val scope: TestScope, forwarding: Boolean = false, private val fixture: PlaybackServiceCommandContinuityFixture = PlaybackServiceCommandContinuityFixture(scope)) : AutoCloseable {
-
+    internal class Phone(
+        private val scope: TestScope,
+        private val fixture: PlaybackServiceCommandContinuityFixture = PlaybackServiceCommandContinuityFixture(scope),
+    ) : AutoCloseable {
         private val service = fixture.service
         private val context = RuntimeEnvironment.getApplication()
         private val live = LivePlaybackSession()
@@ -128,7 +150,7 @@ class TvTransferCheckpointTest {
                     Bundle().apply { putString(MediaItems.KEY_OWNER_PROFILE_ID, OWNER.profileId.value) },
                 ).build(),
             ).build()
-        private val sessionPlayer = if (forwarding) fixture.forwarding else fixture.player
+        private val sessionPlayer = fixture.forwarding
         private var session = MediaSession.Builder(context, sessionPlayer).setId("phone").build()
         private val writes = mutableListOf<Duration>()
         private val profiles = object : ProfileRepository by unusedPlaybackDependency<ProfileRepository>() {
@@ -189,7 +211,7 @@ class TvTransferCheckpointTest {
         }
 
         private fun attach() {
-            live.publish(session.token)
+            live.publish(session)
             pump { controller.playbackField<SessionToken?>("controllerToken") == session.token }
             assertPaused()
         }

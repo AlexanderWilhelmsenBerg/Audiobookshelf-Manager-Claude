@@ -67,7 +67,9 @@ class SessionSyncCoordinatorTest {
                 held = true
                 accepted = false
                 return AppResult.Success(object : BookChangeClose {
-                    override suspend fun send(): AppResult<SyncOutcome> = error("rejected switch closed the live session")
+                    override suspend fun send(): AppResult<SyncOutcome> =
+                        error("rejected switch closed the live session")
+
                     override fun release() {
                         held = false
                     }

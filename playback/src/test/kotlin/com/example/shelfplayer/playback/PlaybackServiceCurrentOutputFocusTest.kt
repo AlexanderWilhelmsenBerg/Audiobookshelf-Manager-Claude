@@ -37,10 +37,10 @@ import kotlin.test.assertTrue
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackServiceCurrentOutputFocusTest {
     @Test
-    fun reviewTvTransferOnTransientLoss() = runTest {
+    fun `a TV transfer during transient focus loss prevents phone resume even when the TV reply is lost`() = runTest {
         val service = Robolectric.buildService(PlaybackService::class.java).get()
         val f = PlaybackServiceCommandContinuityFixture(this, service = service)
-        TvTransferCheckpointTest.Phone(this, true, f).use { phone ->
+        TvTransferCheckpointTest.Phone(this, f).use { phone ->
             f.configureNoManualGuard()
             f.installServiceContinuityCallbacks()
             f.returnMeasuredHeadset()
@@ -75,6 +75,7 @@ class PlaybackServiceCurrentOutputFocusTest {
             assertFalse(f.player.playWhenReady)
 
             phone.flushSessionCommands()
+            val playsBeforeTransfer = f.rawPlayCalls
             phone.release()
             phone.flushSessionCommands()
             listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
@@ -82,12 +83,12 @@ class PlaybackServiceCurrentOutputFocusTest {
             audio.setActivePlaybackConfigurationsFor(listOf(book), false)
             service.audioOutputs.onActualTrackRouteChanged()
             runCurrent()
-            assertFalse(f.player.playWhenReady, "After release and no TV reply, focus gain restarted phone, plays=${f.rawPlayCalls}, muted=${f.isRouteMuted()}")
+            assertEquals(playsBeforeTransfer, f.rawPlayCalls)
+            assertFalse(f.player.playWhenReady, "Focus gain must not resume the phone after a lost TV reply")
             assertFalse(f.isRouteMuted())
             assertEquals(12_000L, f.player.currentPosition)
         }
     }
-
 
     @Test
     fun explicitPlayRequestsFocusAndOrdinaryLossPausesUntilAnotherExplicitPlay() = runTest {

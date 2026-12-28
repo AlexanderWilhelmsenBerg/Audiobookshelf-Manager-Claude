@@ -2,6 +2,7 @@ package com.example.shelfplayer.playback
 
 import android.content.Intent
 import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
 import android.os.Bundle
@@ -12,15 +13,16 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import com.example.shelfplayer.core.model.playback.PlaybackSettings
 import com.example.shelfplayer.domain.lock.ProfileLockGuard
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
@@ -38,46 +40,30 @@ import kotlin.test.assertTrue
 @Config(sdk = [34], shadows = [AudioTrackRouteQueryTest.QueryAudioTrack::class])
 class PairedPlaybackIntentTest {
     @Test
-    fun `reviewAutomaticCallReturnOnLocalTrack`() = runTest {
-        withPlayer(companion = true) { fixture, identity ->
-            val service = fixture.service
-            service.audioOutputs.select(null)
-            runCurrent()
-            fixture.project()
-            fixture.startAudible()
-            val track = fixture.observeTrack(remoteSubmix())
-            val pairing = service.playbackCall("getPairedPlayback") as PairedPlayback
-            val peer = identity.peer()
-            val hints = Bundle().apply { putString(PairedPlayback.INSTALLATION, peer.installation) }
-            val controller = MediaSession.ControllerInfo.createTestOnlyControllerInfo(
-                peer.packageName,
-                0,
-                0,
-                1,
-                1,
-                false,
-                hints,
-                true,
-            )
-            pairing.authorizeCarLease(controller)
-            service.playbackCall("syncExplicitOutputIntent")
-            val resume = ReflectionHelpers.callInstanceMethod<() -> Boolean>(service, "pausePairedCarForCall")
-            assertFalse(fixture.player.playWhenReady)
-            fixture.reportedIsPlaying = false
-            track.route = AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER).build()
-            assertTrue(resume())
-            launch { service.governor.resume(explicit = false, bypassFreshness = false, stillAuthorized = resume) }
-            runCurrent()
-            val plays = fixture.rawPlayCalls
-            val muted = fixture.isRouteMuted()
-            val volume = fixture.player.volume
-            assertTrue(plays == 0 || muted || volume == 0f, "Auto return issued $plays raw plays, muted=$muted volume=$volume")
-            assertTrue(resume())
-            pairing.retireCarLease(controller)
-            assertFalse(resume())
-        }
+    fun `a local speaker cannot unmute Automatic car playback after a call`() = runTest {
+        val speaker = AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER).build()
+        checkCallReturn(speaker)
     }
 
+    @Test
+    fun `a missing route times out paused after a call`() = runTest {
+        checkCallReturn(null)
+    }
+
+    @Test
+    fun `only a newly playing projected track restores Automatic after a call`() = runTest {
+        checkCallReturn(remoteSubmix(), resumes = true)
+    }
+
+    @Test
+    fun `an unselected projected route can also return after a call without changing the output`() = runTest {
+        checkCallReturn(remoteSubmix(), automatic = false, resumes = true)
+    }
+
+    @Test
+    fun `revoking the car lease during the muted return prevents unmute even on a projected track`() = runTest {
+        checkCallReturn(remoteSubmix(), revoke = true)
+    }
 
     @Test
     fun `Automatic publishes the green headset signal only during actual projected playback`() = runTest {
@@ -266,27 +252,14 @@ class PairedPlaybackIntentTest {
             fixture.project()
             fixture.startAudible()
             val track = fixture.observeTrack(remoteSubmix())
-            val pairing = service.playbackCall("getPairedPlayback") as PairedPlayback
-            val peer = identity.peer()
-            val hints = Bundle().apply { putString(PairedPlayback.INSTALLATION, peer.installation) }
-            val controller = MediaSession.ControllerInfo.createTestOnlyControllerInfo(
-                peer.packageName,
-                0,
-                0,
-                1,
-                1,
-                false,
-                hints,
-                true,
-            )
-            pairing.authorizeCarLease(controller)
+            val unlink = service.authorizeCar(identity)
             service.playbackCall("syncExplicitOutputIntent")
             val resume = ReflectionHelpers.callInstanceMethod<() -> Boolean>(service, "pausePairedCarForCall")
             assertFalse(fixture.player.playWhenReady)
             fixture.reportedIsPlaying = false
             track.route = null
             assertTrue(resume())
-            pairing.retireCarLease(controller)
+            unlink()
             assertFalse(resume())
         }
     }
@@ -307,16 +280,95 @@ class PairedPlaybackIntentTest {
         }
     }
 
+    private fun TestScope.checkCallReturn(
+        route: AudioDeviceInfo?,
+        automatic: Boolean = true,
+        revoke: Boolean = false,
+        resumes: Boolean = false,
+    ) {
+        val service = Robolectric.buildService(PlaybackService::class.java).get()
+        withPlayer(companion = true, service = service) { fixture, identity ->
+            if (automatic) service.audioOutputs.select(null)
+            runCurrent()
+            val choice = service.audioOutputs.explicitSelection.value
+            fixture.project()
+            fixture.startAudible()
+            val track = fixture.observeTrack(remoteSubmix())
+            val unlink = service.authorizeCar(identity)
+            service.playbackCall("syncExplicitOutputIntent")
+            val held = fixture.player.currentPosition
+            interruptCar(fixture, track, route)
+            assertEquals(1, fixture.rawPlayCalls)
+            assertTrue(fixture.isRouteMuted(), "The first Play after the call must be silent")
+            assertEquals(0f, fixture.player.volume)
+            assertTrue(fixture.hasPositionCheckpoint())
+            if (revoke) unlink()
+            if (!resumes) fixture.reportPositionWithoutSeek(held + 600L)
+            fixture.reportedIsPlaying = true
+            track.trackPlayState = AudioTrack.PLAYSTATE_PLAYING
+            service.audioOutputs.onActualTrackRouteChanged()
+            runCurrent()
+            if (route == null) assertTrue(fixture.isRouteMuted())
+            advanceTimeBy(1_100)
+            runCurrent()
+            assertEquals(resumes, fixture.player.playWhenReady)
+            assertEquals(held, fixture.player.currentPosition)
+            assertFalse(fixture.isRouteMuted())
+            assertFalse(fixture.hasPositionCheckpoint())
+            assertEquals(1f, fixture.player.volume)
+            assertEquals(choice, service.audioOutputs.explicitSelection.value)
+            assertEquals(1, fixture.rawPlayCalls)
+        }
+    }
+
+    private fun TestScope.interruptCar(
+        fixture: PlaybackServiceCommandContinuityFixture,
+        track: AudioTrackRouteQueryTest.QueryAudioTrack,
+        route: AudioDeviceInfo?,
+    ) {
+        val manager = fixture.service.getSystemService(AudioManager::class.java)
+        val focus = fixture.service.playbackField<PairedCarFocus>("pairedCarFocus")
+        assertTrue(focus.begin({ _ -> {} }) {})
+        manager.mode = AudioManager.MODE_IN_CALL
+        focus.checkCall()
+        assertFalse(fixture.player.playWhenReady)
+        fixture.reportedIsPlaying = false
+        track.trackPlayState = AudioTrack.PLAYSTATE_PAUSED
+        track.route = route
+        manager.mode = AudioManager.MODE_NORMAL
+        focus.checkCall()
+        runCurrent()
+    }
+
+    private fun PlaybackService.authorizeCar(identity: PairIdentity): () -> Unit {
+        val pairing = playbackCall("getPairedPlayback") as PairedPlayback
+        val peer = identity.peer()
+        val hints = Bundle().apply { putString(PairedPlayback.INSTALLATION, peer.installation) }
+        val controller = MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+            peer.packageName,
+            0,
+            0,
+            1,
+            1,
+            false,
+            hints,
+            true,
+        )
+        pairing.authorizeCarLease(controller)
+        return { pairing.retireCarLease(controller) }
+    }
+
     private fun TestScope.withPlayer(
         companion: Boolean,
+        service: PlaybackService = PlaybackService(),
         check: (PlaybackServiceCommandContinuityFixture, PairIdentity) -> Unit,
     ) {
-        PlaybackServiceCommandContinuityFixture(this, AudioDeviceInfo.TYPE_WIRED_HEADSET).use { fixture ->
+        val type = AudioDeviceInfo.TYPE_WIRED_HEADSET
+        PlaybackServiceCommandContinuityFixture(this, type, service = service).use { fixture ->
             fixture.configurePostConnectRace()
             fixture.configureNoManualGuard()
             fixture.returnHeadset()
             val identity = PairIdentity(companion)
-            val service = fixture.service
             service.pairedPlaybackIdentity = identity
             service.peerSessionConnector = SessionConnector(
                 RuntimeEnvironment.getApplication(),
@@ -344,6 +396,7 @@ class PairedPlaybackIntentTest {
     private fun PlaybackServiceCommandContinuityFixture.project() {
         val state = AndroidAutoProjectionMonitor.State.Projection
         service.carConnections.onConnected()
+        service.audioOutputs.currentProjection = { service.carLifecycle.projectionState.carConnected }
         service.carLifecycle.onProjectionReported(state)
         service.carLifecycle.onProjectionBoundary(AndroidAutoProjectionMonitor.Update(null, state))
     }
