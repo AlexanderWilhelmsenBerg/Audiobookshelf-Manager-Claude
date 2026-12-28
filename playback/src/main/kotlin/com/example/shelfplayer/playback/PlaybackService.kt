@@ -79,6 +79,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -2324,6 +2325,7 @@ class PlaybackService : MediaLibraryService() {
             autoCapture?.intentReset()
             positionEffects.retireForItemTransition()
             mediaItemGeneration += 1
+            if (::bookChanges.isInitialized) bookChanges.onMediaItemTransition(mediaItem)
             decoderFailedPlayer = null
             pendingRecoveryRetry?.cancel()
             autoTraces.activeTrace?.let { trace ->
@@ -2830,6 +2832,7 @@ class PlaybackService : MediaLibraryService() {
     private fun onRouteAudible() {
         reportCarPlayback()
         if (pauseLostCarOutput(projectionDeparted = false)) return
+        recordAcceptedRestart()
         val outputs = audioOutputs.outputs.value
         routeOwnership.onPlaybackObserved(outputs)
         observeCarContinuityHeadset(outputs)
@@ -2844,6 +2847,17 @@ class PlaybackService : MediaLibraryService() {
                     LogField.Public("kind", recoveryTarget.outputId.substringBefore(':')),
                 ) + carSnapshotFields(),
             )
+        }
+    }
+
+    /** Enter the journal in player order, before a listener seek can overtake the restart. */
+    private fun recordAcceptedRestart() {
+        if (!::bookChanges.isInitialized) return
+        val current = player ?: return
+        val session = bookChanges.takeStartedSession(current.currentMediaItem ?: return) ?: return
+        val position = effectiveBookPosition(current)
+        applicationScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            playbackRepository.onPlaybackStarted(session, position)
         }
     }
 

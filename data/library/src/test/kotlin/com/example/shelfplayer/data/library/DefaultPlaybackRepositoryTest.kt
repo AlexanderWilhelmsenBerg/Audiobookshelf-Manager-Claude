@@ -44,6 +44,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -218,14 +220,20 @@ class DefaultPlaybackRepositoryTest {
         val before = storedProgress()
         assertTrue(before.isFinished)
         serverProgress.openSessionOverride = { owner, book -> openedAtStart(owner, book) }
-        serverProgress.suspendPatch = true
-        val request = async { repository.openSession(PlaybackOpenOwner(profileId, profiles.activeProfileGeneration()), BOOK) }
-        serverProgress.reachedPatch.await()
-        request.cancel()
-        request.join()
-        val after = storedProgress()
-        assertTrue(after.isFinished, "A cancelled lookup changed position ${before.positionMillis} -> ${after.positionMillis}, finished=${after.isFinished}, dirty=${after.hasUnsyncedChanges}")
+        val opened = CompletableDeferred<Unit>()
+        val request = async {
+            val owner = PlaybackOpenOwner(profileId, profiles.activeProfileGeneration())
+            assertIs<AppResult.Success<PlaybackSession>>(repository.openSession(owner, BOOK))
+            opened.complete(Unit)
+            awaitCancellation()
+        }
+        opened.await()
+        request.cancelAndJoin()
+
+        assertEquals(before, storedProgress())
+        assertTrue(serverProgress.finishWrites.isEmpty())
     }
+
     @Test
     fun `a delayed journal tick cannot overwrite a later backwards seek`() = runTest {
         val releaseTick = CompletableDeferred<Unit>()
@@ -373,7 +381,78 @@ class DefaultPlaybackRepositoryTest {
             )
 
         assertEquals(profileId, result.value.profileId)
+        assertTrue(storedProgress().isFinished)
+        repository.onPlaybackStarted(result.value, Duration.ZERO)
         assertFalse(storedProgress().isFinished, "restart from 0:00 must clear the owner's finished flag")
+        assertEquals(0L, storedProgress().positionMillis)
+        assertEquals(listOf(false to Duration.ZERO), serverProgress.finishWrites)
+    }
+
+    @Test
+    fun `an accepted restart requires the original profile and a cursor still near the start`() = runTest {
+        repository.recordPosition(BOOK, 2.hours, 2.hours, profileId)
+        val before = storedProgress()
+        val session = assertIs<AppResult.Success<PlaybackSession>>(openedAtStart(profileId, BOOK)).value
+        repository.onPlaybackStarted(session, 10.minutes)
+        repository.onPlaybackStarted(session.copy(startAt = 10.minutes), Duration.ZERO)
+        repository.onPlaybackStarted(session.copy(id = ""), Duration.ZERO)
+        profiles.setActiveProfile(OTHER_PROFILE)
+        repository.onPlaybackStarted(session, Duration.ZERO)
+        assertEquals(before, storedProgress())
+        assertTrue(serverProgress.finishWrites.isEmpty())
+    }
+
+    @Test
+    fun `a delayed restart write enters the journal before a later seek`() = runTest {
+        repository.recordPosition(BOOK, 2.hours, 2.hours, profileId)
+        val session = assertIs<AppResult.Success<PlaybackSession>>(openedAtStart(profileId, BOOK)).value
+        val release = CompletableDeferred<Unit>()
+        val profilesDao = database.profileDao()
+        var reads = 0
+        val delayed = journalRepository(
+            object : ProfileDao by profilesDao {
+                override suspend fun findProfile(profileId: String): ProfileEntity? {
+                    if (++reads == 1) release.await()
+                    return profilesDao.findProfile(profileId)
+                }
+            },
+        )
+        val restart = async(start = CoroutineStart.UNDISPATCHED) { delayed.onPlaybackStarted(session, Duration.ZERO) }
+        val seek = async(start = CoroutineStart.UNDISPATCHED) {
+            delayed.recordPosition(BOOK, 4.minutes, 2.hours, profileId)
+        }
+        assertEquals(1, reads, "the seek must queue behind the restart")
+        release.complete(Unit)
+        restart.await()
+        assertIs<AppResult.Success<Unit>>(seek.await())
+        assertEquals(4.minutes.inWholeMilliseconds, storedProgress().positionMillis)
+        assertFalse(storedProgress().isFinished)
+    }
+
+    @Test
+    fun `a late restart acknowledgement cannot rewind a later seek`() = runTest {
+        repository.recordPosition(BOOK, 2.hours, 2.hours, profileId)
+        val session = assertIs<AppResult.Success<PlaybackSession>>(openedAtStart(profileId, BOOK)).value
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        serverProgress.beforeFinishReply = {
+            entered.complete(Unit)
+            release.await()
+        }
+        val restart = async { repository.onPlaybackStarted(session, 3.seconds) }
+        restart.invokeOnCompletion { entered.complete(Unit) }
+        entered.await()
+        assertTrue(restart.isActive, "the accepted restart must send its progress PATCH")
+        assertEquals(3.seconds.inWholeMilliseconds, storedProgress().positionMillis)
+        val seek = async(start = CoroutineStart.UNDISPATCHED) {
+            repository.recordPosition(BOOK, 4.minutes, 2.hours, profileId)
+        }
+        release.complete(Unit)
+        restart.await()
+        assertIs<AppResult.Success<Unit>>(seek.await())
+        assertEquals(4.minutes.inWholeMilliseconds, storedProgress().positionMillis)
+        assertFalse(storedProgress().isFinished)
+        assertEquals(listOf(false to 3.seconds), serverProgress.finishWrites)
     }
 
     @Test
@@ -1076,15 +1155,20 @@ private class ScriptedProgressGateway(private val delegate: AudiobookshelfGatewa
         private set
     var openSessionOverride: (suspend (ProfileId, LibraryItemId) -> AppResult<PlaybackSession>)? = null
 
-    val reachedPatch = CompletableDeferred<Unit>()
-    override suspend fun setFinished(profileId: ProfileId, bookId: LibraryItemId, isFinished: Boolean, position: Duration): AppResult<Unit> {
-        if (suspendPatch) {
-            reachedPatch.complete(Unit)
-            kotlinx.coroutines.awaitCancellation()
-        }
-        return delegate.playback.setFinished(profileId,bookId,isFinished,position)
+    val finishWrites = mutableListOf<Pair<Boolean, Duration>>()
+    var beforeFinishReply: suspend () -> Unit = {}
+
+    override suspend fun setFinished(
+        profileId: ProfileId,
+        bookId: LibraryItemId,
+        isFinished: Boolean,
+        position: Duration,
+    ): AppResult<Unit> {
+        finishWrites += isFinished to position
+        beforeFinishReply()
+        return delegate.playback.setFinished(profileId, bookId, isFinished, position)
     }
-    var suspendPatch = false
+
     override val playback: PlaybackApi get() = this
 
     override suspend fun openSession(profileId: ProfileId, bookId: LibraryItemId): AppResult<PlaybackSession> =

@@ -1,5 +1,6 @@
 package com.example.shelfplayer.playback
 
+import androidx.media3.common.MediaItem
 import com.example.shelfplayer.core.model.library.PlaybackSession
 import com.example.shelfplayer.core.model.playback.SyncTrigger
 import com.example.shelfplayer.domain.playback.ResumeBaseline
@@ -38,6 +39,10 @@ class BookChanges @Inject internal constructor(
     private val resumeFreshness: ResumeFreshnessCoordinator,
     private val listeningHistory: ListeningHistoryRecorder,
 ) {
+    private data class Restart(val session: PlaybackSession, val installed: MediaItem? = null)
+
+    private var restart: Restart? = null
+
     /**
      * Commits durable session bookkeeping before publishing the new book to the player.
      * Only a direct phone Play gets the one-shot freshness exemption for its just-opened session.
@@ -49,11 +54,31 @@ class BookChanges @Inject internal constructor(
         install: () -> Unit,
     ): Boolean = sessionSync.acceptSession(session, stillAuthorized) {
         listeningHistory.onBookOpened(session.bookId, session.chapters, session.startAt, session.profileId)
-        resumeBaseline.stageServerPosition(session.bookId, session.serverAcknowledgedStartPosition())
+        val serverStart = session.serverAcknowledgedStartPosition()
+        resumeBaseline.stageServerPosition(session.bookId, serverStart)
         resumeFreshness.onSessionOpenedImmediately(session, initialPlayWillFollow)
         sleepTimer.onBookChangedImmediately(session.chapters)
         autoRewind.onBookChanged(session.chapters)
+        restart = serverStart?.let { Restart(session) }
         install()
+    }
+
+    /** A controller dispatch can be declined by the service. Bind only the next real installation. */
+    internal fun onMediaItemTransition(item: MediaItem?) {
+        val pending = restart ?: return
+        restart = null
+        if (pending.installed != null || item == null || !MediaItems.isReadyToPlay(item)) return
+        val session = pending.session
+        if (MediaItems.ownerOf(item) == session.profileId && MediaItems.bookIdOf(item) == session.bookId) {
+            restart = pending.copy(installed = item)
+        }
+    }
+
+    /** One playback edge for this exact installation, even across rebuffering and later resumes. */
+    internal fun takeStartedSession(item: MediaItem): PlaybackSession? {
+        val pending = restart?.takeIf { it.installed === item } ?: return null
+        restart = null
+        return pending.session
     }
 
     /** PRODUCT_SPEC PLAY-004 — "chapter change" is one of the seven sync triggers. */

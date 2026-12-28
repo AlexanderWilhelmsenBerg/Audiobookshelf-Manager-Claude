@@ -38,6 +38,9 @@ class RefreshingPlaybackRepository @Inject constructor(
         return delegate.openSession(owner, bookId)
     }
 
+    override suspend fun onPlaybackStarted(session: PlaybackSession, position: Duration) =
+        delegate.onPlaybackStarted(session, position)
+
     override suspend fun recordPosition(
         bookId: LibraryItemId,
         position: Duration,
