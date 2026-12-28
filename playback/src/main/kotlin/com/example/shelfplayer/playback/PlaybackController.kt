@@ -19,7 +19,6 @@ import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.flatMap
 import com.example.shelfplayer.core.model.library.Chapter
 import com.example.shelfplayer.core.model.library.PlaybackSession
-import com.example.shelfplayer.core.model.map
 import com.example.shelfplayer.core.model.playback.AudioOutput
 import com.example.shelfplayer.core.model.playback.AudioOutputLockStatus
 import com.example.shelfplayer.core.model.playback.AudioOutputPresentation
@@ -38,9 +37,7 @@ import com.example.shelfplayer.domain.usecase.OpenPlaybackSessionUseCase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -149,7 +146,7 @@ class PlaybackController @Inject constructor(
     private var controller: MediaController? = null
     private var controllerToken: SessionToken? = null
     private var ticker: Job? = null
-    private var phoneOpen: Job? = null
+    private var phoneOpen: PhoneRequest? = null
 
     /**
      * Media3 owns connection liveness; a non-null Kotlin reference is not proof that its session still exists.
@@ -185,46 +182,44 @@ class PlaybackController @Inject constructor(
      */
     private var lastChapter: Chapter? = null
 
-    private data class PhoneBook(val owner: PlaybackOpenOwner, val session: PlaybackSession)
+    private class PhoneRequest
 
     /**
-     * PLAY-001. Shelf and details have separate ViewModels. Only the latest phone tap may install
-     * a book or return a result to its screen. The child job covers just session resolution.
-     * Once it completes, its identity still guards the durable handoff without cancelling it.
+     * PLAY-001 / AUTH-004. Each screen owns its lookup. A newer tap revokes the older request's
+     * authority to retry, install or report a result. An in-flight credential rotation must finish
+     * saving the replacement token even when the listener chooses a different book.
      */
     suspend fun play(bookId: LibraryItemId): AppResult<Unit> = withContext(mainDispatcher) {
-        val request = async(start = CoroutineStart.LAZY) {
-            profileRepository.capturePlaybackOpenOwner().flatMap { owner ->
-                openPlaybackSession(owner, bookId).map { PhoneBook(owner, it) }
-            }
-        }
-        val previous = phoneOpen
+        val request = PhoneRequest()
         phoneOpen = request
         _state.value = _state.value.copy(isLoading = true, openingBookId = bookId)
-        previous?.cancel()
         try {
-            val result = request.await().flatMap { book ->
-                start(book.session, book.owner, startPlaying = true, phoneRequest = request)
+            val result = profileRepository.capturePlaybackOpenOwner().flatMap { owner ->
+                val opened = openPlaybackSession(owner, bookId) { ensureRequested(request) }
+                opened.flatMap { start(it, owner, startPlaying = true, phoneRequest = request) }
             }
-            if (phoneOpen !== request) throw CancellationException("A newer playback command was issued")
+            ensureRequested(request)
             result
         } finally {
             retirePhoneOpen(request)
         }
     }
 
+    private fun ensureRequested(request: PhoneRequest) {
+        if (phoneOpen !== request) throw CancellationException("A newer playback command was issued")
+    }
+
     /** A direct command on the loaded book also supersedes a pending shelf or details request. */
-    private fun retirePhoneOpen(request: Job? = phoneOpen) {
+    private fun retirePhoneOpen(request: PhoneRequest? = phoneOpen) {
         if (request == null || request !== phoneOpen) return
         phoneOpen = null
         _state.value = _state.value.copy(
             openingBookId = null,
             isLoading = controller?.playbackState == Player.STATE_BUFFERING,
         )
-        request.cancel()
     }
 
-    private fun currentPhoneRequest(request: Job?): Boolean = request == null || phoneOpen === request
+    private fun currentPhoneRequest(request: PhoneRequest?): Boolean = request == null || phoneOpen === request
 
     val system = SystemAccess()
 
@@ -423,7 +418,7 @@ class PlaybackController @Inject constructor(
         owner: PlaybackOpenOwner,
         startPlaying: Boolean,
         stillAuthorized: suspend () -> Boolean = { true },
-        phoneRequest: Job? = null,
+        phoneRequest: PhoneRequest? = null,
     ): AppResult<Unit> = withContext(mainDispatcher) {
         if (!currentPhoneRequest(phoneRequest) || !stillAuthorized()) return@withContext playbackProfileChanged()
         val media = connect() ?: return@withContext AppResult.Failure(
@@ -458,7 +453,7 @@ class PlaybackController @Inject constructor(
         owner: PlaybackOpenOwner,
         startPlaying: Boolean,
         stillAuthorized: suspend () -> Boolean,
-        phoneRequest: Job?,
+        phoneRequest: PhoneRequest?,
     ): Boolean {
         if (!currentPhoneRequest(phoneRequest) || !stillAuthorized()) return false
         if (!owner.isCurrent(profileRepository)) return false

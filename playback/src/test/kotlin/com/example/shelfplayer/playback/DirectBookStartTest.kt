@@ -7,10 +7,12 @@ import com.example.shelfplayer.core.model.AppError
 import com.example.shelfplayer.core.model.AppResult
 import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ProfileId
+import com.example.shelfplayer.core.model.auth.SessionStatus
 import com.example.shelfplayer.core.model.library.PlayableTrack
 import com.example.shelfplayer.core.model.library.PlaybackSession
 import com.example.shelfplayer.core.model.playback.PlaybackSettings
 import com.example.shelfplayer.core.model.playback.PlaybackSpeed
+import com.example.shelfplayer.domain.repository.AuthRepository
 import com.example.shelfplayer.domain.repository.LibraryRepository
 import com.example.shelfplayer.domain.repository.PlaybackHistoryRepository
 import com.example.shelfplayer.domain.repository.PlaybackOpenOwner
@@ -59,7 +61,7 @@ class DirectBookStartTest {
             s.holdPreparation = true
             s.tap(FIRST)
             s.finish(FIRST)
-            assertEquals(listOf(FIRST),s.accepted)
+            assertEquals(listOf(FIRST), s.accepted)
             s.flush()
             s.releasePreparation.complete(Unit)
             runCurrent()
@@ -68,30 +70,37 @@ class DirectBookStartTest {
     }
 
     @Test
-    fun reviewControlRefreshReturnsBeforeSupersession() = runTest {
-        Starts(this, forwarding = true).use { s ->
-            s.attach()
-            s.tap(FIRST)
-            s.challenge()
-            assertTrue(s.renewalBegan.isCompleted)
-            s.returnRenewal.complete(Unit)
+    fun `a newer tap allows one started credential rotation to finish without retrying the stale book`() = runTest {
+        Starts(this).use { starts ->
+            starts.attach()
+            starts.tap(FIRST)
+            starts.challengeFirstOpen()
+            starts.tap(SECOND)
+            starts.finish(SECOND)
+            assertEquals(listOf(SECOND), starts.successes)
+            starts.releaseRenewal.complete(Unit)
             runCurrent()
-            s.tap(SECOND)
-            s.finish(SECOND, fail = true)
-            assertTrue(s.persisted)
+            assertEquals(1, starts.savedRenewals)
+            assertEquals(listOf(FIRST, SECOND), starts.opened)
+            assertEquals(listOf(SECOND), starts.accepted)
+            assertEquals(listOf(SECOND), starts.successes)
+            assertTrue(starts.errors.isEmpty())
         }
     }
+
     @Test
-    fun reviewCancelRefresh() = runTest {
-        Starts(this, forwarding = true).use { s ->
-            s.attach()
-            s.tap(FIRST)
-            s.challenge()
-            assertTrue(s.renewalBegan.isCompleted)
-            s.tap(SECOND)
-            s.returnRenewal.complete(Unit)
-            s.finish(SECOND, fail = true)
-            assertTrue(s.persisted, "A new tap cancelled the refresh before its result could be saved")
+    fun `a current phone request retries once after saving the renewed credentials`() = runTest {
+        Starts(this).use { starts ->
+            starts.attach()
+            starts.tap(FIRST)
+            starts.challengeFirstOpen()
+            starts.releaseRenewal.complete(Unit)
+            runCurrent()
+            assertEquals(1, starts.savedRenewals)
+            assertEquals(listOf(FIRST, FIRST), starts.opened)
+            starts.finish(FIRST)
+            assertEquals(listOf(FIRST), starts.successes)
+            assertTrue(starts.errors.isEmpty())
         }
     }
 
@@ -103,13 +112,12 @@ class DirectBookStartTest {
             s.holdPreparation = true
             s.tap(FIRST)
             s.finish(FIRST)
-            assertEquals(listOf(FIRST),s.accepted)
-            val generation = s.generation()
+            assertEquals(listOf(FIRST), s.accepted)
             s.controller.system.finishTvTransfer(ack)
             s.flush()
             s.releasePreparation.complete(Unit)
             runCurrent()
-            assertEquals(listOf(FIRST), s.successes, "TV reply command generation $generation to ${s.generation()}, errors ${s.errors.size}, playerEmpty=${s.media.currentMediaItem == null}")
+            assertEquals(listOf(FIRST), s.successes)
         }
     }
 
@@ -144,6 +152,7 @@ class DirectBookStartTest {
             assertTrue(s.errors.isEmpty(), "The revoked request displayed a playback error")
         }
     }
+
     @Test
     fun `a late first open cannot install over the newer book or expand its player`() = runTest {
         Starts(this).use { starts ->
@@ -274,7 +283,11 @@ class DirectBookStartTest {
         }
     }
 
-    private class Starts(private val scope: TestScope, playing: Boolean = false, forwarding: Boolean = false) : AutoCloseable {
+    private class Starts(
+        private val scope: TestScope,
+        playing: Boolean = false,
+        forwarding: Boolean = false,
+    ) : AutoCloseable {
         private val fixture = PlaybackServiceCommandContinuityFixture(scope).apply {
             if (playing) {
                 reportedIsPlaying = true
@@ -283,9 +296,11 @@ class DirectBookStartTest {
         }
         private val service = fixture.service
         private val context = RuntimeEnvironment.getApplication()
-        private val mediaSession = MediaSession.Builder(context, if (forwarding) fixture.forwarding else fixture.player).build()
+        private val sessionPlayer = if (forwarding) fixture.forwarding else fixture.player
+        private val mediaSession = MediaSession.Builder(context, sessionPlayer).build()
         private val live = LivePlaybackSession().apply { publish(mediaSession.token) }
         private val pending = mutableMapOf<LibraryItemId, CompletableDeferred<AppResult<PlaybackSession>>>()
+        val opened = mutableListOf<LibraryItemId>()
         val accepted = mutableListOf<LibraryItemId>()
         var holdPreparation = false
         val releasePreparation = CompletableDeferred<Unit>()
@@ -299,19 +314,25 @@ class DirectBookStartTest {
             override fun stableActiveProfileGeneration() = 0L
         }
         private val repository = object : PlaybackRepository by unusedPlaybackDependency<PlaybackRepository>() {
-            override suspend fun recordPosition(bookId: LibraryItemId, position: Duration, duration: Duration, owner: ProfileId?) = AppResult.Success(Unit)
+            override suspend fun recordPosition(
+                bookId: LibraryItemId,
+                position: Duration,
+                duration: Duration,
+                owner: ProfileId?,
+            ) = AppResult.Success(Unit)
+
             override suspend fun openSession(
                 owner: PlaybackOpenOwner,
                 bookId: LibraryItemId,
             ): AppResult<PlaybackSession> {
                 assertEquals(PROFILE, owner.profileId)
+                opened += bookId
                 val result = CompletableDeferred<AppResult<PlaybackSession>>()
                 pending[bookId] = result
                 return result.await()
             }
         }
         private val sessions = object : TestSessionSyncRepository() {
-
             override suspend fun openSession(session: PlaybackSession, startedAt: Instant): AppResult<String> {
                 accepted += session.bookId
                 if (holdPreparation) releasePreparation.await()
@@ -331,29 +352,47 @@ class DirectBookStartTest {
             check(method.substringBefore('-') == "record")
             Unit
         }
-        val renewalBegan = CompletableDeferred<Unit>()
-        val returnRenewal = CompletableDeferred<Unit>()
-        var persisted = false
-        private val renewal = object : com.example.shelfplayer.domain.repository.AuthRepository by unusedPlaybackDependency<com.example.shelfplayer.domain.repository.AuthRepository>() {
-            override suspend fun renewSession(profileId: ProfileId): AppResult<com.example.shelfplayer.core.model.auth.SessionStatus> {
+        private val renewalBegan = CompletableDeferred<Unit>()
+        val releaseRenewal = CompletableDeferred<Unit>()
+        var savedRenewals = 0
+            private set
+        private val renewal = object : AuthRepository by unusedPlaybackDependency<AuthRepository>() {
+            override suspend fun renewSession(profileId: ProfileId): AppResult<SessionStatus> {
+                assertEquals(PROFILE, profileId)
+                // The server already consumed the old refresh token. The response is still in flight.
                 renewalBegan.complete(Unit)
-                returnRenewal.await()
-                persisted = true
-                return AppResult.Success(com.example.shelfplayer.core.model.auth.SessionStatus.Active)
+                releaseRenewal.await()
+                savedRenewals++
+                return AppResult.Success(SessionStatus.Active)
             }
         }
-        fun challenge() {
+
+        fun challengeFirstOpen() {
             pending.getValue(FIRST).complete(AppResult.Failure(AppError.Authentication()))
             scope.runCurrent()
+            assertTrue(renewalBegan.isCompleted)
+            assertEquals(0, savedRenewals)
         }
+
         fun bindService() {
             fixture.player.setMediaItem(MediaItems.queueFor(session(ORIGINAL), openProfileGeneration = 0L).item, 12_000L)
             sync.attach(fixture.player, { fixture.commandGeneration() }) { it.bookPosition() }
             attach()
         }
+
         fun generation() = fixture.commandGeneration()
-        fun newerPause() { fixture.forwarding.handleSetPlayWhenReady(false).get() }
-        fun flush() { repeat(4) { shadowOf(Looper.getMainLooper()).idle(); scope.runCurrent() } }
+
+        fun newerPause() {
+            fixture.forwarding.handleSetPlayWhenReady(false).get()
+        }
+
+        fun flush() {
+            repeat(4) {
+                shadowOf(Looper.getMainLooper()).idle()
+                scope.runCurrent()
+            }
+        }
+
         private val opener = OpenPlaybackSessionUseCase(
             profiles,
             repository,
