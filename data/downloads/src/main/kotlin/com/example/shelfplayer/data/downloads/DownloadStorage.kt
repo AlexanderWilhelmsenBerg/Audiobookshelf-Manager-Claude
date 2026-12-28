@@ -267,17 +267,17 @@ class DownloadStorage @Inject constructor(
      *
      * @return how many bytes were reclaimed, for the log and for the storage screen.
      */
-    fun sweepOrphans(keep: Set<Pair<String, String>>): Long {
+    internal fun sweepOrphans(keep: Set<Pair<String, String>>, sweep: DownloadCopyLocks.Sweep): Long {
         // Across every root. Orphans are exactly the files no manifest points at, so a sweep that only
         // looked at the current root would leave the old volume's litter permanently unreachable — nothing
         // else in the app can find it either.
         val live = keep.mapTo(mutableSetOf()) { (serverId, itemId) ->
             DownloadPaths.itemDirectory(serverId, itemId).joinToString(File.separator)
         }
-        return roots().sumOf { base -> sweepRoot(base, live) }
+        return roots().sumOf { base -> sweepRoot(base, live, sweep) }
     }
 
-    private fun sweepRoot(base: File, live: Set<String>): Long {
+    private fun sweepRoot(base: File, live: Set<String>, sweep: DownloadCopyLocks.Sweep): Long {
         val root = File(base, DownloadPaths.ROOT_DIRECTORY)
         if (!root.isDirectory) return 0
         var reclaimed = 0L
@@ -285,14 +285,13 @@ class DownloadStorage @Inject constructor(
             serverDirectory.listFiles().orEmpty().forEach { itemDirectory ->
                 val relative = itemDirectory.relativeTo(base).path
                 if (relative !in live) {
-                    reclaimed += itemDirectory.walkBottomUp().filter(File::isFile).sumOf(File::length)
-                    itemDirectory.deleteRecursively()
+                    reclaimed += sweep.reclaim(relative) {
+                        val bytes = itemDirectory.walkBottomUp().filter(File::isFile).sumOf(File::length)
+                        if (itemDirectory.deleteRecursively()) bytes else 0L
+                    }
                 }
             }
-            // An empty server directory is left behind by the loop above and is pure litter.
-            if (serverDirectory.isDirectory && serverDirectory.listFiles().orEmpty().isEmpty()) {
-                serverDirectory.delete()
-            }
+            // Keep the shared parent. Another book may be creating its directory under it right now.
         }
         return reclaimed
     }

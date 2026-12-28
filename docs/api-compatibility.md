@@ -5,6 +5,11 @@ unsent positions and only updates a synced position from a strictly newer server
 bookmark replacement preserves pending creates, renames and deletions. The server requests, response
 fields and Room schema are unchanged. See [refresh regression coverage](testing.md#what-is-covered-today).
 
+Startup cleanup (DL-001) skips any book with a download request or removal in progress or completed
+since the manifest scan began. A later scan can reclaim abandoned files on either storage volume.
+This uses the existing in-process copy locks. It changes neither the download schema nor server requests.
+`BookDownloaderTest` exercises a new download completing during cleanup and an in-flight claim.
+
 The passive drive recorder exports `attempts[].media3OutputClockSamples` alongside route observations.
 Earlier local records can contain `nativeRouteSamples[].headFrames`. A single selected-drive export
 can contain drives from both versions. [Drive diagnostics](testing/unified-diagnostics.md#daily-android-auto-capture)

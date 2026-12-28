@@ -318,9 +318,10 @@ class BookDownloader @Inject constructor(
      * where even the manifest is gone, which is the only case nothing else can reach.
      */
     override suspend fun sweepOrphans(): AppResult<Long> {
+        val sweep = copyLocks.beginSweep()
         val live = repository.observeAll().first()
             .mapTo(mutableSetOf()) { book -> book.serverId.value to book.itemId.value }
-        val reclaimed = storage.sweepOrphans(live)
+        val reclaimed = storage.sweepOrphans(live, sweep)
         if (reclaimed > 0) {
             logger.info(
                 LogCategory.Sync,

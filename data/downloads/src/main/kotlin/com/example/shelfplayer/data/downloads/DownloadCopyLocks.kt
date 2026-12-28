@@ -2,9 +2,12 @@ package com.example.shelfplayer.data.downloads
 
 import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ServerId
+import com.example.shelfplayer.core.model.download.DownloadPaths
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -18,14 +21,40 @@ import javax.inject.Singleton
  */
 @Singleton
 class DownloadCopyLocks @Inject constructor() {
-    private val locks = ConcurrentHashMap<String, Mutex>()
-
-    suspend fun <T> withLock(serverId: ServerId, itemId: LibraryItemId, block: suspend () -> T): T {
-        val key = serverId.value + KEY_SEPARATOR + itemId.value
-        return locks.computeIfAbsent(key) { Mutex() }.withLock { block() }
+    private class Copy {
+        val mutex = Mutex()
+        var lastChange = 0L
     }
 
-    private companion object {
-        const val KEY_SEPARATOR = "\u001f"
+    private val locks = ConcurrentHashMap<String, Copy>()
+    private val changes = AtomicLong()
+
+    suspend fun <T> withLock(serverId: ServerId, itemId: LibraryItemId, block: suspend () -> T): T {
+        // Use the same normalized path as the sweep. Raw IDs cannot be recovered from directory names.
+        val path = DownloadPaths.itemDirectory(serverId.value, itemId.value).joinToString(File.separator)
+        val copy = locks.computeIfAbsent(path) { Copy() }
+        return copy.mutex.withLock {
+            try {
+                block()
+            } finally {
+                // Even a cancelled request may already have written its manifest.
+                copy.lastChange = changes.incrementAndGet()
+            }
+        }
+    }
+
+    /** DL-001. Capture before the Room read. Only an unchanged, idle copy can be deleted from that snapshot. */
+    internal fun beginSweep() = Sweep(changes.get())
+
+    internal inner class Sweep(private val beforeRead: Long) {
+        fun reclaim(path: String, delete: () -> Long): Long {
+            val copy = locks.computeIfAbsent(path) { Copy() }
+            if (!copy.mutex.tryLock()) return 0L
+            return try {
+                if (copy.lastChange > beforeRead) 0L else delete()
+            } finally {
+                copy.mutex.unlock()
+            }
+        }
     }
 }
