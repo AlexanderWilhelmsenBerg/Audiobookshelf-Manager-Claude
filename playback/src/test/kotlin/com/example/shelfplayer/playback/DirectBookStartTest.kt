@@ -17,7 +17,6 @@ import com.example.shelfplayer.domain.repository.PlaybackOpenOwner
 import com.example.shelfplayer.domain.repository.PlaybackRepository
 import com.example.shelfplayer.domain.repository.PlaybackSettingsRepository
 import com.example.shelfplayer.domain.repository.ProfileRepository
-import com.example.shelfplayer.domain.repository.SessionSyncRepository
 import com.example.shelfplayer.domain.usecase.OpenPlaybackSessionUseCase
 import com.example.shelfplayer.domain.usecase.RenewProfileSessionUseCase
 import com.example.shelfplayer.domain.usecase.RequireProfileReauthenticationUseCase
@@ -26,6 +25,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
@@ -38,6 +38,7 @@ import org.robolectric.annotation.LooperMode
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
@@ -84,20 +85,118 @@ class DirectBookStartTest {
             starts.finish(FIRST, fail = true)
             assertTrue(starts.controller.state.value.isLoading)
             assertTrue(starts.errors.isEmpty())
+            advanceTimeBy(1.seconds)
+            assertTrue(starts.controller.state.value.isLoading, "the position ticker must preserve the pending open")
+            assertEquals(SECOND, starts.controller.state.value.openingBookId)
             starts.finish(SECOND)
             assertEquals(listOf(SECOND), starts.successes)
             assertEquals(listOf(SECOND), starts.accepted)
         }
     }
 
-    private class Starts(private val scope: TestScope) : AutoCloseable {
-        private val fixture = PlaybackServiceCommandContinuityFixture(scope)
+    @Test
+    fun `a later tap revokes a prepared book without cancelling the durable handoff`() = runTest {
+        Starts(this).use { starts ->
+            starts.attach()
+            starts.holdPreparation = true
+            starts.tap(FIRST)
+            starts.finish(FIRST)
+            assertEquals(listOf(FIRST), starts.accepted)
+            starts.tap(SECOND)
+            starts.finish(SECOND, fail = true)
+            starts.releasePreparation.complete(Unit)
+            runCurrent()
+            assertEquals(listOf(false), starts.installed)
+            assertEquals(ORIGINAL, starts.controller.state.value.bookId)
+            assertTrue(starts.successes.isEmpty())
+            assertEquals(listOf(SECOND), starts.errors)
+            assertFalse(starts.controller.state.value.isLoading)
+        }
+    }
+
+    @Test
+    fun `resuming the loaded book supersedes a slower shelf request`() = runTest {
+        Starts(this).use { starts ->
+            starts.attach()
+            starts.tap(FIRST)
+            assertFalse(starts.media.isPlaying)
+            starts.controller.togglePlayPause()
+            runCurrent()
+            assertTrue(starts.media.playWhenReady)
+            starts.finish(FIRST)
+            assertTrue(starts.accepted.isEmpty())
+            assertEquals(ORIGINAL.value, starts.media.currentMediaItem?.mediaId)
+            starts.assertNoOpenResult()
+        }
+    }
+
+    @Test
+    fun `pausing the loaded book revokes a prepared replacement without cancelling the handoff`() = runTest {
+        Starts(this, playing = true).use { starts ->
+            starts.attach()
+            starts.holdPreparation = true
+            starts.tap(FIRST)
+            starts.finish(FIRST)
+            assertEquals(listOf(FIRST), starts.accepted)
+            assertTrue(starts.media.isPlaying)
+            starts.controller.togglePlayPause()
+            runCurrent()
+            assertFalse(starts.media.playWhenReady)
+            assertNull(starts.controller.state.value.openingBookId)
+            assertFalse(starts.controller.state.value.isLoading)
+            starts.releasePreparation.complete(Unit)
+            runCurrent()
+            assertEquals(listOf(false), starts.installed)
+            assertEquals(ORIGINAL.value, starts.media.currentMediaItem?.mediaId)
+            assertFalse(starts.media.playWhenReady)
+            starts.assertNoOpenResult()
+        }
+    }
+
+    @Test
+    fun `retry on the current book suppresses a stale shelf error`() = runTest {
+        Starts(this).use { starts ->
+            starts.attach()
+            starts.tap(FIRST)
+            starts.controller.retry()
+            runCurrent()
+            assertTrue(starts.media.playWhenReady)
+            starts.finish(FIRST, fail = true)
+            assertEquals(ORIGINAL.value, starts.media.currentMediaItem?.mediaId)
+            starts.assertNoOpenResult()
+        }
+    }
+
+    @Test
+    fun `Stop prevents the outstanding shelf request from rebuilding a cleared queue`() = runTest {
+        Starts(this).use { starts ->
+            starts.attach()
+            starts.tap(FIRST)
+            starts.controller.stop()
+            runCurrent()
+            starts.finish(FIRST)
+            assertTrue(starts.accepted.isEmpty())
+            assertNull(starts.media.currentMediaItem)
+            starts.assertNoOpenResult()
+        }
+    }
+
+    private class Starts(private val scope: TestScope, playing: Boolean = false) : AutoCloseable {
+        private val fixture = PlaybackServiceCommandContinuityFixture(scope).apply {
+            if (playing) {
+                reportedIsPlaying = true
+                player.playWhenReady = true
+            }
+        }
         private val service = fixture.service
         private val context = RuntimeEnvironment.getApplication()
         private val mediaSession = MediaSession.Builder(context, fixture.player).build()
         private val live = LivePlaybackSession().apply { publish(mediaSession.token) }
         private val pending = mutableMapOf<LibraryItemId, CompletableDeferred<AppResult<PlaybackSession>>>()
         val accepted = mutableListOf<LibraryItemId>()
+        var holdPreparation = false
+        val releasePreparation = CompletableDeferred<Unit>()
+        val installed = mutableListOf<Boolean>()
         val successes = mutableListOf<LibraryItemId>()
         val errors = mutableListOf<LibraryItemId>()
 
@@ -117,13 +216,19 @@ class DirectBookStartTest {
                 return result.await()
             }
         }
-        private val sessions = object : SessionSyncRepository by unusedPlaybackDependency<SessionSyncRepository>() {
+        private val sessions = object : TestSessionSyncRepository() {
             override suspend fun openSession(session: PlaybackSession, startedAt: Instant): AppResult<String> {
                 accepted += session.bookId
+                if (holdPreparation) releasePreparation.await()
                 return AppResult.Success(session.id)
             }
+
+            override suspend fun resolvePreparation(sessionId: String, installed: Boolean) {
+                this@Starts.installed += installed
+            }
         }
-        private val settings = object : PlaybackSettingsRepository by unusedPlaybackDependency<PlaybackSettingsRepository>() {
+        private val unusedSettings = unusedPlaybackDependency<PlaybackSettingsRepository>()
+        private val settings = object : PlaybackSettingsRepository by unusedSettings {
             override fun observeSettings() = flowOf(PlaybackSettings.Default)
             override suspend fun speedFor(bookId: LibraryItemId) = PlaybackSpeed.Normal
         }
@@ -170,7 +275,21 @@ class DirectBookStartTest {
             service.mainDispatcher,
         )
 
+        val media: MediaController get() = controller.playbackField("controller")
+
+        fun assertNoOpenResult() {
+            assertNull(controller.state.value.openingBookId)
+            assertTrue(successes.isEmpty())
+            assertTrue(errors.isEmpty())
+        }
+
         fun tapBoth() {
+            attach()
+            tap(FIRST)
+            tap(SECOND)
+        }
+
+        fun attach() {
             scope.backgroundScope.launch { controller.observeExistingSessions() }
             val looper = shadowOf(Looper.getMainLooper())
             var attempts = MAX_PUMPS
@@ -180,17 +299,18 @@ class DirectBookStartTest {
                 Thread.yield()
             }
             assertEquals(ORIGINAL, controller.state.value.bookId)
-            for (book in listOf(FIRST, SECOND)) {
-                // These callbacks represent the only two results the screen handles, expand or show an error.
-                scope.backgroundScope.launch {
-                    when (controller.play(book)) {
-                        is AppResult.Success -> successes += book
-                        is AppResult.Failure -> errors += book
-                    }
+        }
+
+        fun tap(book: LibraryItemId) {
+            // These callbacks represent the only two results the screen handles, expand or show an error.
+            scope.backgroundScope.launch {
+                when (controller.play(book)) {
+                    is AppResult.Success -> successes += book
+                    is AppResult.Failure -> errors += book
                 }
-                scope.runCurrent()
-                assertTrue(book in pending)
             }
+            scope.runCurrent()
+            assertTrue(book in pending)
         }
 
         fun finish(book: LibraryItemId, fail: Boolean = false) {

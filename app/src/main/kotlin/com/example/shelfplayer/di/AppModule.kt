@@ -157,7 +157,7 @@ interface AppModule {
             }
 
             override suspend fun play(bookId: LibraryItemId) {
-                controller.play(bookId)
+                controller.system.resumeOnOpen(bookId)
             }
         }
 

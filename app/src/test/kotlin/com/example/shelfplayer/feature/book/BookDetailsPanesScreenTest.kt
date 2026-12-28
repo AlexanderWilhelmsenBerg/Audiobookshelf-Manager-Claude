@@ -60,6 +60,14 @@ class BookDetailsPanesScreenTest {
         assertEquals(listOf(book().id), opened)
     }
 
+    @Test
+    fun `a different book can be chosen while the first one is opening`() {
+        val opened = mutableListOf<LibraryItemId>()
+        render(opening = LibraryItemId("other"), onPlay = { opened += it })
+        composeRule.onNodeWithText("Play").assertIsDisplayed().performClick()
+        assertEquals(listOf(book().id), opened)
+    }
+
     /** A phone stacks: the synopsis heading sits at the left margin, under everything else. */
     @Test
     @Config(qualifiers = "w411dp-h891dp")
@@ -95,7 +103,11 @@ class BookDetailsPanesScreenTest {
     /** Where the synopsis heading starts, in dp from the left edge of the window. */
     private fun aboutHeadingLeftEdge(): Dp = composeRule.onNodeWithText(ABOUT).getUnclippedBoundsInRoot().left
 
-    private fun render(fontScale: Float = 1f, onPlay: (LibraryItemId) -> Unit = {}) {
+    private fun render(
+        fontScale: Float = 1f,
+        opening: LibraryItemId? = null,
+        onPlay: (LibraryItemId) -> Unit = {},
+    ) {
         composeRule.setContent {
             val density = Density(density = LocalDensity.current.density, fontScale = fontScale)
             CompositionLocalProvider(LocalDensity provides density) {
@@ -107,7 +119,8 @@ class BookDetailsPanesScreenTest {
                         author = null,
                         artworkUri = null,
                         isPlaying = false,
-                        isLoading = false,
+                        isLoading = opening != null,
+                        openingBookId = opening,
                         position = Duration.ZERO,
                         duration = Duration.ZERO,
                     ),

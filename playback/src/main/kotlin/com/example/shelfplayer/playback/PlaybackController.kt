@@ -16,8 +16,10 @@ import com.example.shelfplayer.core.model.AppError
 import com.example.shelfplayer.core.model.AppResult
 import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ProfileId
+import com.example.shelfplayer.core.model.flatMap
 import com.example.shelfplayer.core.model.library.Chapter
 import com.example.shelfplayer.core.model.library.PlaybackSession
+import com.example.shelfplayer.core.model.map
 import com.example.shelfplayer.core.model.playback.AudioOutput
 import com.example.shelfplayer.core.model.playback.AudioOutputLockStatus
 import com.example.shelfplayer.core.model.playback.AudioOutputPresentation
@@ -33,9 +35,12 @@ import com.example.shelfplayer.domain.repository.ProfileRepository
 import com.example.shelfplayer.domain.repository.capturePlaybackOpenOwner
 import com.example.shelfplayer.domain.repository.playbackProfileChanged
 import com.example.shelfplayer.domain.usecase.OpenPlaybackSessionUseCase
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -144,6 +149,7 @@ class PlaybackController @Inject constructor(
     private var controller: MediaController? = null
     private var controllerToken: SessionToken? = null
     private var ticker: Job? = null
+    private var phoneOpen: Job? = null
 
     /**
      * Media3 owns connection liveness; a non-null Kotlin reference is not proof that its session still exists.
@@ -179,19 +185,55 @@ class PlaybackController @Inject constructor(
      */
     private var lastChapter: Chapter? = null
 
+    private data class PhoneBook(val owner: PlaybackOpenOwner, val session: PlaybackSession)
+
     /**
-     * PRODUCT_SPEC PLAY-001 — opens a session and starts it at the position the server reported.
-     *
-     * Returns a failure the caller can show. The two that a user will actually meet are "you are not
-     * signed in" and "this server could not be reached", and both are worth a message rather than a
-     * play button that does nothing.
+     * PLAY-001. Shelf and details have separate ViewModels. Only the latest phone tap may install
+     * a book or return a result to its screen. The child job covers just session resolution.
+     * Once it completes, its identity still guards the durable handoff without cancelling it.
      */
-    suspend fun play(bookId: LibraryItemId): AppResult<Unit> = open(bookId, startPlaying = true)
+    suspend fun play(bookId: LibraryItemId): AppResult<Unit> = withContext(mainDispatcher) {
+        val request = async(start = CoroutineStart.LAZY) {
+            profileRepository.capturePlaybackOpenOwner().flatMap { owner ->
+                openPlaybackSession(owner, bookId).map { PhoneBook(owner, it) }
+            }
+        }
+        val previous = phoneOpen
+        phoneOpen = request
+        _state.value = _state.value.copy(isLoading = true, openingBookId = bookId)
+        previous?.cancel()
+        try {
+            val result = request.await().flatMap { book ->
+                start(book.session, book.owner, startPlaying = true, phoneRequest = request)
+            }
+            if (phoneOpen !== request) throw CancellationException("A newer playback command was issued")
+            result
+        } finally {
+            retirePhoneOpen(request)
+        }
+    }
+
+    /** A direct command on the loaded book also supersedes a pending shelf or details request. */
+    private fun retirePhoneOpen(request: Job? = phoneOpen) {
+        if (request == null || request !== phoneOpen) return
+        phoneOpen = null
+        _state.value = _state.value.copy(
+            openingBookId = null,
+            isLoading = controller?.playbackState == Player.STATE_BUFFERING,
+        )
+        request.cancel()
+    }
+
+    private fun currentPhoneRequest(request: Job?): Boolean = request == null || phoneOpen === request
 
     val system = SystemAccess()
 
     /** Authorized operations shared by Android entry points. */
     inner class SystemAccess internal constructor() {
+        /** ROUTE-003. Resume on open runs under the startup policy, independently of phone taps. */
+        suspend fun resumeOnOpen(bookId: LibraryItemId): AppResult<Unit> =
+            this@PlaybackController.open(bookId, startPlaying = true)
+
         /** PLAY-002. The TV has already opened the matching session before it requests this checkpoint. */
         suspend fun releaseForTv(
             owner: PlaybackOpenOwner,
@@ -351,7 +393,7 @@ class PlaybackController @Inject constructor(
                 is AppResult.Success -> start(opened.value, owner, startPlaying, stillAuthorized)
             }
         } finally {
-            _state.value = _state.value.copy(isLoading = false)
+            _state.value = _state.value.copy(isLoading = _state.value.openingBookId != null)
         }
         val courtesyArm = !startPlaying && claim != null
         return if (courtesyArm && result is AppResult.Failure && result.error is AppError.Conflict) {
@@ -366,13 +408,15 @@ class PlaybackController @Inject constructor(
         session: PlaybackSession,
         owner: PlaybackOpenOwner,
         startPlaying: Boolean,
-        stillAuthorized: suspend () -> Boolean,
+        stillAuthorized: suspend () -> Boolean = { true },
+        phoneRequest: Job? = null,
     ): AppResult<Unit> = withContext(mainDispatcher) {
-        if (!stillAuthorized()) return@withContext playbackProfileChanged()
+        if (!currentPhoneRequest(phoneRequest) || !stillAuthorized()) return@withContext playbackProfileChanged()
         val media = connect() ?: return@withContext AppResult.Failure(
             AppError.Playback(summary = "The player could not be started.", isRetryable = true),
         )
-        if (session.profileId != owner.profileId || !owner.isCurrent(profileRepository)) {
+        val sameOwner = session.profileId == owner.profileId && owner.isCurrent(profileRepository)
+        if (!sameOwner || !currentPhoneRequest(phoneRequest)) {
             return@withContext playbackProfileChanged()
         }
         if (!startPlaying && media.currentMediaItem.isRealBook()) return@withContext AppResult.Success(Unit)
@@ -381,12 +425,7 @@ class PlaybackController @Inject constructor(
         val queue = MediaItems.queueFor(session, openProfileGeneration = owner.generation)
         val installed = bookChanges.acceptBook(
             session = session,
-            stillAuthorized = {
-                val authorized = stillAuthorized() && owner.isCurrent(profileRepository)
-                val controllerMatches = controller === media && media.isConnected
-                val canReplace = startPlaying || !media.currentMediaItem.isRealBook()
-                authorized && controllerMatches && canReplace
-            },
+            stillAuthorized = { canInstall(media, owner, startPlaying, stillAuthorized, phoneRequest) },
             initialPlayWillFollow = startPlaying,
         ) {
             chapters = session.chapters
@@ -397,6 +436,21 @@ class PlaybackController @Inject constructor(
             if (startPlaying) media.play()
         }
         playbackOpenResult(session, owner, startPlaying, installed)
+    }
+
+    /** Profile validation can suspend, so recheck both the tap and the controller after it returns. */
+    private suspend fun canInstall(
+        media: MediaController,
+        owner: PlaybackOpenOwner,
+        startPlaying: Boolean,
+        stillAuthorized: suspend () -> Boolean,
+        phoneRequest: Job?,
+    ): Boolean {
+        if (!currentPhoneRequest(phoneRequest) || !stillAuthorized()) return false
+        if (!owner.isCurrent(profileRepository)) return false
+        val controllerMatches = controller === media && media.isConnected
+        val canReplace = startPlaying || !media.currentMediaItem.isRealBook()
+        return currentPhoneRequest(phoneRequest) && controllerMatches && canReplace
     }
 
     private suspend fun playbackOpenResult(
@@ -438,6 +492,7 @@ class PlaybackController @Inject constructor(
      */
     fun togglePlayPause() {
         applicationScope.launch(mainDispatcher) {
+            retirePhoneOpen()
             val media = connect() ?: return@launch
             if (media.isPlaying) media.pause() else media.playOrResume()
         }
@@ -451,6 +506,7 @@ class PlaybackController @Inject constructor(
      */
     fun retry() {
         applicationScope.launch(mainDispatcher) {
+            retirePhoneOpen()
             val media = connect() ?: return@launch
             media.playOrResume()
         }
@@ -609,6 +665,7 @@ class PlaybackController @Inject constructor(
      */
     fun stop() {
         applicationScope.launch(mainDispatcher) {
+            retirePhoneOpen()
             controller?.stop()
             controller?.clearMediaItems()
         }
@@ -822,7 +879,8 @@ class PlaybackController @Inject constructor(
         val next = media.playbackUiState(chapters, audioOutputs.positions.effectivePosition(media))
         if (hasCrossedInto(next.currentChapter)) bookChanges.onChapterCrossed()
         lastChapter = next.currentChapter
-        _state.value = next
+        val opening = _state.value.openingBookId
+        _state.value = if (opening == null) next else next.copy(isLoading = true, openingBookId = opening)
     }
 
     /**
@@ -937,6 +995,8 @@ data class PlaybackUiState(
     val playWhenReady: Boolean = isPlaying,
     /** Media3 holds a browse/resume card rather than a playable book. */
     val isResumePlaceholder: Boolean = false,
+    /** A phone request can be resolving while another book is still loaded and playing. */
+    val openingBookId: LibraryItemId? = null,
 ) {
     /** Fraction in `0.0..1.0`; `0` when the duration is not known yet rather than a division by zero. */
     val fractionComplete: Float
