@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.LayerDrawable
 import androidx.annotation.RequiresApi
 import androidx.test.core.app.ApplicationProvider
 import com.example.shelfplayer.BuildConfig
@@ -130,6 +131,28 @@ class LauncherIconsTest {
         assertEquals(BuildConfig.APPLICATION_ID, context.packageName)
         assertEquals(R.string.app_name, context.applicationInfo.labelRes)
         assertEquals("BookWave", context.applicationInfo.loadLabel(context.packageManager).toString())
+    }
+
+    /** Android Auto may load the media browser's icon or the application's normal or round icon. */
+    @SuppressLint("UseSdkSuppress") // The JVM suite runs at API 34.
+    @RequiresApi(33)
+    @Test
+    fun `only the debug host marks its installed and media browser icons`() {
+        val service = context.packageManager.getServiceInfo(
+            ComponentName(context, "com.example.shelfplayer.playback.PlaybackService"),
+            PackageManager.ComponentInfoFlags.of(0),
+        )
+        assertEquals(context.applicationInfo.icon, service.iconResource)
+        listOf(service.iconResource, R.mipmap.ic_launcher, R.mipmap.ic_launcher_round).forEach { resource ->
+            val icon = assertIs<AdaptiveIconDrawable>(context.getDrawable(resource))
+            listOf(icon.foreground, icon.monochrome).forEach { layer ->
+                if (BuildConfig.DEBUG) {
+                    assertEquals(2, assertIs<LayerDrawable>(layer).numberOfLayers)
+                } else {
+                    assertFalse(layer is LayerDrawable)
+                }
+            }
+        }
     }
 
     /** Upgrade reconciliation must not depend on the listener visiting Settings after installing. */

@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.Cast
@@ -46,9 +46,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -67,6 +69,7 @@ import com.example.shelfplayer.core.model.playback.OutputMeasurement
 import com.example.shelfplayer.core.model.playback.OutputTransferStatus
 import com.example.shelfplayer.feature.tvpairing.PairTvActivity
 import com.example.shelfplayer.feature.tvpairing.supportsTvPairingFrom
+import com.example.shelfplayer.playback.R as PlaybackR
 
 /**
  * PRODUCT_SPEC PLAY-002 — the output chooser on the player card.
@@ -189,26 +192,37 @@ private fun ListenOnHeader(onClose: () -> Unit) {
 
 @Composable
 private fun OutputChooserButton(controls: OutputControls, onClick: () -> Unit) {
-    if (BuildConfig.BOOKWAVE_COMPANION) {
-        IconButton(onClick = onClick) {
-            Icon(
-                imageVector = Icons.Filled.BluetoothAudio,
-                contentDescription = stringResource(R.string.player_output_current, selectedOutputLabel(controls)),
-            )
-        }
-        return
-    }
-
+    val picker = stringResource(R.string.player_output_current, selectedOutputLabel(controls))
     val measuredStatus = measuredOutput(controls)?.let {
         stringResource(R.string.player_output_playing_here, it.displayName)
     }
-    FilledTonalButton(
-        onClick = onClick,
-        modifier = Modifier.semantics { measuredStatus?.let { stateDescription = it } },
-    ) {
+    val status = Modifier.semantics { measuredStatus?.let { stateDescription = it } }
+    if (controls.headsetPlayAvailable) {
+        Row {
+            IconButton(onClick = controls.onPlayInHeadset) {
+                Icon(
+                    painter = painterResource(PlaybackR.drawable.ic_headset_output_play),
+                    contentDescription = stringResource(PlaybackR.string.player_headset_play),
+                    tint = Color.Unspecified,
+                )
+            }
+            IconButton(onClick = onClick, modifier = status) {
+                Icon(Icons.Filled.ArrowDropDown, contentDescription = picker)
+            }
+        }
+        return
+    }
+    if (BuildConfig.BOOKWAVE_COMPANION) {
+        IconButton(onClick = onClick, modifier = status) {
+            Icon(Icons.Filled.BluetoothAudio, contentDescription = picker)
+        }
+        return
+    }
+    FilledTonalButton(onClick = onClick, modifier = status) {
         Icon(
-            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-            contentDescription = null,
+            imageVector = Icons.Filled.Headset,
+            contentDescription = picker,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(ButtonDefaults.IconSize),
         )
         Spacer(Modifier.width(ButtonDefaults.IconSpacing))

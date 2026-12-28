@@ -8,6 +8,17 @@ installations. Android TV uses pinned navigation, visible D-pad focus and predic
 The primary control follows [TV playback controls](https://developer.android.com/training/tv/playback/controls).
 Phone and Companion browsing keep their existing layout.
 
+### Verify a paired update
+
+Check the signed main APK for the Android TV launcher before offering it to the Shield. The main
+phone and TV both use `org.homebord.bookwave.debug`. Matching the package and signing key alone
+does not guarantee that the TV launcher is present. On the updated TV, confirm Android resolves
+`android.intent.category.LEANBACK_LAUNCHER` to `BookWaveTvActivity`.
+
+On the phone, the grey headset opens **Listen on**. While Companion plays on the projected car
+and a known headset is available, the green headset starts BookWave. Its arrow still opens
+**Listen on** with the saved TV. Opening the menu alone must leave both books playing.
+
 ### Pair once
 
 Upgrade both devices. Sign in to the same Audiobookshelf URL and user. On the TV, select

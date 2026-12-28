@@ -157,7 +157,7 @@ class DownloadStorageRootsTest {
         val currentOrphan = File(newRoot, "${DownloadPaths.ROOT_DIRECTORY}/$SERVER/also-vanished").apply { mkdirs() }
         File(currentOrphan, "file-9.mp3.part").writeText("nor this")
 
-        val reclaimed = storage.sweepOrphans(keep = emptySet())
+        val reclaimed = storage.sweepOrphans(emptySet(), DownloadCopyLocks().beginSweep())
 
         assertFalse(strandedOrphan.exists(), "the orphan on the old volume went")
         assertFalse(currentOrphan.exists(), "and so did the one on the current volume")
@@ -170,7 +170,7 @@ class DownloadStorageRootsTest {
         val claimed = itemDirectory(oldRoot).apply { mkdirs() }
         File(claimed, "file-1.mp3").writeText("still wanted")
 
-        storage.sweepOrphans(keep = setOf(SERVER to ITEM))
+        storage.sweepOrphans(setOf(SERVER to ITEM), DownloadCopyLocks().beginSweep())
 
         assertTrue(claimed.exists())
     }

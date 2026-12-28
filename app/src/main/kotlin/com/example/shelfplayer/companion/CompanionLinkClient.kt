@@ -3,6 +3,7 @@ package com.example.shelfplayer.companion
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.os.Binder
 import android.os.Bundle
 import android.os.RemoteException
 import com.example.shelfplayer.core.common.dispatcher.ApplicationScope
@@ -55,6 +56,13 @@ internal class CompanionLinkClient @Inject constructor(
     private val _phase = MutableStateFlow(CompanionLinkPhase.Checking)
     val phase = _phase.asStateFlow()
 
+    private val carToken = Binder()
+    private val carPlaying = MutableStateFlow(false)
+
+    fun reportCarPlaying(playing: Boolean) {
+        carPlaying.value = playing
+    }
+
     @Volatile private var approved: CompanionSnapshot? = null
 
     override fun accessFor(profileId: ProfileId): AuthToken? =
@@ -89,6 +97,14 @@ internal class CompanionLinkClient @Inject constructor(
     suspend fun start() {
         if (!access.isPresent) return
         refresh()
+        // Serialize edges with the existing grant check. Its periodic snapshot also repairs a restarted host.
+        scope.launch(io) {
+            carPlaying.collect {
+                lock.withLock {
+                    playbackLink()?.let { (host, id) -> publishPlayback(host, id, carPlaying.value) }
+                }
+            }
+        }
         scope.launch {
             while (isActive) {
                 delay(RECHECK_MS)
@@ -129,6 +145,9 @@ internal class CompanionLinkClient @Inject constructor(
             if (host !in hosts()) return@withLock false
             val result = request(host) as? LinkReply.Approved ?: return@withLock false
             try {
+                playbackLink()?.takeIf { it.first != host }?.let { (previous, id) ->
+                    publishPlayback(previous, id, false)
+                }
                 if (!save(HOST, host)) return@withLock false
                 accept(result.snapshot)
                 true
@@ -170,10 +189,21 @@ internal class CompanionLinkClient @Inject constructor(
 
     private suspend fun dropAuthorization() {
         val old = approved
+        playbackLink()?.let { (host, id) -> publishPlayback(host, id, false) }
+        carPlaying.value = false
         approved = null
         access.get().authorize(null)
         _phase.value = CompanionLinkPhase.ImportRequired
         if (old != null) handover.get().handOver(ProfileId(old.profile.profileId))
+    }
+
+    private fun playbackExtras(playing: Boolean) = Bundle().apply {
+        if (playing) putBinder(CompanionLinkProtocol.CAR_PLAYBACK, carToken)
+    }
+
+    private fun publishPlayback(host: String, installation: String, playing: Boolean) {
+        if (!CompanionLinkProtocol.sameSigner(context, host)) return
+        callHost(host, installation, CompanionLinkProtocol.CAR_PLAYBACK, playbackExtras(playing)) { Unit }
     }
 
     private fun request(host: String, rejected: AuthToken? = null): LinkReply {
@@ -181,16 +211,27 @@ internal class CompanionLinkClient @Inject constructor(
         val installation = installation() ?: return LinkReply.Retry
         val method = if (rejected == null) CompanionLinkProtocol.SESSION else CompanionLinkProtocol.RENEW
         val extras = rejected?.let { Bundle().apply { putString(CompanionLinkProtocol.REJECTED_ACCESS, it.value) } }
+            ?: playbackExtras(carPlaying.value && host == savedHost() && approved != null)
+        return callHost(host, installation, method, extras, ::readReply) ?: LinkReply.Retry
+    }
+
+    private fun <T> callHost(
+        host: String,
+        installation: String,
+        method: String,
+        extras: Bundle,
+        decode: (Bundle?) -> T,
+    ): T? {
         return try {
             val provider = context.contentResolver.acquireUnstableContentProviderClient(CompanionLinkProtocol.uri(host))
-                ?: return LinkReply.Denied
-            provider.use { readReply(it.call(method, installation, extras)) }
+                ?: return decode(null)
+            provider.use { decode(it.call(method, installation, extras)) }
         } catch (_: RemoteException) {
-            LinkReply.Retry
+            null
         } catch (_: SecurityException) {
-            LinkReply.Denied
+            decode(null)
         } catch (_: IllegalArgumentException) {
-            LinkReply.Denied
+            decode(null)
         }
     }
 

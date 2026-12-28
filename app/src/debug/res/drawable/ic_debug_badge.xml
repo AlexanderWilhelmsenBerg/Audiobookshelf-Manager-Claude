@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The cut-out lowercase d survives monochrome tinting. Keep the disk inside the 66 dp safe circle. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFDA65"
+        android:fillType="evenOdd"
+        android:pathData="M38,27.5a9.5,9.5 0,1 0,0 19a9.5,9.5 0,1 0,0 -19Z
+            M40,30.8h2.7v12h-2.6v-1c-0.6,0.8 -1.6,1.2 -2.8,1.2c-2.5,0 -4.3,-2 -4.3,-4.7
+            s1.8,-4.7 4.3,-4.7c1.1,0 2.1,0.4 2.7,1.2Z
+            M37.9,35.9a2.2,2.4 0,1 0,0 4.8a2.2,2.4 0,1 0,0 -4.8Z" />
+</vector>

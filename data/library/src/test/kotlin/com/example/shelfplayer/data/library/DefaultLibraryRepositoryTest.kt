@@ -26,6 +26,7 @@ import com.example.shelfplayer.core.model.library.BookSnapshot
 import com.example.shelfplayer.core.model.library.Library
 import com.example.shelfplayer.core.model.library.LibraryKind
 import com.example.shelfplayer.core.model.library.LibrarySnapshot
+import com.example.shelfplayer.core.model.library.MediaProgress
 import com.example.shelfplayer.core.network.fake.FakeAudiobookshelfGateway
 import com.example.shelfplayer.core.network.fixture.FixtureLibraryLoader
 import com.example.shelfplayer.core.network.gateway.AudiobookshelfGateway
@@ -737,6 +738,38 @@ class DefaultLibraryRepositoryTest {
         assertEquals(0, assertIs<AppResult.Success<Int>>(equal).value)
         assertEquals(0, assertIs<AppResult.Success<Int>>(older).value)
         assertEquals(before, voyageProgress())
+    }
+
+    @Test
+    fun `a single expanded book can refresh clean progress only when strictly newer`() = runTest {
+        repository.refresh(fixtureProfile)
+        val book = checkNotNull(repository.observeBook(fixtureProfile, VOYAGE).first())
+        val initial = checkNotNull(book.progress)
+        val newer = initial.copy(position = 45.minutes, updatedAt = initial.updatedAt.plusSeconds(60))
+
+        suspend fun store(progress: MediaProgress) {
+            writer.writeBook(fixtureProfile, BookSnapshot(book.copy(progress = progress), emptyList(), emptyList()))
+        }
+
+        store(newer)
+        assertEquals(newer, voyageProgress())
+        store(newer.copy(position = 5.minutes))
+        assertEquals(newer, voyageProgress(), "equal timestamp")
+        store(initial)
+        assertEquals(newer, voyageProgress(), "older timestamp")
+    }
+
+    @Test
+    fun `repeated positions in one response apply the newest change once`() = runTest {
+        repository.refresh(fixtureProfile)
+        val before = voyageProgress()
+        val newest = remote(before.updatedAt.plusSeconds(90), 95.minutes)
+        val older = remote(before.updatedAt.plusSeconds(30), 5.minutes)
+
+        val result = repository.writeProgress(fixtureProfile, listOf(newest, older))
+
+        assertEquals(1, assertIs<AppResult.Success<Int>>(result).value)
+        assertEquals(newest.position, voyageProgress().position)
     }
 
     @Test

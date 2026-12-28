@@ -31,6 +31,7 @@
     <!-- Car is an action. The headset text is state when the route is confirmed. -->
     <string name="player_car_action">Play in car</string>
     <string name="player_car_action_active">Playing in car</string>
+    <string name="player_headset_play">Play in headset and keep Companion playing in the car</string>
     <string name="player_headset_action">Playing on %1$s</string>
     <string name="player_headset_action_unknown">Headset</string>
 

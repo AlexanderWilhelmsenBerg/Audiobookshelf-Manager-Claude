@@ -3,6 +3,7 @@ package com.example.shelfplayer.playback
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 
 /**
  * PRODUCT_SPEC PLAY-002 / ADR-0029 §8 — the lit output glyph is published when the route is live.
@@ -18,6 +19,23 @@ import kotlin.test.assertNotEquals
  * exactly what a JVM unit test reading generated `R` fields could silently produce.
  */
 class OutputActionIconsTest {
+
+    @Test
+    fun `a playing Companion offers a distinct play action without losing the route indicator`() {
+        val normal = OutputButtons(showCar = true, showHeadset = true, headsetName = null)
+        val green = normal.copy(companionPlaying = true)
+        assertEquals(R.drawable.ic_headset_output_play, OutputActionIcons.headset(green))
+        assertEquals(R.drawable.ic_headset_output_play_active, OutputActionIcons.headset(green.copy(onHeadset = true)))
+        assertNotEquals(OutputActionIcons.headset(normal), OutputActionIcons.headset(green))
+        assertEquals(NotificationButtons.ACTION_CYCLE_HEADSET_OUTPUT, normal.headsetAction)
+        assertEquals(NotificationButtons.ACTION_PLAY_IN_HEADSET, green.headsetAction)
+        assertEquals(normal.headsetAction, green.copy(companionPlaying = false).headsetAction)
+        val publisher = MediaButtonPublishing.Tracker()
+        publisher.markPublished(normal, true)
+        assertTrue(publisher.needsPublish(green, true))
+        publisher.markPublished(green, true)
+        assertTrue(publisher.needsPublish(normal, true))
+    }
 
     @Test
     fun `the lit and unlit resources are different resources`() {

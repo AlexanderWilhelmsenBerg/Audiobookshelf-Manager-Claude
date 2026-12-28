@@ -186,6 +186,37 @@ class AudioOutputLockChooserScreenTest {
     }
 
     @Test
+    fun `headset plays alongside a live Companion and the normal output picker remains available`() {
+        var live by mutableStateOf(false)
+        var plays = 0
+        var menus = 0
+        val play = label(com.example.shelfplayer.playback.R.string.player_headset_play)
+        val picker = RuntimeEnvironment.getApplication().getString(
+            R.string.player_output_current,
+            label(R.string.player_output_automatic),
+        )
+        compose.setContent {
+            MaterialTheme {
+                AudioOutputAction(
+                    controls = OutputControls.Inert.copy(headsetPlayAvailable = live, onPlayInHeadset = { plays++ }),
+                    expanded = false,
+                    onExpandedChange = { if (it) menus++ },
+                )
+            }
+        }
+        compose.onNodeWithContentDescription(play).assertDoesNotExist()
+        compose.onNodeWithContentDescription(picker).performClick()
+        compose.runOnIdle { live = true }
+        compose.onNodeWithContentDescription(play).assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription(picker).performClick()
+        compose.runOnIdle { live = false }
+        compose.onNodeWithContentDescription(play).assertDoesNotExist()
+        compose.onNodeWithContentDescription(picker).assertIsDisplayed()
+        assertEquals(1, plays)
+        assertEquals(2, menus)
+    }
+
+    @Test
     fun `ineligible unlocked output offers neither Keep nor Release`() {
         render(OutputControls(listOf(output), null, {}))
 

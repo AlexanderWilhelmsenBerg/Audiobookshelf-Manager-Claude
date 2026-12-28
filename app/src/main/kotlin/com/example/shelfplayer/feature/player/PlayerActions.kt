@@ -48,6 +48,8 @@ data class OutputControls(
     val onSelectCar: () -> Unit = {},
     val identityCapability: BluetoothIdentityCapability = BluetoothIdentityCapability.Unsupported,
     val onRefreshIdentityAccess: () -> Unit = {},
+    val headsetPlayAvailable: Boolean = false,
+    val onPlayInHeadset: () -> Unit = {},
 ) {
     companion object {
         /** For a preview, or a test not exercising the chooser. */

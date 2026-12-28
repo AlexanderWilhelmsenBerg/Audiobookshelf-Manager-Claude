@@ -19,8 +19,8 @@ internal object ProgressMappers {
      * PRODUCT_SPEC PLAY-004 — a server-reported position, stored against the profile that asked for it.
      *
      * `hasUnsyncedChanges = false` by construction: this row *came from* the server, so there is
-     * nothing of the device's left in it to upload. Only a caller that has already declined to overwrite
-     * a pending local row may use this — see `DefaultLibraryRepository.writeProgress`.
+     * nothing of the device's left in it to upload. LibrarySnapshotWriter checks for pending local
+     * changes inside its transaction before storing this candidate.
      */
     fun toEntity(
         profileId: ProfileId,

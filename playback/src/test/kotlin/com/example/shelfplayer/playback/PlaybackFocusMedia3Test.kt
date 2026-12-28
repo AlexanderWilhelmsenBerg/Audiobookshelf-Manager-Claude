@@ -39,7 +39,8 @@ class PlaybackFocusMedia3Test {
     fun `the car can abandon Media3 focus before acknowledging without pausing its track`() {
         Fixture().use { f ->
             f.start()
-            val carRequest = f.audio.lastAudioFocusRequest.audioFocusRequest
+            val initialRequest = f.audio.lastAudioFocusRequest
+            val carRequest = initialRequest.audioFocusRequest
             val acknowledgement = AtomicReference<Result<Boolean>>()
             val relinquish: suspend () -> Boolean = { releaseMedia3FocusForHeadset(f.player) }
             relinquish.startCoroutine(object : Continuation<Boolean> {
@@ -54,6 +55,22 @@ class PlaybackFocusMedia3Test {
             assertSame(carRequest, f.audio.lastAbandonedAudioFocusRequest)
             assertTrue(f.player.playWhenReady)
             assertTrue(f.player.isPlaying)
+
+            // The main process can disappear mid-chapter. Restore focus even though the car is still playing.
+            val service = PlaybackService()
+            var observingCalls = true
+            val focus = service.playbackField<PairedCarFocus>("pairedCarFocus")
+            assertTrue(focus.begin({ { observingCalls = false } }) {})
+            service.playbackCall("applyTransportFocus", ExoPlayer::class.java, f.player)
+            assertFalse(observingCalls)
+            assertFalse(focus.active)
+            // Media3 can reuse its AudioFocusRequest. Observe the platform call and the subsequent loss.
+            f.await { f.audio.lastAudioFocusRequest !== initialRequest }
+            assertTrue(f.player.playWhenReady)
+            assertTrue(f.player.isPlaying)
+            f.focus(AudioManager.AUDIOFOCUS_LOSS)
+            f.await { !f.player.playWhenReady }
+            assertFalse(f.player.isPlaying)
         }
     }
 

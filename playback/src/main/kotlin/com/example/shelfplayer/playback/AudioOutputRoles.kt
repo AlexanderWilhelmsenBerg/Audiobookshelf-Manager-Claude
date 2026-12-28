@@ -172,7 +172,14 @@ internal data class OutputButtons(
     val headsetName: String?,
     val onHeadset: Boolean = false,
     val onCar: Boolean = false,
+    val companionPlaying: Boolean = false,
 ) {
+    val headsetAction: String get() = if (companionPlaying) {
+        NotificationButtons.ACTION_PLAY_IN_HEADSET
+    } else {
+        NotificationButtons.ACTION_CYCLE_HEADSET_OUTPUT
+    }
+
     companion object {
         val None = OutputButtons(
             showCar = false,

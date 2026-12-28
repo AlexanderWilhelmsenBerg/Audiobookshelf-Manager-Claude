@@ -11,11 +11,14 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionCommands
 import androidx.media3.session.SessionResult
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** The app supplies the approved install and its signature-checked package. No credentials cross this channel. */
 interface PairedPlaybackIdentity {
     val isCompanion: Boolean
+    val companionPlaying: StateFlow<Boolean>? get() = null
+    fun reportCarPlaying(playing: Boolean) = Unit
     fun peer(): PairedPlaybackPeer?
 }
 
@@ -23,20 +26,30 @@ data class PairedPlaybackPeer(val packageName: String, val installation: String)
 
 internal enum class HeadsetTransport { Play, Pause, Toggle }
 
-internal fun pairedHeadsetKey(
-    keyCode: Int,
-    bluetoothDispatcher: Boolean,
-    matchedPhysicalTap: Boolean,
-    uniqueHeadset: Boolean,
-): HeadsetTransport? = when {
-    !uniqueHeadset -> null
-    keyCode == KeyEvent.KEYCODE_MEDIA_PLAY && bluetoothDispatcher -> HeadsetTransport.Play
-    keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE && bluetoothDispatcher -> HeadsetTransport.Pause
-    keyCode in pairedToggleKeys && matchedPhysicalTap -> HeadsetTransport.Toggle
-    else -> null
+/** A toggle is interpreted by the main player, never against Companion's car state. */
+@OptIn(UnstableApi::class)
+internal fun pairedHeadsetKey(controller: MediaSession.ControllerInfo, key: KeyEvent): HeadsetTransport? {
+    if (!controller.isPackageNameVerified || controller.packageName !in pairedHeadsetDispatchers) return null
+    return when (key.keyCode) {
+        KeyEvent.KEYCODE_MEDIA_PLAY -> HeadsetTransport.Play
+        KeyEvent.KEYCODE_MEDIA_PAUSE -> HeadsetTransport.Pause
+        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> HeadsetTransport.Toggle
+        else -> null
+    }
 }
 
-internal val pairedToggleKeys = setOf(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK)
+private val pairedHeadsetDispatchers = setOf("com.android.bluetooth", "com.google.android.googlequicksearchbox")
+
+internal fun AudioOutputRouter.headsetTarget(acceptSelection: Boolean): String? {
+    val outputs = localOutputs
+    val candidates = outputs.buttonCandidates()
+    if (acceptSelection) {
+        selectedId.value?.takeIf { it in candidates }?.let {
+            if (outputs.soleButtonHeadset(setOf(it)) == it) return it
+        }
+    }
+    return outputs.soleButtonHeadset(candidates)
+}
 
 /** The focus change is applied on Media3's playback thread before the car acknowledges the handoff. */
 @OptIn(UnstableApi::class)
@@ -48,6 +61,7 @@ internal suspend fun releaseMedia3FocusForHeadset(player: ExoPlayer): Boolean {
 @OptIn(UnstableApi::class)
 internal class PairedPlayback(private val identity: PairedPlaybackIdentity, private val connector: SessionConnector) {
     private var headsetLease: MediaController? = null
+    private var headsetPeer: PairedPlaybackPeer? = null
     private var headsetOutput: String? = null
     private var carLease: MediaSession.ControllerInfo? = null
 
@@ -58,17 +72,28 @@ internal class PairedPlayback(private val identity: PairedPlaybackIdentity, priv
         return controller.isConnected && controller.isSessionCommandAvailable(
             SessionCommand(SHARE_FOCUS, Bundle.EMPTY),
         ) &&
-            identity.peer() != null
+            headsetPeer != null && identity.peer() == headsetPeer
     }
 
-    fun accepts(controller: MediaSession.ControllerInfo): Boolean {
-        val peer = identity.peer() ?: return false
-        return controller.isPackageNameVerified && controller.packageName == peer.packageName &&
-            controller.connectionHints.getString(INSTALLATION) == peer.installation
+    fun accepts(controller: MediaSession.ControllerInfo): Boolean = acceptsPeer(controller, identity.peer())
+
+    fun connection(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+        if (!accepts(controller)) return MediaSession.ConnectionResult.reject()
+        val action = if (identity.isCompanion) SHARE_FOCUS else HEADSET_TRANSPORT
+        return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+            .setAvailableSessionCommands(SessionCommands.Builder().add(SessionCommand(action, Bundle.EMPTY)).build())
+            .setAvailablePlayerCommands(Player.Commands.Builder().build())
+            .build()
     }
 
     fun authorizeCarLease(controller: MediaSession.ControllerInfo) {
         carLease = controller
+    }
+
+    /** A call may outlive the link or the controller that originally shared focus. */
+    fun carResumeAuthorization(): (() -> Boolean)? {
+        val original = carLease ?: return null
+        return { carLease === original && accepts(original) }
     }
 
     fun retireCarLease(controller: MediaSession.ControllerInfo): Boolean {
@@ -91,7 +116,10 @@ internal class PairedPlayback(private val identity: PairedPlaybackIdentity, priv
 
     /** The successful reply comes after Companion has turned off Media3 focus handling. */
     suspend fun acquireHeadsetLease(output: String, authorized: () -> Boolean): Boolean {
-        if (mainOwnsFocus) return headsetOutput == output && authorized()
+        if (mainOwnsFocus) {
+            val existing = checkNotNull(headsetLease)
+            return headsetOutput == output && authorized() && requestCarFocusRelease(existing) && authorized()
+        }
         val peer = identity.peer()?.takeIf { authorized() } ?: return false
         val controller = connect(peer) ?: return false
         val current = { authorized() && identity.peer() == peer }
@@ -99,6 +127,7 @@ internal class PairedPlayback(private val identity: PairedPlaybackIdentity, priv
             val accepted = current() && requestCarFocusRelease(controller) && current()
             if (accepted) {
                 headsetLease?.release()
+                headsetPeer = peer
                 headsetLease = controller
                 headsetOutput = output
             }
@@ -124,6 +153,7 @@ internal class PairedPlayback(private val identity: PairedPlaybackIdentity, priv
     fun endHeadsetLease() {
         val controller = headsetLease
         headsetLease = null
+        headsetPeer = null
         headsetOutput = null
         controller?.release()
     }
@@ -151,14 +181,15 @@ internal class PairedPlayback(private val identity: PairedPlaybackIdentity, priv
         withTimeoutOrNull(CONNECT_TIMEOUT_MS) { send(controller, SHARE_FOCUS, Bundle.EMPTY) } == true
 
     companion object {
-        const val LOCAL_PLAY = "bookwave.playback.play_in_headset.v1"
         const val HEADSET_TRANSPORT = "bookwave.playback.paired_headset_transport.v1"
         const val SHARE_FOCUS = "bookwave.playback.paired_share_focus.v1"
         const val TRANSPORT = "transport"
-        const val BLUETOOTH = "com.android.bluetooth"
-        const val GOOGLE = "com.google.android.googlequicksearchbox"
-        private const val INSTALLATION = "bookwave.paired_installation"
+        const val INSTALLATION = "bookwave.paired_installation"
         private const val CONNECT_TIMEOUT_MS = 2_000L
+
+        fun acceptsPeer(controller: MediaSession.ControllerInfo, peer: PairedPlaybackPeer?): Boolean =
+            peer != null && controller.isPackageNameVerified && controller.packageName == peer.packageName &&
+                controller.connectionHints.getString(INSTALLATION) == peer.installation
 
         suspend fun send(controller: MediaController, action: String, args: Bundle): Boolean {
             val command = SessionCommand(action, Bundle.EMPTY)

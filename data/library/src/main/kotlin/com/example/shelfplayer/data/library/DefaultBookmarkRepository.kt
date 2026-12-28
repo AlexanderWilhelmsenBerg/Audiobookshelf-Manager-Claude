@@ -136,16 +136,9 @@ class DefaultBookmarkRepository @Inject constructor(
         }
 
     /**
-     * PRODUCT_SPEC 11.1 — the server's whole set, with the two local exceptions kept.
-     *
-     * A **replace** rather than a merge, because the response is authoritative: a bookmark deleted on another
-     * device has to disappear here, and a merge would keep it forever. The exceptions are the rows the server
-     * has not been told about yet, and they are computed here rather than in SQL because "what the server
-     * cannot yet speak for" is a rule about this app, not about the table.
-     *
-     * A bookmark for a book this profile cannot see is dropped, exactly as `writeProgress` drops a position
-     * for one: the server sends everything the *account* has, and writing rows behind the visibility filter
-     * would leave data nothing can show and nothing will clean up (PRODUCT_SPEC 5.2).
+     * PRODUCT_SPEC 11.1 — the server sends the whole account set. A clean bookmark missing from
+     * that set was deleted elsewhere. [BookmarkDao.replaceRemote] decides which local creates,
+     * renames and deletes are still pending in the transaction that replaces the clean rows.
      */
     override suspend fun writeAccountBookmarks(
         profileId: ProfileId,
@@ -153,10 +146,6 @@ class DefaultBookmarkRepository @Inject constructor(
     ): AppResult<Int> = withContext(ioDispatcher) {
         val profile = profileDao.findProfile(profileId.value)
             ?: return@withContext AppResult.Failure(AppError.Authentication())
-        val pending = bookmarkDao.findAllFor(profileId.value)
-            .filter { it.hasUnsyncedChanges || it.isPendingDelete }
-            .map { it.bookmarkId }
-            .toSet()
         val rows = bookmarks.map { remote ->
             val bookKey = EntityKey.of(profile.serverId, remote.bookId.value)
             BookmarkEntity(
@@ -170,14 +159,14 @@ class DefaultBookmarkRepository @Inject constructor(
                 isPendingDelete = false,
             )
         }
-        bookmarkDao.replaceRemote(profileId.value, rows, pending)
+        val written = bookmarkDao.replaceRemote(profileId.value, rows)
         logger.info(
             LogCategory.Sync,
             "Refreshed the account's bookmarks",
             LogField.Count("reported", bookmarks.size),
-            LogField.Count("pending", pending.size),
+            LogField.Count("written", written),
         )
-        AppResult.Success(rows.size - rows.count { it.bookmarkId in pending })
+        AppResult.Success(written)
     }
 
     /**

@@ -62,6 +62,13 @@ The suite is distributed by responsibility rather than collected into one end-to
 | Screens/ViewModels, accessibility semantics, navigation policy | `app` Robolectric tests | Compose semantics/state at the configured JVM SDK, not platform rendering |
 | Media3 source/session/library policy | `playback` JVM/Robolectric tests | Pure callback/source behavior, not Binder/controller identity or a real media service |
 
+The Room tests in `data/library` cover refresh conflicts (LIB-001, PLAY-004, SYNC-002 and §11.1).
+`ProgressWriteInterleavingTest` forces item expansion and journals a position immediately before
+the account write transaction. `DefaultLibraryRepositoryTest` checks expanded item timestamps and
+duplicate positions. `DefaultBookmarkRepositoryTest` creates, renames and deletes bookmarks offline
+just before Room replaces the account's cached set. These tests use the real transaction boundaries
+without depending on network timing.
+
 Genre consolidation has exact domain tests for case-insensitive replacement, stable unrelated genres,
 draft conflicts, sequential stopping, profile changes, and partial summaries. The current visual slice has
 Robolectric coverage for shelf play targets, collection artwork/fallbacks, launcher aliases, and picker
@@ -73,6 +80,11 @@ The credential/passcode staged-write regressions run on the Windows JVM as well 
 production code. They deliberately replace an already existing token or passcode record. Reverting the
 shared commit helper to `File.renameTo` made both tests fail on Windows, proving that the tests guard the
 cross-platform overwrite behavior rather than merely exercising first-write success.
+
+For Android Auto, `LauncherIconsTest` checks the installed application and media browser icons.
+With both hosts installed, check the car app picker while parked. The debug BookWave mark should
+show a small lowercase **d** at the upper left. Release keeps the plain mark, and Companion keeps
+its book and stars. The phone's selectable launcher aliases are independent of these package icons.
 
 ## Conventions
 

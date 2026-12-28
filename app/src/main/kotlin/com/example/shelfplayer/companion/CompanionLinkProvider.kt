@@ -32,8 +32,17 @@ class CompanionLinkProvider : ContentProvider() {
         } else {
             null
         }
-        if (method != CompanionLinkProtocol.SESSION && rejected == null) return null
         val entry = EntryPointAccessors.fromApplication(app, CompanionLinkEntryPoint::class.java)
+        if (method == CompanionLinkProtocol.SESSION) {
+            entry.host().reportPlayback(installation, extras?.getBinder(CompanionLinkProtocol.CAR_PLAYBACK))
+        } else if (rejected == null) {
+            return if (method == CompanionLinkProtocol.CAR_PLAYBACK) {
+                entry.host().reportPlayback(installation, extras?.getBinder(CompanionLinkProtocol.CAR_PLAYBACK))
+                Bundle.EMPTY
+            } else {
+                null
+            }
+        }
         return try {
             val result = runBlocking(entry.io()) {
                 withTimeoutOrNull(CALL_TIMEOUT_MS) {

@@ -2,6 +2,7 @@ package com.example.shelfplayer.companion
 
 import android.content.Context
 import android.os.Bundle
+import android.os.IBinder
 import com.example.shelfplayer.core.common.dispatcher.Dispatcher
 import com.example.shelfplayer.core.common.dispatcher.ShelfDispatcher
 import com.example.shelfplayer.core.database.dao.ProfileDao
@@ -40,6 +41,14 @@ internal class CompanionLinkHost @Inject constructor(
     private val _isLinked = MutableStateFlow(storage.contains(GRANT))
     val isLinked = _isLinked.asStateFlow()
 
+    private val car = CompanionCarPlayback()
+    val companionPlaying = car.playing
+
+    @Synchronized
+    fun reportPlayback(installation: String, token: IBinder?) {
+        car.update(installation, playbackInstallation(), token)
+    }
+
     fun playbackInstallation(): String? =
         CompanionLinkProtocol.installation(storage.getString(GRANT, null)?.substringBefore(':'))
 
@@ -60,7 +69,10 @@ internal class CompanionLinkHost @Inject constructor(
     @Synchronized
     private fun saveGrant(grant: String?): Boolean {
         val stored = storage.edit().putString(GRANT, grant).commit()
-        if (stored) _isLinked.value = grant != null
+        if (stored) {
+            car.clear()
+            _isLinked.value = grant != null
+        }
         return stored
     }
 
