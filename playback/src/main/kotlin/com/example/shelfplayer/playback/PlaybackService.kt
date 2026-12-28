@@ -1180,7 +1180,9 @@ class PlaybackService : MediaLibraryService() {
         val command = pairedHeadsetKey(controller, event) ?: return consumeUnknownCarToggle(controller, event)
         val pairing = pairedPlayback?.takeIf { pairedProjectionAvailable() } ?: return false
         val headset = audioOutputs.headsetTarget(acceptSelection = false)
-        val consume = headset != null || pairing.carYielded || companionPlaying()
+        // Companion can already be audible before a lease exists. Never let a missing target toggle the car.
+        val consume = headset != null || pairing.carYielded || companionPlaying() ||
+            player?.let(::isAudibleOnProjectedCar) == true
         if (consume) buttonRouting.clear()
         if (headset != null) dispatchPairedKey(pairing, event, headset, command)
         return consume
@@ -1202,8 +1204,10 @@ class PlaybackService : MediaLibraryService() {
     private fun pairedProjectionAvailable(): Boolean {
         val projected = when {
             !pairedPlaybackIdentity.isCompanion -> companionPlaying()
+
             audioOutputs.explicitSelection.value?.destination == OutputIntentOwner.Destination.Car ->
                 carLifecycle.projectionOwnsCarLifecycle
+
             else -> player?.let(::isAudibleOnProjectedCar) == true
         }
         return projected && pairedPlaybackIdentity.peer() != null

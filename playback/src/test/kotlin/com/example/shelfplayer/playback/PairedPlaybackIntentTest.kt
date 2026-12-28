@@ -77,6 +77,34 @@ class PairedPlaybackIntentTest {
     }
 
     @Test
+    fun `verified Bluetooth toggles cannot pause a paired car without a unique headset or lease`() = runTest {
+        withPlayer(companion = true) { fixture, _ ->
+            val service = fixture.service
+            service.audioOutputs.select(null)
+            runCurrent()
+            fixture.project()
+            fixture.removeHeadsetFromInventory()
+            fixture.startAudible()
+            fixture.observeTrack(remoteSubmix())
+            val pairing = service.playbackCall("getPairedPlayback") as PairedPlayback
+            val toggle = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            assertFalse(pairing.carYielded)
+            assertFalse(fixture.dispatch(this, DASHBOARD, toggle))
+            assertTrue(fixture.dispatch(this, BLUETOOTH, toggle), "missing headset")
+
+            fixture.returnHeadset()
+            service.audioOutputs.localOutputs.setPlaybackField("collidingOutputIds", setOf(fixture.endpointId))
+            assertEquals(null, service.audioOutputs.headsetTarget(acceptSelection = false))
+            assertTrue(fixture.dispatch(this, BLUETOOTH, toggle), "ambiguous headset")
+            assertTrue(fixture.player.playWhenReady)
+            assertFalse(pairing.carYielded)
+            assertEquals(0, fixture.rawPlayCalls)
+            val selection = service.audioOutputs.explicitSelection.value
+            assertEquals(OutputIntentOwner.Destination.Automatic, selection?.destination)
+        }
+    }
+
+    @Test
     fun `an unattributed virtual toggle is consumed before Media3 can pause a warm paired car`() = runTest {
         withPlayer(companion = true) { fixture, _ ->
             fixture.project()
@@ -198,7 +226,14 @@ class PairedPlaybackIntentTest {
             val peer = identity.peer()
             val hints = Bundle().apply { putString(PairedPlayback.INSTALLATION, peer.installation) }
             val controller = MediaSession.ControllerInfo.createTestOnlyControllerInfo(
-                peer.packageName, 0, 0, 1, 1, false, hints, true,
+                peer.packageName,
+                0,
+                0,
+                1,
+                1,
+                false,
+                hints,
+                true,
             )
             pairing.authorizeCarLease(controller)
             service.playbackCall("syncExplicitOutputIntent")
