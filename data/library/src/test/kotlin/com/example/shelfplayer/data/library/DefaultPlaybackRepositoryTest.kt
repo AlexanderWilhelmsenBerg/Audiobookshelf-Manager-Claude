@@ -118,7 +118,7 @@ class DefaultPlaybackRepositoryTest {
         )
         serverProgress = gateway
 
-        repository = journalRepository(database.profileDao())
+        repository = journalRepository()
         libraryRepository = DefaultLibraryRepository(
             libraryDao = database.libraryDao(),
             profileDao = database.profileDao(),
@@ -140,8 +140,11 @@ class DefaultPlaybackRepositoryTest {
         libraryRepository.refresh(profileId)
     }
 
-    private fun journalRepository(profileDao: ProfileDao) = DefaultPlaybackRepository(
-        profileRepository = profiles,
+    private fun journalRepository(
+        profileDao: ProfileDao = database.profileDao(),
+        activeProfiles: ProfileRepository = profiles,
+    ) = DefaultPlaybackRepository(
+        profileRepository = activeProfiles,
         profileDao = profileDao,
         progressDao = database.progressDao(),
         libraryDao = database.libraryDao(),
@@ -495,32 +498,7 @@ class DefaultPlaybackRepositoryTest {
     /** PRODUCT_SPEC 5.2 — with no active profile there is nothing to attribute a position to. */
     @Test
     fun `no active profile is an authentication failure rather than a stray row`() = runTest {
-        val orphaned = DefaultPlaybackRepository(
-            profileRepository = StubProfileRepository(active = null),
-            profileDao = database.profileDao(),
-            progressDao = database.progressDao(),
-            libraryDao = database.libraryDao(),
-            gateway = FakeAudiobookshelfGateway(
-                loader = FixtureLibraryLoader(),
-                clock = TestAppClock(),
-                logger = RedactingLogger(sink, DefaultRedactor(RedactionPolicy.Default)),
-                ioDispatcher = UnconfinedTestDispatcher(),
-            ),
-            downloads = DownloadSupport(
-                sessions = OfflineSessionBuilder(
-                    libraryDao = database.libraryDao(),
-                    progressDao = database.progressDao(),
-                    downloads = NoDownloads,
-                    locations = InternalDownloadLocations,
-                ),
-                // PRODUCT_SPEC DL-005 — off, which is its default. These cases are about the journal, and
-                // a trigger that fetched a book would make every one of them depend on a catalogue.
-                smartDownload = SmartDownload.Disabled,
-            ),
-            clock = TestAppClock(),
-            logger = RedactingLogger(sink, DefaultRedactor(RedactionPolicy.Default)),
-            ioDispatcher = UnconfinedTestDispatcher(),
-        )
+        val orphaned = journalRepository(activeProfiles = StubProfileRepository(active = null))
 
         // The fixture library already wrote the server's own positions, so "no stray row" is a count
         // that did not change rather than a count of zero.

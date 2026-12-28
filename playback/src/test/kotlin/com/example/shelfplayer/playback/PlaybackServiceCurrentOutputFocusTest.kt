@@ -27,6 +27,7 @@ import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -215,7 +216,7 @@ class PlaybackServiceCurrentOutputFocusTest {
         listener: AudioManager.OnAudioFocusChangeListener,
         native: AudioTrackRouteQueryTest.QueryAudioTrack,
     ) {
-        f.forwarding.handleSetPlayWhenReady(false).get()
+        assertNull(f.forwarding.handleSetPlayWhenReady(false).get())
         listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
         native.trackPlayState = AudioTrack.PLAYSTATE_PLAYING
         f.service.audioOutputs.onActualTrackRouteChanged()
