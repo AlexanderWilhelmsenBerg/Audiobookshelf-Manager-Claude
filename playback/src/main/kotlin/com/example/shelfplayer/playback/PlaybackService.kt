@@ -601,7 +601,11 @@ class PlaybackService : MediaLibraryService() {
 
     private fun attachSessionSyncAndAutoRewind(exoPlayer: ExoPlayer) {
         // PRODUCT_SPEC PLAY-004 — the remote cadence reads the same player the journal does.
-        sessionSync.attach(exoPlayer, ::effectiveBookPosition)
+        sessionSync.attach(
+            exoPlayer,
+            commandGeneration = { controllerCommandGeneration },
+            effectivePosition = ::effectiveBookPosition,
+        )
         autoRewind.attach(exoPlayer, onSeek = { recordPositionWrite(PlaybackPositionWrite.AutoRewind, it) }) {
             resumeFreshness.invalidate(ResumeInvalidation.AutoRewind)
         }

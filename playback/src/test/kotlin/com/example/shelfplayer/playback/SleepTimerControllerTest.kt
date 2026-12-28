@@ -26,7 +26,6 @@ import com.example.shelfplayer.core.model.playback.SyncTrigger
 import com.example.shelfplayer.core.testing.TestAppClock
 import com.example.shelfplayer.domain.playback.ResumeBaseline
 import com.example.shelfplayer.domain.repository.PlaybackHistoryRepository
-import com.example.shelfplayer.domain.repository.SessionSyncRepository
 import com.example.shelfplayer.domain.repository.SleepTimerRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -2081,7 +2080,7 @@ class SleepTimerControllerTest {
         val owner: ProfileId?,
     )
 
-    private class FakeSessionSyncRepository : SessionSyncRepository {
+    private class FakeSessionSyncRepository : TestSessionSyncRepository() {
         override suspend fun openSession(
             session: com.example.shelfplayer.core.model.library.PlaybackSession,
             startedAt: Instant,

@@ -29,9 +29,11 @@ import com.example.shelfplayer.core.model.playback.SessionProgress
 import com.example.shelfplayer.core.model.playback.SessionSyncDiagnostics
 import com.example.shelfplayer.core.model.playback.SyncOutcome
 import com.example.shelfplayer.core.model.playback.SyncTrigger
+import com.example.shelfplayer.domain.repository.BookChangeClose
 import com.example.shelfplayer.domain.repository.SessionSyncRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -94,6 +96,9 @@ constructor(
     // those snapshots in order, while local playback can keep recording new progress during upload.
     private val drainGate = Mutex()
 
+    // A drain can overlap a preparation. Never advance this cutoff during the repository lifetime.
+    private val abandonedBefore = clock.now().minusMillis(RETENTION.inWholeMilliseconds).toEpochMilli()
+
     /**
      * Why the last sync ran, held in memory rather than in a column.
      *
@@ -103,43 +108,92 @@ constructor(
      */
     private val lastTrigger = MutableStateFlow<SyncTrigger?>(null)
 
-    override suspend fun openSession(session: PlaybackSession, startedAt: Instant): AppResult<String> =
-        withContext(ioDispatcher) {
-            val profile = profileDao.findProfile(session.profileId.value)
-                ?: return@withContext AppResult.Failure(AppError.Authentication())
-            // PRODUCT_SPEC PLAY-005 — "every offline listening session has a UUIDv4 identifier". Generated here,
-            // for every session, online or not: an id that only exists when there is a connection is an id the
-            // offline route cannot use.
-            val sessionId = UUID.randomUUID().toString()
-            outbox.upsert(
-                PlaybackSessionEntity(
-                    sessionId = sessionId,
-                    profileId = profile.profileId,
-                    serverId = profile.serverId,
-                    bookKey = EntityKey.of(profile.serverId, session.bookId.value),
-                    remoteBookId = session.bookId.value,
-                    remoteSessionId = session.id.takeIf(String::isNotBlank),
-                    title = session.title,
-                    author = session.author,
-                    state = SessionOutboxState.OPEN,
-                    positionMillis = session.startAt.inWholeMilliseconds.coerceAtLeast(0),
-                    durationMillis = session.duration.inWholeMilliseconds.coerceAtLeast(0),
-                    timeListenedMillis = 0,
-                    startedAt = startedAt.toEpochMilli(),
-                    updatedAt = startedAt.toEpochMilli(),
-                    syncedAt = null,
-                    wasProgressApplied = null,
-                    attempts = 0,
-                    lastErrorCode = null,
-                ),
-            )
-            logger.info(
-                LogCategory.Playback,
-                "Recorded the start of a listening session",
-                LogField.Public("hasServerSession", session.id.isNotBlank()),
-            )
-            AppResult.Success(sessionId)
+    override suspend fun openSession(session: PlaybackSession, startedAt: Instant): AppResult<String> {
+        val opened = prepareSession(session, startedAt)
+        if (opened is AppResult.Success) resolvePreparation(opened.value, installed = true)
+        return opened
+    }
+
+    override suspend fun prepareSession(session: PlaybackSession, startedAt: Instant): AppResult<String> {
+        val id = UUID.randomUUID().toString()
+        var handedOff = false
+        try {
+            val result = insertPreparation(session, startedAt, id)
+            handedOff = result is AppResult.Success
+            return result
+        } finally {
+            // Cancellation can land after SQLite committed but before the caller received its id.
+            if (!handedOff) resolvePreparation(id, installed = false)
         }
+    }
+
+    private suspend fun insertPreparation(
+        session: PlaybackSession,
+        startedAt: Instant,
+        sessionId: String,
+    ): AppResult<String> = withContext(ioDispatcher) {
+        val profile = profileDao.findProfile(session.profileId.value)
+            ?: return@withContext AppResult.Failure(AppError.Authentication())
+        outbox.upsert(
+            PlaybackSessionEntity(
+                sessionId = sessionId,
+                profileId = profile.profileId,
+                serverId = profile.serverId,
+                bookKey = EntityKey.of(profile.serverId, session.bookId.value),
+                remoteBookId = session.bookId.value,
+                remoteSessionId = session.id.takeIf(String::isNotBlank),
+                title = session.title,
+                author = session.author,
+                state = SessionOutboxState.PREPARED,
+                positionMillis = session.startAt.inWholeMilliseconds.coerceAtLeast(0),
+                durationMillis = session.duration.inWholeMilliseconds.coerceAtLeast(0),
+                timeListenedMillis = 0,
+                startedAt = startedAt.toEpochMilli(),
+                updatedAt = startedAt.toEpochMilli(),
+                syncedAt = null,
+                wasProgressApplied = null,
+                attempts = 0,
+                lastErrorCode = null,
+            ),
+        )
+        AppResult.Success(sessionId)
+    }
+
+    override suspend fun resolvePreparation(sessionId: String, installed: Boolean) {
+        withContext(NonCancellable + ioDispatcher) {
+            if (installed) outbox.activatePrepared(sessionId) else outbox.discardPrepared(sessionId)
+        }
+    }
+
+    override suspend fun checkpointForChange(
+        sessionId: String,
+        progress: SessionProgress,
+        updatedAt: Instant,
+    ): AppResult<BookChangeClose> = withContext(ioDispatcher) {
+        val stored = committedSession(sessionId) ?: return@withContext missingSession()
+        val row = stored.withProgress(progress, updatedAt, closing = false)
+        outbox.upsert(row)
+        AppResult.Success(BookChangeClose { closeCheckpoint(row, progress) })
+    }
+
+    /** Seal exactly this snapshot. A newer seek, an intervening drain or a duplicate close wins. */
+    private suspend fun closeCheckpoint(
+        row: PlaybackSessionEntity,
+        progress: SessionProgress,
+    ): AppResult<SyncOutcome> = withContext(ioDispatcher) {
+        val claimed = transaction {
+            outbox.find(row.sessionId) == row && outbox.finishOpen(row.sessionId) == 1
+        }
+        if (!claimed) return@withContext AppResult.Success(SyncOutcome.Unacknowledged)
+        sendRecorded(row, progress, SyncTrigger.BookChanged, closing = true)
+    }
+
+    private suspend fun committedSession(sessionId: String) =
+        outbox.find(sessionId)?.takeUnless { it.state == SessionOutboxState.PREPARED }
+
+    private fun missingSession() = AppResult.Failure(
+        AppError.Conflict(summary = "That listening session is no longer recorded on this device."),
+    )
 
     override suspend fun syncOpenSession(
         sessionId: String,
@@ -169,10 +223,7 @@ constructor(
         trigger: SyncTrigger,
         closing: Boolean,
     ): AppResult<SyncOutcome> = withContext(ioDispatcher) {
-        val stored = outbox.find(sessionId)
-            ?: return@withContext AppResult.Failure(
-                AppError.Conflict(summary = "That listening session is no longer recorded on this device."),
-            )
+        val stored = committedSession(sessionId) ?: return@withContext missingSession()
         if (!closing && stored.isRedundant(progress, trigger)) {
             // The batch verdict can settle listening history without applying its position.
             // A stationary tick leaves the settled row alone and preserves the local progress.
@@ -193,29 +244,43 @@ constructor(
             )
             return@withContext AppResult.Success(SyncOutcome.Accepted)
         }
-        // Stored before the request, and stored whatever the request does.
-        outbox.upsert(
-            stored.copy(
-                positionMillis = progress.position.inWholeMilliseconds.coerceAtLeast(0),
-                durationMillis = progress.duration.inWholeMilliseconds.takeIf { it > 0 } ?: stored.durationMillis,
-                timeListenedMillis = stored.listeningTimeForOutbox(progress.timeListened),
-                updatedAt = updatedAt.toEpochMilli(),
-                state = if (closing) SessionOutboxState.PENDING else SessionOutboxState.OPEN,
-            ),
-        )
+        val row = stored.withProgress(progress, updatedAt, closing)
+        outbox.upsert(row)
+        sendRecorded(row, progress, trigger, closing)
+    }
+
+    private fun PlaybackSessionEntity.withProgress(
+        progress: SessionProgress,
+        updatedAt: Instant,
+        closing: Boolean,
+    ) = copy(
+        positionMillis = progress.position.inWholeMilliseconds.coerceAtLeast(0),
+        durationMillis = progress.duration.inWholeMilliseconds.takeIf { it > 0 } ?: durationMillis,
+        timeListenedMillis = listeningTimeForOutbox(progress.timeListened),
+        updatedAt = updatedAt.toEpochMilli(),
+        state = if (closing) SessionOutboxState.PENDING else SessionOutboxState.OPEN,
+    )
+
+    private suspend fun sendRecorded(
+        stored: PlaybackSessionEntity,
+        progress: SessionProgress,
+        trigger: SyncTrigger,
+        closing: Boolean,
+    ): AppResult<SyncOutcome> {
+        val sessionId = stored.sessionId
         lastTrigger.value = trigger
         // A session that never reached the server has no id to sync against, so the offline route is the only
         // one open to it. Success here is honest — the position is durably queued and the drain is what sends
         // it — but it is emphatically **not** an acknowledgement, and a caller that treated it as one would
         // build a freshness baseline the server has never seen. See `SyncOutcome`.
-        val remoteId = stored.remoteSessionId ?: return@withContext AppResult.Success(SyncOutcome.Queued)
+        val remoteId = stored.remoteSessionId ?: return AppResult.Success(SyncOutcome.Queued)
         val profileId = ProfileId(stored.profileId)
         val result = if (closing) {
             requests.close(profileId, remoteId, progress)
         } else {
             requests.sync(profileId, remoteId, progress)
         }
-        when (result) {
+        return when (result) {
             is AppResult.Failure -> {
                 outbox.markAttempted(listOf(sessionId), result.error.code)
                 AppResult.Failure(result.error)
@@ -254,7 +319,7 @@ constructor(
         // A session left `Open` by a process death is finalized before the drain rather than skipped. Nobody
         // is coming back to it in this process, and leaving it open is how it would sit in the table forever.
         outbox.closeOpen(profileId.value, SessionOutboxState.OPEN, SessionOutboxState.PENDING)
-        val queued = outbox.pending(profileId.value, SessionOutboxState.SYNCED, BATCH_SIZE)
+        val queued = outbox.pending(profileId.value, BATCH_SIZE)
         if (queued.isEmpty()) {
             compact()
             return AppResult.Success(0)
@@ -376,6 +441,7 @@ constructor(
 
     /** PRODUCT_SPEC PLAY-005 — "retained for seven days for diagnostics, then compacted". */
     private suspend fun compact() {
+        outbox.discardAbandonedPreparations(abandonedBefore)
         val removed = outbox.compact(
             syncedState = SessionOutboxState.SYNCED,
             before = clock.now().minusMillis(RETENTION.inWholeMilliseconds).toEpochMilli(),
@@ -403,7 +469,7 @@ constructor(
     private fun diagnosticsFor(profileId: String): Flow<SessionSyncDiagnostics> = combine(
         outbox.observeCounts(profileId),
         outbox.observeLastSynced(profileId),
-        outbox.observeLastFailure(profileId, SessionOutboxState.SYNCED),
+        outbox.observeLastFailure(profileId),
         combine(lastTrigger, serverClock.skew, ::Pair),
     ) { counts, lastSynced, lastFailure, session ->
         SessionSyncDiagnostics(

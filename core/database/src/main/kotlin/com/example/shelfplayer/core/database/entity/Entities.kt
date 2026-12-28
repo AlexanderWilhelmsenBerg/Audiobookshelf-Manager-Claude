@@ -531,7 +531,7 @@ data class SleepTimerSessionEntity(
  * server's own listening history. Resolving them at upload time would fail for exactly the book that left
  * the library, so they are copied when the session opens.
  *
- * @property state `Open`, `Pending` or `Synced` — see `SessionOutboxState`.
+ * @property state `Prepared`, `Open`, `Pending` or `Synced` — see `SessionOutboxState`.
  * @property timeListenedMillis audio actually played. Offline rows hold the session total, and rows with
  *   a server session retain the latest live delta for recovery. This is independent of position:
  *   a seek moves the position without anybody having listened to the difference.

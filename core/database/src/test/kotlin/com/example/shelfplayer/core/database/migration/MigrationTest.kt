@@ -416,7 +416,7 @@ class MigrationTest {
         assertEquals(
             1,
             migrated.sessionOutboxDao()
-                .pending(PROFILE_ID, SessionOutboxState.SYNCED, limit = 10)
+                .pending(PROFILE_ID, limit = 10)
                 .size,
         )
     }

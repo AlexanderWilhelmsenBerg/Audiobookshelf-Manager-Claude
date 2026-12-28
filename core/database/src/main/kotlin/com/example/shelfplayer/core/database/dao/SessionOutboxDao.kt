@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.Flow
  *
  * ### The states
  *
+ * `Prepared` awaits player acceptance and stays private to the transition.
  * `Open` — being listened to now. `Pending` — final, not yet accepted. `Synced` — accepted, kept for the
  * seven days PLAY-005 asks for. The strings live in `SessionOutboxState` rather than here; SQL sees them
  * as opaque values.
@@ -28,6 +29,29 @@ interface SessionOutboxDao {
 
     @Query("SELECT * FROM playback_sessions WHERE sessionId = :sessionId")
     suspend fun find(sessionId: String): PlaybackSessionEntity?
+
+    @Query(
+        """
+        UPDATE playback_sessions SET state = '${SessionOutboxState.OPEN}'
+        WHERE sessionId = :sessionId AND state = '${SessionOutboxState.PREPARED}'
+        """,
+    )
+    suspend fun activatePrepared(sessionId: String): Int
+
+    @Query("DELETE FROM playback_sessions WHERE sessionId = :sessionId AND state = '${SessionOutboxState.PREPARED}'")
+    suspend fun discardPrepared(sessionId: String): Int
+
+    @Query(
+        """
+        UPDATE playback_sessions SET state = '${SessionOutboxState.PENDING}'
+        WHERE sessionId = :sessionId AND state = '${SessionOutboxState.OPEN}'
+        """,
+    )
+    suspend fun finishOpen(sessionId: String): Int
+
+    /** Retire abandoned preparations from a previous process, never committed listening sessions. */
+    @Query("DELETE FROM playback_sessions WHERE state = '${SessionOutboxState.PREPARED}' AND startedAt < :before")
+    suspend fun discardAbandonedPreparations(before: Long): Int
 
     /**
      * The queue, oldest first.
@@ -42,12 +66,12 @@ interface SessionOutboxDao {
     @Query(
         """
         SELECT * FROM playback_sessions
-        WHERE profileId = :profileId AND state != :syncedState
+        WHERE profileId = :profileId AND state IN ('${SessionOutboxState.OPEN}', '${SessionOutboxState.PENDING}')
         ORDER BY updatedAt ASC
         LIMIT :limit
         """,
     )
-    suspend fun pending(profileId: String, syncedState: String, limit: Int): List<PlaybackSessionEntity>
+    suspend fun pending(profileId: String, limit: Int): List<PlaybackSessionEntity>
 
     /**
      * Marks a session the server accepted.
@@ -106,7 +130,12 @@ interface SessionOutboxDao {
     )
     suspend fun compact(syncedState: String, before: Long): Int
 
-    @Query("SELECT COUNT(*) FROM playback_sessions WHERE profileId = :profileId")
+    @Query(
+        """
+        SELECT COUNT(*) FROM playback_sessions
+        WHERE profileId = :profileId AND state != '${SessionOutboxState.PREPARED}'
+        """,
+    )
     fun observeCount(profileId: String): Flow<Int>
 
     /** Count every status in one snapshot so an Open row moving to Pending is counted once. */
@@ -118,7 +147,7 @@ interface SessionOutboxDao {
             COUNT(CASE WHEN state = '${SessionOutboxState.SYNCED}' THEN 1 END) AS syncedCount,
             COUNT(CASE WHEN wasProgressApplied = 0 THEN 1 END) AS declinedCount
         FROM playback_sessions
-        WHERE profileId = :profileId
+        WHERE profileId = :profileId AND state != '${SessionOutboxState.PREPARED}'
         """,
     )
     fun observeCounts(profileId: String): Flow<SessionOutboxCounts>
@@ -143,12 +172,13 @@ interface SessionOutboxDao {
     @Query(
         """
         SELECT * FROM playback_sessions
-        WHERE profileId = :profileId AND state != :syncedState AND lastErrorCode IS NOT NULL
+        WHERE profileId = :profileId AND state IN ('${SessionOutboxState.OPEN}', '${SessionOutboxState.PENDING}')
+            AND lastErrorCode IS NOT NULL
         ORDER BY updatedAt DESC
         LIMIT 1
         """,
     )
-    fun observeLastFailure(profileId: String, syncedState: String): Flow<PlaybackSessionEntity?>
+    fun observeLastFailure(profileId: String): Flow<PlaybackSessionEntity?>
 }
 
 data class SessionOutboxCounts(

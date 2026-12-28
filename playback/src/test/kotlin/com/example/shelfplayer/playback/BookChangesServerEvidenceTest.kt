@@ -164,9 +164,7 @@ class BookChangesServerEvidenceTest {
 
     private fun TestScope.bookChanges(
         baseline: ResumeBaseline,
-        sessions: SessionSyncRepository = proxy<SessionSyncRepository> { name ->
-            if (name == "openSession") AppResult.Success("local-session") else null
-        },
+        sessions: SessionSyncRepository = HoldingSessions(),
     ): Boundary {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val clock = TestAppClock()
@@ -262,7 +260,7 @@ class BookChangesServerEvidenceTest {
         val sync: SessionSyncCoordinator,
     )
 
-    private class HoldingSessions : SessionSyncRepository {
+    private class HoldingSessions : TestSessionSyncRepository() {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         var lastSynced: String? = null

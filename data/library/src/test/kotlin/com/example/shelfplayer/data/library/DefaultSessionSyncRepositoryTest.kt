@@ -1,7 +1,5 @@
 package com.example.shelfplayer.data.library
 
-import com.example.shelfplayer.core.database.dao.SessionOutboxDao
-import com.example.shelfplayer.core.database.entity.PlaybackSessionEntity
 import com.example.shelfplayer.core.database.entity.SessionOutboxState
 import com.example.shelfplayer.core.model.AppError
 import com.example.shelfplayer.core.model.AppResult
@@ -15,8 +13,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -426,50 +422,6 @@ internal class DefaultSessionSyncRepositoryTest : SessionSyncRepositoryFixture()
         val stored = assertNotNull(database.sessionOutboxDao().find(sessionId))
         assertEquals(SessionOutboxState.PENDING, stored.state)
         assertEquals("not_accepted", stored.lastErrorCode)
-    }
-
-    @Test
-    fun `a concurrent drain cannot upload an unaccepted book beside an interrupted zero time session`() = runTest {
-        val accepted = openId(remoteSessionId = null)
-        val persisted = holdOpenAfterInsert()
-        val opening = async { open() }
-        val candidate = persisted.await()
-        assertNotNull(database.sessionOutboxDao().find(candidate))
-        gateway.offlineResults = { rows -> rows.map { OfflineSessionResult(it.id, true, true) } }
-        val drained = newRepository().drainOutbox(profileId)
-        opening.cancelAndJoin()
-
-        assertEquals(listOf(accepted), gateway.uploaded.flatten().map { it.id })
-        assertEquals(AppResult.Success(1), drained)
-        assertEquals(0.seconds, gateway.uploaded.single().single().progress.timeListened)
-    }
-
-    @Test
-    fun `a recreated repository cannot drain an open cancelled before acceptance`() = runTest {
-        val persisted = holdOpenAfterInsert()
-        val opening = async { open(remoteSessionId = null) }
-        persisted.await()
-        opening.cancelAndJoin()
-
-        val restarted = newRepository()
-        assertEquals(AppResult.Success(0), restarted.drainOutbox(profileId))
-        assertTrue(gateway.uploaded.isEmpty(), "a cancelled candidate reached the upload gateway")
-        assertEquals(0, restarted.observeDiagnostics().first().sessionsRecorded)
-    }
-
-    private fun holdOpenAfterInsert(): CompletableDeferred<String> {
-        val persisted = CompletableDeferred<String>()
-        val outbox = database.sessionOutboxDao()
-        val held = object : SessionOutboxDao by outbox {
-            override suspend fun upsert(session: PlaybackSessionEntity) {
-                outbox.upsert(session)
-                persisted.complete(session.sessionId)
-                // The caller has no session ID yet and cannot have accepted the candidate.
-                awaitCancellation()
-            }
-        }
-        repository = newRepository(held)
-        return persisted
     }
 
     /**

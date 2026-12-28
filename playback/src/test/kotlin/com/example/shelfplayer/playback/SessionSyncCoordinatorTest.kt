@@ -18,11 +18,13 @@ import com.example.shelfplayer.core.model.playback.SyncOutcome
 import com.example.shelfplayer.core.model.playback.SyncTrigger
 import com.example.shelfplayer.core.testing.TestAppClock
 import com.example.shelfplayer.domain.playback.ResumeBaseline
+import com.example.shelfplayer.domain.repository.BookChangeClose
 import com.example.shelfplayer.domain.repository.SessionSyncRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -173,29 +175,31 @@ class SessionSyncCoordinatorTest {
         val checkpoint = CompletableDeferred<SessionProgress>()
         val release = CompletableDeferred<Unit>()
         val repository = object : SessionSyncRepository by records {
-            override suspend fun openSession(session: PlaybackSession, startedAt: Instant): AppResult<String> =
+            override suspend fun prepareSession(session: PlaybackSession, startedAt: Instant): AppResult<String> =
                 if (session.bookId == latest) {
                     AppResult.Failure(AppError.Network())
                 } else {
                     records.openSession(session, startedAt)
                 }
 
-            override suspend fun closeSession(
+            override suspend fun checkpointForChange(
                 sessionId: String,
                 progress: SessionProgress,
                 updatedAt: Instant,
-                trigger: SyncTrigger,
-            ): AppResult<SyncOutcome> {
+            ): AppResult<BookChangeClose> {
                 checkpoint.complete(progress)
                 release.await()
-                return records.closeSession(sessionId, progress, updatedAt, trigger)
+                return records.checkpointForChange(sessionId, progress, updatedAt)
             }
         }
-        val coordinator = coordinator(repository)
+        val clock = TestAppClock()
+        val coordinator = coordinator(repository, clock, PlaybackVolumeEffects(clock))
         var position = 42.minutes
         coordinator.attach(playerFor(current)) { position }
         val installed = mutableListOf<LibraryItemId>()
         assertTrue(coordinator.acceptSession(session(current), { true }) { installed += current })
+        coordinator.onPlayingChanged(true)
+        clock.advanceBy(12.seconds)
         var selected = first
         val opening = async(start = CoroutineStart.UNDISPATCHED) {
             coordinator.acceptSession(session(first), { selected == first }) { installed += first }
@@ -215,7 +219,117 @@ class SessionSyncCoordinatorTest {
         assertTrue(coordinator.sync(SyncTrigger.Paused), "the audible book lost its sync owner")
         assertEquals("local-current", records.lastSyncedSession)
         assertEquals(position, records.lastSyncedProgress?.position)
+        assertEquals(12.seconds, records.lastSyncedProgress?.timeListened, "the live interval was never sent")
         assertEquals(0, records.closeCalls, "the audible session must still accept future checkpoints")
+        coordinator.detach()
+    }
+
+    @Test
+    fun `a seek during the outgoing checkpoint revokes even an otherwise authorized replacement`() = runTest {
+        val records = RecordingSessionSyncRepository()
+        var generation = 0L
+        var position = 42.minutes
+        val resolutions = mutableListOf<Pair<String, Boolean>>()
+        val coordinator = coordinator(object : SessionSyncRepository by records {
+            override suspend fun checkpointForChange(
+                sessionId: String,
+                progress: SessionProgress,
+                updatedAt: Instant,
+            ): AppResult<BookChangeClose> {
+                delay(1)
+                generation++
+                position = 39.minutes
+                return records.checkpointForChange(sessionId, progress, updatedAt)
+            }
+
+            override suspend fun resolvePreparation(sessionId: String, installed: Boolean) {
+                resolutions += sessionId to installed
+            }
+        })
+        val original = LibraryItemId("original")
+        coordinator.attach(playerFor(original), commandGeneration = { generation }) { position }
+        assertTrue(coordinator.acceptSession(session(original), { true }) {})
+        var installed = false
+        assertFalse(coordinator.acceptSession(session(LibraryItemId("new")), { true }) { installed = true })
+        assertFalse(installed)
+        assertEquals(listOf("local-original" to true, "local-new" to false), resolutions)
+        assertEquals(0, records.closeCalls)
+        assertTrue(coordinator.sync(SyncTrigger.SeekCompleted))
+        assertEquals("local-original", records.lastSyncedSession)
+        assertEquals(position, records.lastSyncedProgress?.position)
+        coordinator.detach()
+    }
+
+    @Test
+    fun `app cancellation at handoff publishes locally and unlocks without a remote close`() = runTest {
+        val records = RecordingSessionSyncRepository()
+        val original = LibraryItemId("original")
+        val next = LibraryItemId("next")
+        val published = mutableListOf<String>()
+        val coordinator = coordinator(object : SessionSyncRepository by records {
+            override suspend fun resolvePreparation(sessionId: String, installed: Boolean) {
+                delay(1)
+                if (installed) published += sessionId
+            }
+        })
+        coordinator.attach(playerFor(original)) { it.bookPosition() }
+        coordinator.onSessionOpened(session(original))
+        val accepted = coordinator.acceptSession(session(next), { true }) {
+            coordinator.attach(playerFor(next)) { it.bookPosition() }
+            backgroundScope.cancel()
+        }
+        assertTrue(accepted)
+        advanceTimeBy(2)
+        val pause = async(start = CoroutineStart.UNDISPATCHED) { coordinator.sync(SyncTrigger.Paused) }
+        runCurrent()
+        assertTrue(pause.isCompleted, "publication leaked the gate")
+        assertTrue(pause.await())
+        assertEquals(listOf("local-next"), published)
+        assertEquals("local-next", records.lastSyncedSession)
+        assertEquals(0, records.closeCalls)
+        coordinator.detach()
+    }
+
+    @Test
+    fun `the replacement returns to Media3 before the old remote close but later writes remain ordered`() = runTest {
+        val records = RecordingSessionSyncRepository()
+        val closing = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val repository = object : SessionSyncRepository by records {
+            override suspend fun checkpointForChange(
+                sessionId: String,
+                progress: SessionProgress,
+                updatedAt: Instant,
+            ): AppResult<BookChangeClose> = AppResult.Success(
+                BookChangeClose {
+                    closing.complete(Unit)
+                    release.await()
+                    records.closeSession(sessionId, progress, updatedAt, SyncTrigger.BookChanged)
+                },
+            )
+        }
+        val coordinator = coordinator(repository)
+        val original = LibraryItemId("original")
+        val next = LibraryItemId("next")
+        coordinator.attach(playerFor(original)) { it.bookPosition() }
+        assertTrue(coordinator.acceptSession(session(original), { true }) {})
+        val handoff = async(start = CoroutineStart.UNDISPATCHED) {
+            coordinator.acceptSession(session(next), { true }) {
+                coordinator.attach(playerFor(next)) { it.bookPosition() }
+            }
+        }
+        closing.await()
+        runCurrent()
+        val returnedBeforeClose = handoff.isCompleted
+        val pause = async(start = CoroutineStart.UNDISPATCHED) { coordinator.sync(SyncTrigger.Paused) }
+        assertFalse(pause.isCompleted)
+        release.complete(Unit)
+
+        assertTrue(handoff.await())
+        assertTrue(pause.await())
+        assertTrue(returnedBeforeClose, "the player handoff waited for the previous book's server")
+        assertEquals(1, records.closeCalls)
+        assertEquals("local-next", records.lastSyncedSession)
         coordinator.detach()
     }
 
@@ -553,7 +667,7 @@ class SessionSyncCoordinatorTest {
         else -> null
     }
 
-    private class BlockingSessionSyncRepository : SessionSyncRepository {
+    private class BlockingSessionSyncRepository : TestSessionSyncRepository() {
         val started = Channel<LibraryItemId>(Channel.UNLIMITED)
         val opened = mutableListOf<LibraryItemId>()
         private val permits = Channel<Unit>(Channel.UNLIMITED)
@@ -596,7 +710,7 @@ class SessionSyncCoordinatorTest {
         override fun observeDiagnostics(): Flow<SessionSyncDiagnostics> = emptyFlow()
     }
 
-    private class RecordingSessionSyncRepository : SessionSyncRepository {
+    private class RecordingSessionSyncRepository : TestSessionSyncRepository() {
         var openCalls = 0
         var lastSyncedSession: String? = null
             private set

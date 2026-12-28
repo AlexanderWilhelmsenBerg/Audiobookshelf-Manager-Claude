@@ -19,11 +19,15 @@ import com.example.shelfplayer.core.model.playback.SyncOutcome
 import com.example.shelfplayer.core.model.playback.SyncTrigger
 import com.example.shelfplayer.domain.playback.ListenedTime
 import com.example.shelfplayer.domain.playback.ResumeBaseline
+import com.example.shelfplayer.domain.repository.BookChangeClose
 import com.example.shelfplayer.domain.repository.SessionSyncRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -53,6 +57,7 @@ class SessionSyncCoordinator @Inject constructor(
     @param:Dispatcher(ShelfDispatcher.MainImmediate) private val mainDispatcher: CoroutineDispatcher,
 ) {
     private var player: Player? = null
+    private var commandGeneration: () -> Long = { 0L }
     private var effectivePosition: ((Player) -> Duration)? = null
     private var current: Active? = null
     private val listened = ListenedTime()
@@ -67,14 +72,20 @@ class SessionSyncCoordinator @Inject constructor(
     private val gate = Mutex()
 
     /** Given the player it reads positions from, as the sleep timer is. `null` on teardown. */
-    fun attach(player: Player, effectivePosition: (Player) -> Duration) {
+    fun attach(
+        player: Player,
+        commandGeneration: () -> Long = { 0L },
+        effectivePosition: (Player) -> Duration,
+    ) {
         this.player = player
+        this.commandGeneration = commandGeneration
         this.effectivePosition = effectivePosition
         startTicker()
     }
 
     fun detach() {
         player = null
+        commandGeneration = { 0L }
         effectivePosition = null
         ticker?.cancel()
         ticker = null
@@ -100,7 +111,7 @@ class SessionSyncCoordinator @Inject constructor(
             )
             if (opened is AppResult.Success) {
                 withContext(mainDispatcher) {
-                    current = Active(sessionId = opened.value, bookId = session.bookId, profileId = session.profileId)
+                    current = Active(opened.value, session)
                     listened.reset(clock.elapsed())
                 }
             } else if (opened is AppResult.Failure) {
@@ -113,39 +124,96 @@ class SessionSyncCoordinator @Inject constructor(
         }
     }
 
+    /**
+     * Keep the outgoing player and its sync owner live until both local writes have completed.
+     * Capture commands before waiting for the gate. A seek can invalidate the outgoing checkpoint
+     * without changing the profile, book or player instance.
+     */
     internal suspend fun acceptSession(
         session: PlaybackSession,
         stillAuthorized: suspend () -> Boolean,
         accepted: () -> Unit,
-    ): Boolean = gate.withLock {
-        if (!withContext(mainDispatcher) { stillAuthorized() }) return@withLock false
-        val opened = repository.openSession(
-            session = session,
-            startedAt = clock.now(),
-        )
-        when (opened) {
-            is AppResult.Failure -> {
-                logger.debugFailure(
-                    "The prepared session could not be recorded locally",
-                    SyncTrigger.BookChanged,
-                    opened.error,
+    ): Boolean = withContext(mainDispatcher) {
+        val source = player
+        val command = commandGeneration()
+        gate.lock()
+        val previous = current
+        suspend fun authorized(): Boolean =
+            stillAuthorized() && source === player && command == commandGeneration() && previous === current
+
+        var reservation: String? = null
+        var installed = false
+        var close: BookChangeClose? = null
+        try {
+            if (!authorized()) return@withContext false
+            val next = prepareSession(session) ?: return@withContext false
+            reservation = next
+            if (!authorized()) return@withContext false
+            val checkpoint = captureClose(SyncTrigger.BookChanged)
+            if (checkpoint != null) {
+                val result = repository.checkpointForChange(
+                    checkpoint.active.sessionId,
+                    checkpoint.progress(),
+                    clock.now(),
                 )
-                false
+                when (result) {
+                    is AppResult.Failure -> {
+                        logger.debugFailure(
+                            "Could not save the outgoing position",
+                            SyncTrigger.BookChanged,
+                            error = result.error,
+                        )
+                        return@withContext false
+                    }
+
+                    is AppResult.Success -> close = result.value
+                }
+            }
+            if (!authorized()) return@withContext false
+            ensureActive()
+            current = Active(next, session)
+            listened.reset(clock.elapsed())
+            installed = true
+            accepted()
+            true
+        } finally {
+            if (installed) {
+                publishAndClose(checkNotNull(reservation), close)
+            } else {
+                try {
+                    reservation?.let { sessionId ->
+                        withContext(NonCancellable) { repository.resolvePreparation(sessionId, installed = false) }
+                    }
+                } finally {
+                    gate.unlock()
+                }
+            }
+        }
+    }
+
+    private suspend fun prepareSession(session: PlaybackSession): String? =
+        when (val result = repository.prepareSession(session, clock.now())) {
+            is AppResult.Failure -> {
+                logger.debugFailure("Could not prepare the new session", SyncTrigger.BookChanged, result.error)
+                null
             }
 
-            is AppResult.Success -> {
-                if (!withContext(mainDispatcher) { stillAuthorized() }) return@withLock false
-                closeCurrent(SyncTrigger.BookChanged)
-                withContext(mainDispatcher) {
-                    if (stillAuthorized()) {
-                        current = Active(opened.value, session.bookId, session.profileId)
-                        listened.reset(clock.elapsed())
-                        accepted()
-                        true
-                    } else {
-                        false
-                    }
-                }
+            is AppResult.Success -> result.value
+        }
+
+    /**
+     * Transfer the same gate to the application scope before returning the queue to Media3.
+     * Later writes wait for publication and the ordered close. The caller never waits for a
+     * network reply after accepting a replacement. Only local publication survives cancellation.
+     */
+    private fun publishAndClose(sessionId: String, close: BookChangeClose?) {
+        applicationScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                withContext(NonCancellable) { repository.resolvePreparation(sessionId, installed = true) }
+                ensureActive()
+                close?.send()?.reportClose(SyncTrigger.BookChanged)
+            } finally {
+                gate.unlock()
             }
         }
     }
@@ -209,7 +277,7 @@ class SessionSyncCoordinator @Inject constructor(
             PreparedSync(
                 active = active,
                 snapshot = snapshot,
-                timeListened = listened.drain(clock.elapsed()),
+                timeListened = active.interval(listened.drain(clock.elapsed()), staging = false),
             )
         } ?: return false
 
@@ -271,15 +339,16 @@ class SessionSyncCoordinator @Inject constructor(
      * capture prevents later sync requests from re-reading teardown state.
      */
     private fun prepareClose(trigger: SyncTrigger): PreparedClose? {
-        val active = current ?: return null
-        val snapshot = snapshot()
+        val prepared = captureClose(trigger)
         current = null
-        if (snapshot == null) {
-            listened.reset(clock.elapsed())
-            return null
-        }
+        if (prepared == null) listened.reset(clock.elapsed())
+        return prepared
+    }
+
+    private fun captureClose(trigger: SyncTrigger): PreparedClose? {
+        val active = current ?: return null
+        val snapshot = snapshot() ?: return null
         if (!belongsToActiveSession(snapshot, active)) {
-            listened.reset(clock.elapsed())
             logger.debug(
                 LogCategory.Playback,
                 "Skipped a stale player snapshot while closing a session",
@@ -287,29 +356,29 @@ class SessionSyncCoordinator @Inject constructor(
             )
             return null
         }
+        val delta = listened.drain(clock.elapsed())
         return PreparedClose(
             active = active,
             snapshot = snapshot,
-            timeListened = listened.drain(clock.elapsed()),
+            timeListened = active.interval(delta, staging = trigger == SyncTrigger.BookChanged),
         )
     }
 
     private suspend fun closePrepared(prepared: PreparedClose, trigger: SyncTrigger) {
-        val result = repository.closeSession(
+        repository.closeSession(
             sessionId = prepared.active.sessionId,
-            progress = SessionProgress(
-                position = prepared.snapshot.position,
-                duration = prepared.snapshot.duration,
-                timeListened = prepared.timeListened,
-            ),
+            progress = prepared.progress(),
             updatedAt = clock.now(),
             trigger = trigger,
-        )
-        if (result is AppResult.Failure) {
+        ).reportClose(trigger)
+    }
+
+    private fun AppResult<SyncOutcome>.reportClose(trigger: SyncTrigger) {
+        if (this is AppResult.Failure) {
             logger.debugFailure(
                 message = "A session close stayed queued after the server call failed",
                 trigger = trigger,
-                error = result.error,
+                error = error,
             )
         }
     }
@@ -403,7 +472,20 @@ class SessionSyncCoordinator @Inject constructor(
     private fun belongsToActiveSession(snapshot: Snapshot, active: Active): Boolean =
         snapshot.bookId == active.bookId && (snapshot.owner == null || snapshot.owner == active.profileId)
 
-    private data class Active(val sessionId: String, val bookId: LibraryItemId, val profileId: ProfileId)
+    private class Active(val sessionId: String, session: PlaybackSession) {
+        val bookId = session.bookId
+        val profileId = session.profileId
+        private val live = session.id.isNotBlank()
+        private var unsent = Duration.ZERO
+
+        // Offline rows accumulate the interval in Room during staging. A live route sends deltas,
+        // so a rejected handoff must carry the staged delta into this owner's next actual send.
+        fun interval(delta: Duration, staging: Boolean): Duration {
+            val total = unsent + delta
+            unsent = if (staging && live) total else Duration.ZERO
+            return total
+        }
+    }
 
     private data class Snapshot(
         val bookId: LibraryItemId,
@@ -414,7 +496,9 @@ class SessionSyncCoordinator @Inject constructor(
 
     private data class PreparedSync(val active: Active, val snapshot: Snapshot, val timeListened: Duration)
 
-    private data class PreparedClose(val active: Active, val snapshot: Snapshot, val timeListened: Duration)
+    private data class PreparedClose(val active: Active, val snapshot: Snapshot, val timeListened: Duration) {
+        fun progress() = SessionProgress(snapshot.position, snapshot.duration, timeListened)
+    }
 
     private companion object {
         /** PRODUCT_SPEC PLAY-004 — "approximately every 30 seconds". */

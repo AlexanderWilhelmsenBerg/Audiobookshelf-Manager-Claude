@@ -55,7 +55,7 @@ class SessionOutboxDaoTest {
         outbox.upsert(row("ours", profileId = PROFILE_ID))
         outbox.upsert(row("theirs", profileId = OTHER_PROFILE_ID))
 
-        val queued = outbox.pending(PROFILE_ID, SessionOutboxState.SYNCED, limit = 10)
+        val queued = outbox.pending(PROFILE_ID, limit = 10)
 
         assertEquals(listOf("ours"), queued.map { it.sessionId })
     }
@@ -72,7 +72,7 @@ class SessionOutboxDaoTest {
         outbox.upsert(row("early", updatedAt = 1_000))
         outbox.upsert(row("middle", updatedAt = 3_000))
 
-        val queued = outbox.pending(PROFILE_ID, SessionOutboxState.SYNCED, limit = 10)
+        val queued = outbox.pending(PROFILE_ID, limit = 10)
 
         assertEquals(listOf("early", "middle", "late"), queued.map { it.sessionId })
     }
@@ -89,7 +89,7 @@ class SessionOutboxDaoTest {
         outbox.upsert(row("pending", state = SessionOutboxState.PENDING))
         outbox.upsert(row("synced", state = SessionOutboxState.SYNCED, syncedAt = 9_000))
 
-        val queued = outbox.pending(PROFILE_ID, SessionOutboxState.SYNCED, limit = 10).map { it.sessionId }
+        val queued = outbox.pending(PROFILE_ID, limit = 10).map { it.sessionId }
 
         assertEquals(setOf("open", "pending"), queued.toSet())
     }
@@ -136,7 +136,7 @@ class SessionOutboxDaoTest {
         val stored = assertNotNull(outbox.find("declined"))
         assertEquals(SessionOutboxState.SYNCED, stored.state)
         assertEquals(false, stored.wasProgressApplied)
-        assertEquals(emptyList(), outbox.pending(PROFILE_ID, SessionOutboxState.SYNCED, limit = 10))
+        assertEquals(emptyList(), outbox.pending(PROFILE_ID, limit = 10))
         assertEquals(1, outbox.observeCounts(PROFILE_ID).first().declinedCount)
     }
 
@@ -169,7 +169,7 @@ class SessionOutboxDaoTest {
         assertEquals("timeout", stored.lastErrorCode)
         assertEquals(
             listOf("stuck"),
-            outbox.pending(PROFILE_ID, SessionOutboxState.SYNCED, limit = 10).map {
+            outbox.pending(PROFILE_ID, limit = 10).map {
                 it.sessionId
             },
         )
@@ -217,9 +217,37 @@ class SessionOutboxDaoTest {
         outbox.markAttempted(listOf("recovered", "still-stuck"), "network")
         outbox.markSynced("recovered", SessionOutboxState.SYNCED, syncedAt = 9_500, wasProgressApplied = true)
 
-        val failure = assertNotNull(outbox.observeLastFailure(PROFILE_ID, SessionOutboxState.SYNCED).first())
+        val failure = assertNotNull(outbox.observeLastFailure(PROFILE_ID).first())
 
         assertEquals("still-stuck", failure.sessionId)
+    }
+
+    @Test
+    fun `only an activated preparation becomes recoverable listening history`() = runTest {
+        val pending = row("pending", state = SessionOutboxState.PREPARED)
+        outbox.upsert(pending)
+        outbox.upsert(pending.copy(sessionId = "rejected"))
+        assertEquals(0, outbox.observeCounts(PROFILE_ID).first().total)
+        assertEquals(0, outbox.observeCount(PROFILE_ID).first())
+        assertEquals(emptyList(), outbox.pending(PROFILE_ID, limit = 10))
+        assertEquals(1, outbox.discardPrepared("rejected"))
+        assertEquals(0, outbox.activatePrepared("rejected"))
+        assertEquals(1, outbox.activatePrepared("pending"))
+        assertEquals(0, outbox.discardPrepared("pending"))
+        assertEquals(SessionOutboxState.OPEN, outbox.pending(PROFILE_ID, limit = 10).single().state)
+        assertEquals(1, outbox.observeCounts(PROFILE_ID).first().total)
+    }
+
+    @Test
+    fun `abandoned preparation cleanup preserves live preparations and accepted opens`() = runTest {
+        val stale = row("abandoned", state = SessionOutboxState.PREPARED).copy(startedAt = 100L)
+        outbox.upsert(stale)
+        outbox.upsert(stale.copy(sessionId = "current", startedAt = 200L))
+        outbox.upsert(stale.copy(sessionId = "accepted", state = SessionOutboxState.OPEN))
+        assertEquals(1, outbox.discardAbandonedPreparations(before = 200L))
+        assertNull(outbox.find("abandoned"))
+        assertNotNull(outbox.find("current"))
+        assertNotNull(outbox.find("accepted"))
     }
 
     private suspend fun seedProfiles() {

@@ -634,6 +634,10 @@ local acceptance changes no HTTP fields or endpoints. Local outbox creation reta
 profile; a superseded prepared queue cannot become live playback or timer state. A server session already
 opened during preparation is not evidence that its queue was installed or that audio played.
 
+PLAY-005 keeps a local candidate in `Prepared` while playback checks the outgoing checkpoint
+and the current request. The outbox excludes these rows from offline upload and pending counts.
+A rejected candidate must never become listening history. This adds no server fields or Room columns.
+
 Both answer **`200` with an empty `text/plain` body**. No JSON, no echo of the accepted position, no
 session state.
 

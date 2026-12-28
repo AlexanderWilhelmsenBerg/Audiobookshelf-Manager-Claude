@@ -68,6 +68,19 @@ Recent architectural work made playback-session transitions ordered and durable 
 
 Profile identity is carried with the playback/session work that owns it rather than resolved from "who is active now" at write time.
 
+The local journal serializes writes before dispatching storage work. A five-second tick therefore
+cannot overtake a later rewind. Smart download runs after the local write releases its lock.
+The service enters the same journal on the player dispatcher during teardown, with an application
+scope that survives the service.
+
+For a guarded book change, `BookChanges` uses `SessionSyncCoordinator.acceptSession`.
+A durable `Prepared` row is private to the pending request. Only `Open` and `Pending` can
+enter an offline upload. The coordinator checkpoints the outgoing book while retaining its
+sync owner, then checks authorization again on the player thread. An abandoned request
+discards its preparation. An accepted request publishes the new owner and retires the old
+session using its captured checkpoint. Cleanup of an interrupted preparation must leave
+legitimate open sessions recoverable, including sessions with zero listening time.
+
 ## Realtime is evidence, never a direct seek command
 
 Realtime progress events may tell BookWave that another device moved or finished a book. They update evidence/state used by the resume policy and history, but the socket does not directly seek the player.

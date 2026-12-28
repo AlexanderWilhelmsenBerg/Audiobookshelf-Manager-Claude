@@ -45,6 +45,25 @@ interface SessionSyncRepository {
     suspend fun openSession(session: PlaybackSession, startedAt: Instant): AppResult<String>
 
     /**
+     * Persist a candidate before the player sees it. Drains and diagnostics must ignore it until
+     * [resolvePreparation] confirms installation. A cancelled operation must leave no uploadable row.
+     */
+    suspend fun prepareSession(session: PlaybackSession, startedAt: Instant): AppResult<String>
+
+    /** Publish only the named preparation, or discard it when a newer request won. Local I/O only. */
+    suspend fun resolvePreparation(sessionId: String, installed: Boolean)
+
+    /**
+     * Record the outgoing position before replacing the queue. The old session remains usable if
+     * the replacement is rejected. Only the returned close operation may contact the server.
+     */
+    suspend fun checkpointForChange(
+        sessionId: String,
+        progress: SessionProgress,
+        updatedAt: Instant,
+    ): AppResult<BookChangeClose>
+
+    /**
      * Records a position against a session already opened, and returns whether the server took it.
      *
      * The local row is updated first and unconditionally. A failure here means the row stays queued, which is
@@ -99,4 +118,9 @@ interface SessionSyncRepository {
      * would not make it more convincing (PRODUCT_SPEC 14.5).
      */
     fun observeDiagnostics(): Flow<SessionSyncDiagnostics>
+}
+
+/** Send a previously persisted close once the replacement owns playback. */
+fun interface BookChangeClose {
+    suspend fun send(): AppResult<SyncOutcome>
 }
