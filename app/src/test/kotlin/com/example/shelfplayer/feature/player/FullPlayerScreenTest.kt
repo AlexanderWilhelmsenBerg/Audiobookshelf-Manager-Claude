@@ -1,6 +1,7 @@
 package com.example.shelfplayer.feature.player
 
 import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
@@ -185,6 +186,42 @@ class FullPlayerScreenTest {
         composeRule.waitUntil { collapses == 1 }
 
         assertEquals(1, collapses)
+    }
+
+    @Test
+    fun `Back cannot collapse the player until the last open sheet closes`() {
+        val sheets = PlayerSheetState()
+        var dispatcher: OnBackPressedDispatcher? = null
+        var collapses = 0
+        var otherBacks = 0
+        composeRule.setContent {
+            dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            BackHandler { otherBacks++ }
+            FullPlayer(
+                state = playing(position = 35.minutes),
+                timer = SleepTimerState.Idle,
+                actions = inertActions(
+                    onOpenHistory = { sheets.open(PlayerSheet.History) },
+                    onCollapse = { collapses++ },
+                ),
+                backEnabled = sheets.playerBackEnabled(overlayVisible = true),
+            )
+        }
+        composeRule.onNodeWithContentDescription("History").performClick()
+        composeRule.runOnIdle { checkNotNull(dispatcher).onBackPressed() }
+        composeRule.runOnIdle {
+            assertEquals(1, otherBacks)
+            sheets.open(PlayerSheet.SleepTimer)
+            sheets.dismiss(PlayerSheet.History)
+        }
+        composeRule.runOnIdle { checkNotNull(dispatcher).onBackPressed() }
+        composeRule.runOnIdle {
+            assertEquals(2, otherBacks)
+            assertEquals(0, collapses)
+            sheets.dismiss(PlayerSheet.SleepTimer)
+        }
+        composeRule.runOnIdle { checkNotNull(dispatcher).onBackPressed() }
+        composeRule.waitUntil { collapses == 1 }
     }
 
     @Test

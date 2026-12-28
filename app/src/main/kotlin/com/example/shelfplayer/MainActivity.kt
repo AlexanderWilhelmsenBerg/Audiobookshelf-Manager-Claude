@@ -58,12 +58,8 @@ import com.example.shelfplayer.feature.browse.coverUrlsFor
 import com.example.shelfplayer.feature.lock.LockCurtain
 import com.example.shelfplayer.feature.lock.LockViewModel
 import com.example.shelfplayer.feature.lock.RecentsPrivacy
-import com.example.shelfplayer.feature.player.BookmarkAddedNotice
-import com.example.shelfplayer.feature.player.BookmarkSheet
 import com.example.shelfplayer.feature.player.CastViewModel
-import com.example.shelfplayer.feature.player.ChapterSheet
 import com.example.shelfplayer.feature.player.FullPlayer
-import com.example.shelfplayer.feature.player.HistorySheet
 import com.example.shelfplayer.feature.player.LocalPhoneOutputs
 import com.example.shelfplayer.feature.player.LocalPlayerCoverArtwork
 import com.example.shelfplayer.feature.player.LocalTvRemote
@@ -73,11 +69,11 @@ import com.example.shelfplayer.feature.player.OutputControls
 import com.example.shelfplayer.feature.player.PauseReviewControl
 import com.example.shelfplayer.feature.player.PlayerActions
 import com.example.shelfplayer.feature.player.PlayerMotion
+import com.example.shelfplayer.feature.player.PlayerSheet
+import com.example.shelfplayer.feature.player.PlayerSheetState
+import com.example.shelfplayer.feature.player.PlayerSheets
 import com.example.shelfplayer.feature.player.PlayerViewModel
-import com.example.shelfplayer.feature.player.RewindNotice
 import com.example.shelfplayer.feature.player.SkipControls
-import com.example.shelfplayer.feature.player.SleepTimerSheet
-import com.example.shelfplayer.feature.player.SpeedSheet
 import com.example.shelfplayer.feature.player.playerCoverKey
 import com.example.shelfplayer.feature.player.playerOverlayEnter
 import com.example.shelfplayer.feature.player.playerOverlayExit
@@ -331,7 +327,6 @@ private fun ShelfPlayerContent(
     val isExpanded by playerViewModel.isExpanded.collectAsStateWithLifecycle()
     val isNotificationBlocked by playerViewModel.isNotificationBlocked.collectAsStateWithLifecycle()
     val playbackSettings by playerViewModel.settings.collectAsStateWithLifecycle()
-    val rewind by playerViewModel.rewind.collectAsStateWithLifecycle()
     // PRODUCT_SPEC PLAY-002 — the outputs the book can be sent to, for the chooser in the player's top bar.
     val audioOutputs by playerViewModel.outputs.collectAsStateWithLifecycle()
     val headsetPlayAvailable by playerViewModel.headsetPlayAvailable.collectAsStateWithLifecycle()
@@ -355,20 +350,13 @@ private fun ShelfPlayerContent(
         onKeepAudioHere = playerViewModel::onKeepAudioHere,
         onReleaseLock = playerViewModel::onReleaseOutputLock,
     )
-    val history by playerViewModel.history.collectAsStateWithLifecycle()
-    val bookmarks by playerViewModel.bookmarkList.collectAsStateWithLifecycle()
-    val bookmarkAdded by playerViewModel.bookmarkAdded.collectAsStateWithLifecycle()
     val playbackMessage by playerViewModel.message.collectAsStateWithLifecycle()
     val skipControls = SkipControls(
         intervals = playbackSettings.skips,
         onBack = playerViewModel::onSkipBack,
         onForward = playerViewModel::onSkipForward,
     )
-    var isTimerSheetOpen by remember { mutableStateOf(false) }
-    var isChapterSheetOpen by remember { mutableStateOf(false) }
-    var isSpeedSheetOpen by remember { mutableStateOf(false) }
-    var isHistorySheetOpen by remember { mutableStateOf(false) }
-    var isBookmarkSheetOpen by remember { mutableStateOf(false) }
+    val sheets = remember { PlayerSheetState() }
     val navController = rememberNavController()
     SystemActionNavigationEffect(
         navigation = systemNavigation,
@@ -376,15 +364,8 @@ private fun ShelfPlayerContent(
         signedIn = startDestination == ShelfDestinations.HOME,
         navController = navController,
         openPlayer = playerViewModel::onExpand,
-        openHistory = { isHistorySheetOpen = true },
-        openSleepTimer = { isTimerSheetOpen = true },
-    )
-    val isPlayerModalOpen = isAnyPlayerModalOpen(
-        isTimerSheetOpen = isTimerSheetOpen,
-        isChapterSheetOpen = isChapterSheetOpen,
-        isSpeedSheetOpen = isSpeedSheetOpen,
-        isHistorySheetOpen = isHistorySheetOpen,
-        isBookmarkSheetOpen = isBookmarkSheetOpen,
+        openHistory = { sheets.open(PlayerSheet.History) },
+        openSleepTimer = { sheets.open(PlayerSheet.SleepTimer) },
     )
     val isPlayerOverlayVisible = shouldShowPlayerOverlay(
         isExpanded = isExpanded,
@@ -480,7 +461,7 @@ private fun ShelfPlayerContent(
                         state = playback,
                         timer = timer,
                         onTogglePlayPause = playerViewModel::onTogglePlayPause,
-                        onOpenSleepTimer = { isTimerSheetOpen = true },
+                        onOpenSleepTimer = { sheets.open(PlayerSheet.SleepTimer) },
                         onExpand = {
                             coverHandoff.origin = currentCoverKey
                             playerViewModel.onExpand()
@@ -525,21 +506,21 @@ private fun ShelfPlayerContent(
                     actions = PlayerActions(
                         onTogglePlayPause = playerViewModel::onTogglePlayPause,
                         onSeekTo = playerViewModel::onSeekTo,
-                        onOpenSleepTimer = { isTimerSheetOpen = true },
-                        onOpenChapters = { isChapterSheetOpen = true },
-                        onOpenSpeed = { isSpeedSheetOpen = true },
+                        onOpenSleepTimer = { sheets.open(PlayerSheet.SleepTimer) },
+                        onOpenChapters = { sheets.open(PlayerSheet.Chapters) },
+                        onOpenSpeed = { sheets.open(PlayerSheet.Speed) },
                         onCollapse = playerViewModel::onCollapse,
                         onRetry = playerViewModel::onRetry,
                         onOpenHistory = {
-                            isHistorySheetOpen = true
+                            sheets.open(PlayerSheet.History)
                             // PRODUCT_SPEC PLAY-003 — pull the server's own session records in as the pane opens.
                             // Persisted, so the pane fills from Room and the rows stay when the network does not.
                             playerViewModel.onOpenHistory()
                         },
-                        onOpenBookmarks = { isBookmarkSheetOpen = true },
+                        onOpenBookmarks = { sheets.open(PlayerSheet.Bookmarks) },
                         onAddBookmark = playerViewModel::onAddBookmark,
                     ),
-                    backEnabled = isPlayerOverlayVisible && !isPlayerModalOpen,
+                    backEnabled = sheets.playerBackEnabled(isPlayerOverlayVisible),
                     onPredictiveCollapse = {
                         // The gesture already moved the artwork offscreen.
                         coverHandoff.origin = null
@@ -549,89 +530,7 @@ private fun ShelfPlayerContent(
             }
         }
     }
-
-    // PRODUCT_SPEC PLAY-003 — the jumps this book has seen. Tapping one returns to where it started, which
-    // is the only undo a seek has ever had.
-    if (isHistorySheetOpen) {
-        HistorySheet(
-            entries = history,
-            duration = playback.duration,
-            // PRODUCT_SPEC PLAY-003 — so a row can say which chapter it happened in. The player already
-            // holds the list; the history repository deliberately does not, because a chapter name stored
-            // beside every event would be the same forty strings written down a hundred times.
-            chapters = playback.chapters,
-            onReturnTo = playerViewModel::onSeekTo,
-            onDismiss = { isHistorySheetOpen = false },
-        )
-    }
-
-    // PRODUCT_SPEC 11.1 — the places this listener kept in this book.
-    if (isBookmarkSheetOpen) {
-        BookmarkSheet(
-            bookmarks = bookmarks,
-            // The chapter a bookmark falls in, for the same reason the history pane gets it: the player
-            // holds the chapter list and the bookmark table deliberately does not.
-            chapters = playback.chapters,
-            // PRODUCT_SPEC 11.1 — the sheet offers "New bookmark at …", so it needs to know where the book
-            // is. Read from the same state the seek bar draws, so the label and the write agree.
-            position = playback.position,
-            actions = playerViewModel.bookmarkActions,
-            onDismiss = { isBookmarkSheetOpen = false },
-        )
-    }
-
-    // PRODUCT_SPEC 11.1 / 21 — a long press keeps a spot without opening anything, so something has to
-    // say it worked. The position is in the message because that is what a listener would check.
-    bookmarkAdded?.let { at ->
-        BookmarkAddedNotice(at = at, onDismiss = playerViewModel::onBookmarkAddedShown)
-    }
-
-    if (isChapterSheetOpen) {
-        ChapterSheet(
-            chapters = playback.chapters,
-            current = playback.currentChapter,
-            onSelect = { chapter ->
-                playerViewModel.onChapterSelected(chapter)
-                isChapterSheetOpen = false
-            },
-            onDismiss = { isChapterSheetOpen = false },
-        )
-    }
-
-    if (isSpeedSheetOpen) {
-        SpeedSheet(
-            speed = playback.speed,
-            onSelect = { chosen ->
-                playerViewModel.onSpeedSelected(chosen)
-            },
-            onReset = {
-                playerViewModel.onSpeedCleared()
-                isSpeedSheetOpen = false
-            },
-            onDismiss = { isSpeedSheetOpen = false },
-        )
-    }
-
-    // PRODUCT_SPEC PLAY-009 — "applied rewind is visible briefly and can be undone".
-    rewind?.let { applied ->
-        RewindNotice(
-            applied = applied,
-            onUndo = playerViewModel::onUndoRewind,
-            onDismiss = playerViewModel::onRewindNoticeShown,
-        )
-    }
-
-    if (isTimerSheetOpen) {
-        SleepTimerSheet(
-            state = timer,
-            canStart = playback.bookId != null && playback.isPlaying,
-            onSelect = { mode ->
-                playerViewModel.onSleepTimerSelected(mode)
-                isTimerSheetOpen = false
-            },
-            onDismiss = { isTimerSheetOpen = false },
-        )
-    }
+    PlayerSheets(sheets, playback, timer, playerViewModel)
 }
 
 @Composable
@@ -644,18 +543,6 @@ private fun PlayerBackdrop(flatBackdrop: Boolean, backgroundTheme: BackgroundThe
         if (backgroundTheme != null) BackdropArtwork(theme = backgroundTheme)
     }
 }
-
-private fun isAnyPlayerModalOpen(
-    isTimerSheetOpen: Boolean,
-    isChapterSheetOpen: Boolean,
-    isSpeedSheetOpen: Boolean,
-    isHistorySheetOpen: Boolean,
-    isBookmarkSheetOpen: Boolean,
-): Boolean = isTimerSheetOpen ||
-    isChapterSheetOpen ||
-    isSpeedSheetOpen ||
-    isHistorySheetOpen ||
-    isBookmarkSheetOpen
 
 private fun shouldShowPlayerOverlay(isExpanded: Boolean, hasBook: Boolean): Boolean = isExpanded && hasBook
 
