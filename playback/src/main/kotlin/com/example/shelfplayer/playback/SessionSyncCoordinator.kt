@@ -318,10 +318,17 @@ class SessionSyncCoordinator @Inject constructor(
     private fun startTicker() {
         ticker?.cancel()
         ticker = applicationScope.launch {
+            val intervalMs = REMOTE_SYNC_INTERVAL.inWholeMilliseconds
+            var waitMs = intervalMs
             while (isActive) {
-                delay(REMOTE_SYNC_INTERVAL.inWholeMilliseconds)
+                delay(waitMs)
+                val started = clock.elapsed()
                 gate.withLock { syncNow(SyncTrigger.Interval) }
                 repository.drainOutbox()
+                // Gate waits and network time count toward the period. Skip missed ticks without
+                // overlapping a send or replaying several stale intervals after a long drain.
+                val workMs = (clock.elapsed() - started).inWholeMilliseconds
+                waitMs = intervalMs - workMs % intervalMs
             }
         }
     }

@@ -6,6 +6,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import com.example.shelfplayer.core.common.log.LogEvent
 import com.example.shelfplayer.core.common.log.Logger
+import com.example.shelfplayer.core.common.time.AppClock
 import com.example.shelfplayer.core.model.AppResult
 import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ProfileId
@@ -22,9 +23,11 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
@@ -36,12 +39,61 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class SessionSyncCoordinatorTest {
+
+    @Test
+    fun `a ten second outbox drain does not move the next sync from sixty to seventy seconds`() = runTest {
+        val records = RecordingSessionSyncRepository()
+        val coordinator = withSlowDrain(records, 10.seconds)
+        coordinator.onSessionOpened(session(INTERVAL_BOOK))
+        advanceTimeBy(59_999)
+        assertEquals(1, records.syncCalls)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(2, records.syncCalls)
+        coordinator.detach()
+        advanceTimeBy(60_000)
+        assertEquals(2, records.syncCalls)
+    }
+
+    @Test
+    fun `a long drain skips missed intervals without bursts or blocking manual pause sync`() = runTest {
+        val records = RecordingSessionSyncRepository()
+        val coordinator = withSlowDrain(records, 35.seconds)
+        coordinator.onSessionOpened(session(INTERVAL_BOOK))
+        advanceTimeBy(61_000)
+        assertEquals(1, records.syncCalls)
+        assertTrue(coordinator.sync(SyncTrigger.Paused))
+        advanceTimeBy(29_000)
+        assertEquals(2, records.syncCalls)
+        runCurrent()
+        assertEquals(3, records.syncCalls)
+        coordinator.detach()
+    }
+
+    private fun kotlinx.coroutines.test.TestScope.withSlowDrain(
+        records: RecordingSessionSyncRepository,
+        latency: Duration,
+    ): SessionSyncCoordinator {
+        val clock = object : AppClock by TestAppClock() {
+            override fun elapsed() = testScheduler.currentTime.milliseconds
+        }
+        val repository = object : SessionSyncRepository by records {
+            override suspend fun drainOutbox(profileId: ProfileId?): AppResult<Int> {
+                delay(latency.inWholeMilliseconds)
+                return AppResult.Success(0)
+            }
+        }
+        val coordinator = coordinator(repository, clock, PlaybackVolumeEffects(clock))
+        coordinator.attach(playerFor(INTERVAL_BOOK, position = 12.minutes)) { it.bookPosition() }
+        return coordinator
+    }
 
     @Test
     fun `queued old pause cannot snapshot the successor after waiting for session ownership`() = runTest {
@@ -373,7 +425,7 @@ class SessionSyncCoordinatorTest {
 
     private fun kotlinx.coroutines.test.TestScope.coordinator(
         repository: SessionSyncRepository,
-        clock: TestAppClock,
+        clock: AppClock,
         volumeEffects: PlaybackVolumeEffects,
         rememberedBookRecorder: RememberedBookRecorder = RememberedBookRecorder.None,
     ): SessionSyncCoordinator {
@@ -531,6 +583,8 @@ class SessionSyncCoordinatorTest {
     }
 
     private companion object {
+        val INTERVAL_BOOK = LibraryItemId("interval")
+
         val NO_OP_LOGGER = object : Logger {
             override fun log(event: LogEvent) = Unit
         }

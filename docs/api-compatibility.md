@@ -5,6 +5,11 @@ unsent positions and only updates a synced position from a strictly newer server
 bookmark replacement preserves pending creates, renames and deletions. The server requests, response
 fields and Room schema are unchanged. See [refresh regression coverage](testing.md#what-is-covered-today).
 
+Remote progress (PLAY-004) counts time spent waiting for session ownership, sending progress and
+retrying queued updates toward its 30-second interval. Busy intervals are skipped. Pause and other
+explicit updates still use the same serialized session path. `SessionSyncCoordinatorTest` models
+10-second and 35-second delays with a virtual clock. The session endpoints and payloads are unchanged.
+
 Startup cleanup (DL-001) skips any book with a download request or removal in progress or completed
 since the manifest scan began. A later scan can reclaim abandoned files on either storage volume.
 This uses the existing in-process copy locks. It changes neither the download schema nor server requests.
