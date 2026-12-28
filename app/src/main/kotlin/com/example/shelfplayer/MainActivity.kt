@@ -4,39 +4,18 @@ import android.Manifest
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -48,8 +27,6 @@ import androidx.navigation.compose.rememberNavController
 import com.example.shelfplayer.companion.CompanionLinkClient
 import com.example.shelfplayer.companion.CompanionLinkPhase
 import com.example.shelfplayer.companion.CompanionSetup
-import com.example.shelfplayer.core.designsystem.theme.ShelfPlayerTheme
-import com.example.shelfplayer.core.model.settings.BackgroundTheme
 import com.example.shelfplayer.feature.browse.LocalAuthorUrls
 import com.example.shelfplayer.feature.browse.LocalCoverUrls
 import com.example.shelfplayer.feature.browse.LocalPhoneCovers
@@ -59,28 +36,10 @@ import com.example.shelfplayer.feature.lock.LockCurtain
 import com.example.shelfplayer.feature.lock.LockViewModel
 import com.example.shelfplayer.feature.lock.RecentsPrivacy
 import com.example.shelfplayer.feature.player.CastViewModel
-import com.example.shelfplayer.feature.player.FullPlayer
-import com.example.shelfplayer.feature.player.LocalPhoneOutputs
-import com.example.shelfplayer.feature.player.LocalPlayerCoverArtwork
 import com.example.shelfplayer.feature.player.LocalTvRemote
-import com.example.shelfplayer.feature.player.MINI_PLAYER_MIN_HEIGHT
-import com.example.shelfplayer.feature.player.MiniPlayer
-import com.example.shelfplayer.feature.player.OutputControls
-import com.example.shelfplayer.feature.player.PauseReviewControl
-import com.example.shelfplayer.feature.player.PlayerActions
-import com.example.shelfplayer.feature.player.PlayerMotion
 import com.example.shelfplayer.feature.player.PlayerSheet
 import com.example.shelfplayer.feature.player.PlayerSheetState
-import com.example.shelfplayer.feature.player.PlayerSheets
 import com.example.shelfplayer.feature.player.PlayerViewModel
-import com.example.shelfplayer.feature.player.SkipControls
-import com.example.shelfplayer.feature.player.playerCoverKey
-import com.example.shelfplayer.feature.player.playerOverlayEnter
-import com.example.shelfplayer.feature.player.playerOverlayExit
-import com.example.shelfplayer.feature.player.rememberPlayerCoverHandoff
-import com.example.shelfplayer.feature.player.seriesQueueTitle
-import com.example.shelfplayer.feature.player.sharedPlayerCover
-import com.example.shelfplayer.feature.settings.resolvedColor
 import com.example.shelfplayer.feature.tv.TvPlayerOnPlay
 import com.example.shelfplayer.feature.tvpairing.supportsTvPairingFrom
 import com.example.shelfplayer.navigation.ShelfDestinations
@@ -90,22 +49,7 @@ import com.example.shelfplayer.playback.PlaybackController
 import com.example.shelfplayer.systemactions.BookWaveShortcuts
 import com.example.shelfplayer.systemactions.SystemActionPolicy
 import com.example.shelfplayer.systemactions.SystemNavigation
-import com.example.shelfplayer.ui.LocalSharedCoverAnimationEnabled
-import com.example.shelfplayer.ui.LocalShelfCardAppearance
-import com.example.shelfplayer.ui.glass.BackdropArtwork
-import com.example.shelfplayer.ui.glass.BackdropScroll
-import com.example.shelfplayer.ui.glass.GlassPreferences
-import com.example.shelfplayer.ui.glass.LocalBackdropScroll
-import com.example.shelfplayer.ui.glass.LocalCardHazeState
-import com.example.shelfplayer.ui.glass.LocalGlassHazeState
-import com.example.shelfplayer.ui.glass.LocalGlassPreferences
-import com.example.shelfplayer.ui.glass.LocalPlayerChromeBottomInset
-import com.example.shelfplayer.ui.glass.appBackdrop
-import com.example.shelfplayer.ui.glass.toColorScheme
-import com.example.shelfplayer.ui.visualStyle
 import dagger.hilt.android.AndroidEntryPoint
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -115,7 +59,7 @@ import javax.inject.Inject
  *
  * The activity is a thin shell: it resolves the theme and hosts the navigation graph. PRODUCT_SPEC
  * PLAY-001 requires playback to survive this activity being destroyed, so nothing that outlives a
- * screen may be owned here — the mini player below reads the media session's state and owns none of it.
+ * screen may be owned here — the mini player reads the media session's state and owns none of it.
  */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -168,7 +112,7 @@ class MainActivity : ComponentActivity() {
             // PRODUCT_SPEC SET-002 — outside the theme, because it decides what every string below says
             // and the theme only decides what colour it is drawn in.
             AppLocale(language = appState.language) {
-                AppAppearance(appState, window) { glass, flatBackdrop, background ->
+                AppAppearance(appState, window) { appearance ->
                     if (BuildConfig.BOOKWAVE_COMPANION) {
                         val phase by companionLink.phase.collectAsStateWithLifecycle()
                         if (phase != CompanionLinkPhase.Linked) {
@@ -200,9 +144,7 @@ class MainActivity : ComponentActivity() {
                                 } else {
                                     ShelfDestinations.SIGN_IN
                                 },
-                                glass = glass,
-                                flatBackdrop = flatBackdrop,
-                                backgroundTheme = background,
+                                appearance = appearance,
                                 openDownloadsRequest = downloadsRequest,
                                 systemNavigation = systemNavigation,
                                 systemActionPolicy = systemActionPolicy,
@@ -237,65 +179,11 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** SET-002 — resolve the design and theme together above the navigation and playback surfaces. */
-@Composable
-private fun AppAppearance(
-    state: AppUiState,
-    window: Window,
-    content: @Composable (glass: GlassPreferences, flatBackdrop: Boolean, background: BackgroundTheme?) -> Unit,
-) {
-    val design = state.design.visualStyle()
-    val pack = state.backgroundTheme
-    val isDark = pack?.isDark ?: state.resolveDarkTheme(systemInDarkTheme = isSystemInDarkTheme())
-    SideEffect {
-        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !isDark
-    }
-    val plainBackdrop = state.resolveTheme().prefersFlatBackdrop
-    val artwork = pack?.takeIf { design.usesGlass }
-    ShelfPlayerTheme(
-        darkTheme = isDark,
-        dynamicColor = state.dynamicColor,
-        pureBlack = pack == null && plainBackdrop,
-        accent = state.accentArgbFor(isDark)?.let(::Color),
-        textContrast = state.textContrast.contrast,
-        override = artwork?.toColorScheme(),
-        design = design,
-    ) {
-        val glass = GlassPreferences(
-            tint = state.glassTint.resolvedColor(
-                activeAccent = MaterialTheme.colorScheme.primary,
-                storedAccentArgb = state.accent.argbFor(isDark),
-            ),
-            cardTintEnabled = state.cardGlassTintEnabled,
-            systemTintEnabled = state.systemGlassTintEnabled,
-            blurRadius = state.glassBlurDp.dp,
-        )
-        CompositionLocalProvider(
-            LocalShelfCardAppearance provides state.shelfCards,
-            LocalSharedCoverAnimationEnabled provides state.sharedCoverAnimationEnabled,
-        ) {
-            content(glass, !design.usesGlass || plainBackdrop, artwork)
-        }
-    }
-}
-
-/**
- * The navigation graph with the mini player floating over it.
- *
- * The old column put the player in its own opaque strip, which meant there was literally nothing behind
- * the bar to frost. The graph now remains full-height as the Haze source and the player is an overlay; Home
- * receives the player's height separately so its floating axis bar still moves clear of the controls.
- */
-@OptIn(ExperimentalSharedTransitionApi::class)
+/** AUTH-005. Only the unlocked composition owns navigation, sheets and player effects. */
 @Composable
 private fun ShelfPlayerContent(
     startDestination: String,
-    /** PRODUCT_SPEC SET-002 — the reader's glass choices, resolved once for every frosted surface. */
-    glass: GlassPreferences,
-    /** Whether the backdrop is a flat ground rather than a gradient. True on AMOLED — see `appBackdrop`. */
-    flatBackdrop: Boolean,
-    /** PRODUCT_SPEC SET-002 — the chosen bundled pack, whose artwork becomes the backdrop. */
-    backgroundTheme: BackgroundTheme?,
+    appearance: ShelfAppearance,
     openDownloadsRequest: Int,
     systemNavigation: SystemNavigation,
     systemActionPolicy: SystemActionPolicy,
@@ -323,39 +211,7 @@ private fun ShelfPlayerContent(
 
     val playback by playerViewModel.playback.collectAsStateWithLifecycle()
     TvPlayerOnPlay(playback, playerViewModel::onExpand)
-    val timer by playerViewModel.timer.collectAsStateWithLifecycle()
-    val isExpanded by playerViewModel.isExpanded.collectAsStateWithLifecycle()
-    val isNotificationBlocked by playerViewModel.isNotificationBlocked.collectAsStateWithLifecycle()
-    val playbackSettings by playerViewModel.settings.collectAsStateWithLifecycle()
-    // PRODUCT_SPEC PLAY-002 — the outputs the book can be sent to, for the chooser in the player's top bar.
-    val audioOutputs by playerViewModel.outputs.collectAsStateWithLifecycle()
-    val headsetPlayAvailable by playerViewModel.headsetPlayAvailable.collectAsStateWithLifecycle()
-    val selectedOutput by playerViewModel.selectedOutput.collectAsStateWithLifecycle()
-    val outputPresentation by playerViewModel.outputPresentation.collectAsStateWithLifecycle()
-    val outputIdentityCapability by playerViewModel.outputIdentityCapability.collectAsStateWithLifecycle()
-    val outputLock by playerViewModel.outputLock.collectAsStateWithLifecycle()
-    val canKeepAudioHere by playerViewModel.canKeepAudioHere.collectAsStateWithLifecycle()
-    val outputs = OutputControls(
-        outputs = audioOutputs,
-        headsetPlayAvailable = headsetPlayAvailable,
-        onPlayInHeadset = playerViewModel::onPlayInHeadset,
-        presentation = outputPresentation,
-        identityCapability = outputIdentityCapability,
-        onRefreshIdentityAccess = playerViewModel::refreshOutputIdentityAccess,
-        selectedId = selectedOutput,
-        onSelect = playerViewModel::onOutputSelected,
-        onSelectCar = playerViewModel::onCarOutputSelected,
-        lockStatus = outputLock,
-        canKeepAudioHere = canKeepAudioHere,
-        onKeepAudioHere = playerViewModel::onKeepAudioHere,
-        onReleaseLock = playerViewModel::onReleaseOutputLock,
-    )
     val playbackMessage by playerViewModel.message.collectAsStateWithLifecycle()
-    val skipControls = SkipControls(
-        intervals = playbackSettings.skips,
-        onBack = playerViewModel::onSkipBack,
-        onForward = playerViewModel::onSkipForward,
-    )
     val sheets = remember { PlayerSheetState() }
     val navController = rememberNavController()
     SystemActionNavigationEffect(
@@ -367,192 +223,21 @@ private fun ShelfPlayerContent(
         openHistory = { sheets.open(PlayerSheet.History) },
         openSleepTimer = { sheets.open(PlayerSheet.SleepTimer) },
     )
-    val isPlayerOverlayVisible = shouldShowPlayerOverlay(
-        isExpanded = isExpanded,
-        hasBook = playback.bookId != null,
-    )
-    val playerOverlayVisibility = remember { MutableTransitionState(false) }.apply {
-        targetState = isPlayerOverlayVisible
-    }
-    val isPlayerOverlayComposed = isOverlayTransitionComposed(
-        currentState = playerOverlayVisibility.currentState,
-        targetState = playerOverlayVisibility.targetState,
-    )
-    val coverHandoff = rememberPlayerCoverHandoff(isPlayerOverlayComposed)
-    val currentCoverKey = playback.playerCoverKey(LocalSharedCoverAnimationEnabled.current)
-    val playerCoverKey = coverHandoff.matchingKey(currentCoverKey)
-    val hazeState = remember { HazeState() }
-    /*
-     * What the mini player is actually covering, as the bar itself measured it.
-     *
-     * It was `MINI_PLAYER_HEIGHT`, a constant — which is correct until the bar grows, and at a large font
-     * scale it does. Nothing measures an overlay the way `Scaffold` measures a bottom bar, so the bar
-     * reports its own height and this holds the last answer.
-     *
-     * Seeded with the floor rather than zero. The alternative is one frame of nothing at all, and every
-     * screen's scroll range snapping outwards a frame later.
-     */
-    var playerHeight by remember { mutableStateOf(MINI_PLAYER_MIN_HEIGHT) }
-    val playerChromeInset by animateDpAsState(
-        targetValue = playerChromeInset(hasBook = playback.bookId != null, playerHeight = playerHeight),
-        animationSpec = PlayerMotion.standard(),
-        label = "mini-player-inset",
-    )
     NotificationPermission(hasPlayback = playback.bookId != null)
     SyncOnBackground(onBackgrounded = playerViewModel::onAppBackgrounded)
 
-    /*
-     * PRODUCT_SPEC SET-002 — what a **card** blurs, and why it is a second state.
-     *
-     * `hazeState` below has the navigation graph as its source, which is where the cards are. A card
-     * blurring it would be an effect asked to blur itself. This one's source is the backdrop drawn
-     * beneath the graph, which is genuinely behind every card on every screen.
-     */
-    val backdropHaze = remember { HazeState() }
-    // PRODUCT_SPEC SET-002 — how far the foreground has scrolled, so the artwork can lag behind it.
-    // Owned here because the backdrop is drawn here and the scrolling happens inside the graph.
-    val backdropScroll = remember { BackdropScroll() }
-
-    SharedTransitionLayout(Modifier.fillMaxSize()) {
-        CompositionLocalProvider(
-            LocalGlassHazeState provides hazeState,
-            LocalCardHazeState provides backdropHaze,
-            LocalGlassPreferences provides glass,
-            LocalBackdropScroll provides backdropScroll,
-            LocalPlayerChromeBottomInset provides playerChromeInset,
-            LocalPhoneOutputs provides outputs,
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .playerOverlaySemantics(isPlayerOverlayComposed),
-            ) {
-                /*
-                 * Drawn first and measured to the window, so it is behind the graph rather than inside it.
-                 *
-                 * The haze source is on the **outer** box so that whichever ground is in use — a pack's
-                 * artwork or the accent gradient — is what the glass refracts. Putting it on the artwork
-                 * alone would leave the gradient case with nothing behind the cards again.
-                 */
-                PlayerBackdrop(
-                    flatBackdrop = flatBackdrop,
-                    backgroundTheme = backgroundTheme,
-                    backdropHaze = backdropHaze,
-                )
-                ShelfPlayerNavHost(
-                    startDestination = startDestination,
-                    onBookPlaySelected = playerViewModel::onPlayFromShelf,
-                    playbackMessage = playbackMessage,
-                    onPlaybackMessageShown = playerViewModel::onMessageShown,
-                    openDownloadsRequest = openDownloadsRequest,
-                    navController = navController,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .hazeSource(state = hazeState),
-                )
-                CompositionLocalProvider(
-                    LocalPlayerCoverArtwork provides Modifier.sharedPlayerCover(
-                        this@SharedTransitionLayout,
-                        currentCoverKey,
-                        visible = coverHandoff.miniCoverVisible(currentCoverKey, isPlayerOverlayVisible),
-                    ),
-                ) {
-                    MiniPlayer(
-                        state = playback,
-                        timer = timer,
-                        onTogglePlayPause = playerViewModel::onTogglePlayPause,
-                        onOpenSleepTimer = { sheets.open(PlayerSheet.SleepTimer) },
-                        onExpand = {
-                            coverHandoff.origin = currentCoverKey
-                            playerViewModel.onExpand()
-                        },
-                        onHeightMeasured = { measured -> playerHeight = measured },
-                        modifier = Modifier.align(Alignment.BottomCenter),
-                    )
-                }
-            }
-        }
-
-        // PRODUCT_SPEC PLAY-001 — the full player, over everything.
-        //
-        // Drawn after the chrome rather than instead of it, so collapsing reveals the screen the listener
-        // was on with its scroll intact. A book that stopped while the player was open collapses it: an
-        // expanded player showing nothing has no content and no obvious way out.
-        AnimatedVisibility(
-            visibleState = playerOverlayVisibility,
-            modifier = Modifier.fillMaxSize(),
-            enter = playerOverlayEnter(sharedCover = playerCoverKey != null),
-            exit = playerOverlayExit(sharedCover = playerCoverKey != null),
-        ) {
-            CompositionLocalProvider(
-                LocalPlayerCoverArtwork provides Modifier.sharedPlayerCover(
-                    this@SharedTransitionLayout,
-                    playerCoverKey,
-                    isPlayerOverlayVisible,
-                ),
-            ) {
-                FullPlayer(
-                    state = playback,
-                    upNext = seriesQueueTitle(playback),
-                    timer = timer,
-                    isNotificationBlocked = isNotificationBlocked,
-                    pauseReview = {
-                        playback.ownerProfileId?.let { PauseReviewControl(it) }
-                    },
-                    skips = skipControls,
-                    // PRODUCT_SPEC PLAY-002 — collected here rather than inside the player, so the list and the
-                    // callback that acts on it come from the one view model that owns the session.
-                    outputs = outputs,
-                    actions = PlayerActions(
-                        onTogglePlayPause = playerViewModel::onTogglePlayPause,
-                        onSeekTo = playerViewModel::onSeekTo,
-                        onOpenSleepTimer = { sheets.open(PlayerSheet.SleepTimer) },
-                        onOpenChapters = { sheets.open(PlayerSheet.Chapters) },
-                        onOpenSpeed = { sheets.open(PlayerSheet.Speed) },
-                        onCollapse = playerViewModel::onCollapse,
-                        onRetry = playerViewModel::onRetry,
-                        onOpenHistory = {
-                            sheets.open(PlayerSheet.History)
-                            // PRODUCT_SPEC PLAY-003 — pull the server's own session records in as the pane opens.
-                            // Persisted, so the pane fills from Room and the rows stay when the network does not.
-                            playerViewModel.onOpenHistory()
-                        },
-                        onOpenBookmarks = { sheets.open(PlayerSheet.Bookmarks) },
-                        onAddBookmark = playerViewModel::onAddBookmark,
-                    ),
-                    backEnabled = sheets.playerBackEnabled(isPlayerOverlayVisible),
-                    onPredictiveCollapse = {
-                        // The gesture already moved the artwork offscreen.
-                        coverHandoff.origin = null
-                        playerViewModel.onCollapse()
-                    },
-                )
-            }
-        }
-    }
-    PlayerSheets(sheets, playback, timer, playerViewModel)
-}
-
-@Composable
-private fun PlayerBackdrop(flatBackdrop: Boolean, backgroundTheme: BackgroundTheme?, backdropHaze: HazeState) {
-    Box(
-        modifier = Modifier
-            .appBackdrop(flat = flatBackdrop, theme = backgroundTheme)
-            .hazeSource(state = backdropHaze),
-    ) {
-        if (backgroundTheme != null) BackdropArtwork(theme = backgroundTheme)
+    ShelfPlayerLayout(appearance, playback, playerViewModel, sheets) { modifier ->
+        ShelfPlayerNavHost(
+            startDestination = startDestination,
+            onBookPlaySelected = playerViewModel::onPlayFromShelf,
+            playbackMessage = playbackMessage,
+            onPlaybackMessageShown = playerViewModel::onMessageShown,
+            openDownloadsRequest = openDownloadsRequest,
+            navController = navController,
+            modifier = modifier,
+        )
     }
 }
-
-private fun shouldShowPlayerOverlay(isExpanded: Boolean, hasBook: Boolean): Boolean = isExpanded && hasBook
-
-private fun isOverlayTransitionComposed(currentState: Boolean, targetState: Boolean): Boolean =
-    currentState || targetState
-
-private fun playerChromeInset(hasBook: Boolean, playerHeight: Dp): Dp = if (hasBook) playerHeight else 0.dp
-
-private fun Modifier.playerOverlaySemantics(isPlayerOverlayComposed: Boolean): Modifier =
-    if (isPlayerOverlayComposed) this.clearAndSetSemantics { }.focusProperties { canFocus = false } else this
 
 /**
  * PRODUCT_SPEC PLAY-004 — "app background transition when possible".

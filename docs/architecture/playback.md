@@ -305,6 +305,14 @@ Phone players retain the book title and display the countdown on the Sleep actio
 
 ## System surfaces
 
+On the phone, `MainActivity` observes an existing session while started. After the profile lock
+resolves, the unlocked composition wires system shortcuts, navigation, background sync and
+notification permission. `ShelfPlayerLayout` presents one `PlayerViewModel` across both players
+and the output chooser. `PlayerLayers` keeps the shelf mounted but hides its controls from
+accessibility until the full player finishes closing. `PlayerSheetState` keeps Back with the
+open sheets, even if a shortcut opens another one. Locking the profile removes this composition.
+The activity never owns an audio session.
+
 BW-SYS-01 launcher shortcuts, App Actions and automation delegate to `SystemActionDispatcher`. Its
 external Android entry accepts `<applicationId>://action/v1/<command>` as an `ACTION_VIEW` activity intent.
 Use `org.homebord.bookwave` for release and `org.homebord.bookwave.debug` for debug.

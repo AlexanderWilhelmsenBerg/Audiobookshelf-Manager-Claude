@@ -1,13 +1,12 @@
 package com.example.shelfplayer.feature.player
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.State
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,13 +34,15 @@ import kotlin.test.assertTrue
 class PlayerCoverMotionScreenTest {
     @get:Rule val compose = createComposeRule()
 
+    private lateinit var expandPlayer: () -> Unit
+
     @Test
     fun `artwork stays in the shared overlay beyond the player fade and returns on collapse`() {
         val expanded = mutableStateOf(false)
         val coverScope = render(expanded, sharedCoverAnimationEnabled = true)
         compose.mainClock.autoAdvance = false
 
-        compose.runOnIdle { expanded.value = true }
+        compose.runOnIdle { expandPlayer() }
         advanceFrames(19)
         compose.runOnIdle { assertTrue(coverScope.isTransitionActive, "the long cover movement is still running") }
         advanceFrames(13)
@@ -60,14 +61,30 @@ class PlayerCoverMotionScreenTest {
         val coverScope = render(expanded, sharedCoverAnimationEnabled = false)
         compose.mainClock.autoAdvance = false
 
-        compose.runOnIdle { expanded.value = true }
+        compose.runOnIdle { expandPlayer() }
         advanceFrames(5)
         compose.runOnIdle { assertFalse(coverScope.isTransitionActive) }
         compose.mainClock.autoAdvance = true
         compose.onNodeWithTag("player-artwork").assertIsDisplayed()
     }
 
-    private fun render(expanded: State<Boolean>, sharedCoverAnimationEnabled: Boolean): SharedTransitionScope {
+    @Test
+    fun `shelf stays hidden from accessibility through the player exit animation`() {
+        val expanded = mutableStateOf(false)
+        render(expanded, sharedCoverAnimationEnabled = false)
+        compose.onNodeWithTag("shelf").assertIsDisplayed()
+        compose.runOnIdle { expandPlayer() }
+        compose.onNodeWithTag("player-artwork").assertIsDisplayed()
+        compose.onNodeWithTag("shelf").assertDoesNotExist()
+        compose.mainClock.autoAdvance = false
+        compose.runOnIdle { expanded.value = false }
+        advanceFrames(2)
+        compose.onNodeWithTag("shelf").assertDoesNotExist()
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithTag("shelf").assertIsDisplayed()
+    }
+
+    private fun render(expanded: MutableState<Boolean>, sharedCoverAnimationEnabled: Boolean): SharedTransitionScope {
         val playback = PlaybackUiState.Idle.copy(
             bookId = LibraryItemId("book"),
             ownerProfileId = ProfileId("listener"),
@@ -78,27 +95,25 @@ class PlayerCoverMotionScreenTest {
         compose.setContent {
             SharedTransitionLayout(Modifier.fillMaxSize()) {
                 coverScope = this
-                Box(Modifier.fillMaxSize()) {
-                    Box(
-                        Modifier.align(Alignment.BottomStart)
-                            .size(46.dp)
-                            .sharedPlayerCover(this@SharedTransitionLayout, key, visible = !expanded.value),
-                    )
-                    AnimatedVisibility(
-                        visible = expanded.value,
-                        modifier = Modifier.fillMaxSize(),
-                        enter = playerOverlayEnter(sharedCover = key != null),
-                        exit = playerOverlayExit(sharedCover = key != null),
-                    ) {
+                PlayerLayers(
+                    visible = expanded.value,
+                    coverKey = key,
+                    onExpand = { expanded.value = true },
+                    onCollapse = { expanded.value = false },
+                    shelf = { miniCover, expand ->
+                        expandPlayer = expand
+                        Box(Modifier.align(Alignment.BottomStart).size(46.dp).testTag("shelf").then(miniCover))
+                    },
+                    fullPlayer = {
                         Box(Modifier.fillMaxSize()) {
                             Box(
                                 Modifier.size(220.dp)
                                     .testTag("player-artwork")
-                                    .sharedPlayerCover(this@SharedTransitionLayout, key, visible = expanded.value),
+                                    .then(LocalPlayerCoverArtwork.current),
                             )
                         }
-                    }
-                }
+                    },
+                )
             }
         }
         compose.waitForIdle()
