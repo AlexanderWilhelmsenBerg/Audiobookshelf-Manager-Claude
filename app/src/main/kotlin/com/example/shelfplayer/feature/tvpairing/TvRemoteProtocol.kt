@@ -197,6 +197,12 @@ internal class TvPipe(val send: suspend (TvPacket) -> Unit, val receive: suspend
             if (ready.op != TvOp.Ready || !command.matches(ready) || ready.book != command.book) return null
             send(command.copy(op = TvOp.Position, position = release() ?: return null))
         }
-        return receive().takeIf { it.status && command.matches(it) }
+        return receive().takeIf { reply ->
+            reply.status && command.matches(reply) && confirmsTarget(command, reply)
+        }
     }
+
+    // Stop may legitimately report Idle. Only a handoff needs proof of the transferred book.
+    private fun confirmsTarget(command: TvPacket, reply: TvPacket): Boolean =
+        command.op != TvOp.Handoff || (reply.book == command.book && reply.op != TvOp.Idle)
 }

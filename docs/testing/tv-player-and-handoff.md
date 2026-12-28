@@ -71,6 +71,14 @@ A one-time transfer does not provide those features.
 
 ## Device acceptance
 
+- For a saved TV, verify both Playing and Paused on the transferred book confirm the handoff.
+  Interrupt the transfer after the phone pauses. A missing reply, Idle or a different book must
+  leave the phone queue paused at the checkpoint and prompt you to check the TV. Check that no
+  second transfer is sent.
+- For both QR and saved TV, delay the reply and play or seek on the phone. Repeat with a fresh
+  session paused on the same book at the same position. A late or repeated acknowledgement
+  must leave that phone session intact.
+
 - Pair with away control off. Verify no relay connection. Restart each app, change the Shield's
   DHCP address and verify local discovery, including Ethernet to Wi-Fi. Revoke from either end,
   replace a phone, switch profiles and test sign-out, expired credentials and a locked profile.

@@ -71,6 +71,38 @@ class TvTransferCheckpointTest {
     }
 
     @Test
+    fun `a newer transfer of the same paused book supersedes the old confirmation`() = runTest {
+        Phone(this).use { phone ->
+            val first = phone.release()
+            val second = phone.release()
+            phone.acknowledge(first)
+            phone.assertPaused()
+            phone.acknowledge(second)
+            assertNull(phone.media.currentMediaItem)
+        }
+    }
+
+    @Test
+    fun `a transfer from an already paused player cannot invalidate its own checkpoint`() = runTest {
+        Phone(this, forwarding = true).use { phone ->
+            val checkpoint = phone.release()
+            phone.flushSessionCommands()
+            phone.acknowledge(checkpoint)
+            assertNull(phone.media.currentMediaItem)
+        }
+    }
+
+    @Test
+    fun `a fresh pause on the same item supersedes an outstanding confirmation`() = runTest {
+        Phone(this).use { phone ->
+            val checkpoint = phone.release()
+            phone.pauseAgain()
+            phone.acknowledge(checkpoint)
+            phone.assertPaused()
+        }
+    }
+
+    @Test
     fun `a confirmation refused after a seek cannot be replayed when the listener returns to that position`() =
         runTest {
             Phone(this).use { phone ->
@@ -84,7 +116,7 @@ class TvTransferCheckpointTest {
             }
         }
 
-    private class Phone(private val scope: TestScope) : AutoCloseable {
+    private class Phone(private val scope: TestScope, forwarding: Boolean = false) : AutoCloseable {
         private val fixture = PlaybackServiceCommandContinuityFixture(scope)
         private val service = fixture.service
         private val context = RuntimeEnvironment.getApplication()
@@ -96,7 +128,8 @@ class TvTransferCheckpointTest {
                     Bundle().apply { putString(MediaItems.KEY_OWNER_PROFILE_ID, OWNER.profileId.value) },
                 ).build(),
             ).build()
-        private var session = MediaSession.Builder(context, fixture.player).setId("phone").build()
+        private val sessionPlayer = if (forwarding) fixture.forwarding else fixture.player
+        private var session = MediaSession.Builder(context, sessionPlayer).setId("phone").build()
         private val writes = mutableListOf<Duration>()
         private val profiles = object : ProfileRepository by unusedPlaybackDependency<ProfileRepository>() {
             override suspend fun activeProfileId() = OWNER.profileId
@@ -174,7 +207,7 @@ class TvTransferCheckpointTest {
         fun replaceSession() {
             val first = media
             session.release()
-            session = MediaSession.Builder(context, fixture.player).setId("replacement").build()
+            session = MediaSession.Builder(context, sessionPlayer).setId("replacement").build()
             attach()
             assertNotSame(first, media)
         }
@@ -192,15 +225,25 @@ class TvTransferCheckpointTest {
             pump { service.audioOutputs.positions.effectivePosition(media) == position }
         }
 
-        suspend fun release(): Duration {
+        fun pauseAgain() {
+            assertNull(fixture.forwarding.handleSetPlayWhenReady(false).get())
+        }
+
+        suspend fun release(): TvTransferCheckpoint {
+            val before = writes.size
             val checkpoint = assertNotNull(controller.system.releaseForTv(OWNER, BOOK) { true })
-            assertEquals(listOf(POSITION), writes)
+            assertEquals(listOf(POSITION), writes.drop(before))
+            assertEquals(POSITION, checkpoint.position)
             assertPaused()
             return checkpoint
         }
 
-        suspend fun acknowledge(checkpoint: Duration) {
-            controller.system.finishTvTransfer(OWNER, BOOK, checkpoint)
+        suspend fun acknowledge(checkpoint: TvTransferCheckpoint) {
+            controller.system.finishTvTransfer(checkpoint)
+            flushSessionCommands()
+        }
+
+        fun flushSessionCommands() {
             looper.idle()
             scope.runCurrent()
         }

@@ -230,6 +230,9 @@ class PlaybackController @Inject constructor(
 
     /** Authorized operations shared by Android entry points. */
     inner class SystemAccess internal constructor() {
+        // Main-dispatcher identity only. A lost reply must not retain a controller or queue.
+        private var pendingTvClaim: Any? = null
+
         /** ROUTE-003. Resume on open runs under the startup policy, independently of phone taps. */
         suspend fun resumeOnOpen(bookId: LibraryItemId): AppResult<Unit> =
             this@PlaybackController.open(bookId, startPlaying = true)
@@ -239,23 +242,31 @@ class PlaybackController @Inject constructor(
             owner: PlaybackOpenOwner,
             bookId: LibraryItemId,
             stillAuthorized: suspend () -> Boolean,
-        ): Duration? = withContext(mainDispatcher) {
+        ): TvTransferCheckpoint? = withContext(mainDispatcher) {
             if (!stillAuthorized() || !owner.isCurrent(profileRepository)) return@withContext null
+            val token = controllerToken?.takeIf { it == liveSession.currentToken() } ?: return@withContext null
             val media = controller?.takeIf { it.isConnected } ?: return@withContext null
             val item = media.currentMediaItem?.takeIf { it.isRealBook() } ?: return@withContext null
             if (MediaItems.ownerOf(item) != owner.profileId || MediaItems.bookIdOf(item) != bookId) {
                 return@withContext null
             }
+            val claim = Any()
+            pendingTvClaim = claim
             val at = pauseForCheckpoint(media, item) ?: return@withContext null
+            val authority = audioOutputs.positions.handlers?.authority() ?: return@withContext null
+            val checkpoint = TvTransferCheckpoint(at, owner, claim, media, token, item, authority)
+            if (!checkpoint.isCurrent()) return@withContext null
             val saved = playbackRepository.recordPosition(bookId, at, media.bookDuration(), owner = owner.profileId)
             if (saved is AppResult.Failure || !stillAuthorized() || !owner.isCurrent(profileRepository)) {
                 return@withContext null
             }
-            at.takeIf { stillPausedAt(media, item, it) }
+            checkpoint.takeIf { it.isCurrent() }
         }
 
         private suspend fun pauseForCheckpoint(media: MediaController, item: MediaItem): Duration? {
-            media.pause()
+            // A redundant Pause still reaches the governor asynchronously and would invalidate
+            // this transfer's command generation after we capture the already settled position.
+            if (media.playWhenReady || !audioOutputs.positions.isServicePaused()) media.pause()
             // MediaController masks Pause before the service has handled it. Capture the settled position.
             return withTimeoutOrNull(TV_PAUSE_TIMEOUT_MS) {
                 while (!audioOutputs.positions.isServicePaused()) delay(TV_PAUSE_POLL_MS)
@@ -268,19 +279,22 @@ class PlaybackController @Inject constructor(
             return sameItem && !media.playWhenReady && audioOutputs.positions.effectivePosition(media) == position
         }
 
-        /** Acknowledgment retires only the paused source that supplied the checkpoint. */
-        suspend fun finishTvTransfer(owner: PlaybackOpenOwner, bookId: LibraryItemId, at: Duration) =
-            withContext(mainDispatcher) {
-                if (!owner.isCurrent(profileRepository)) return@withContext
-                val media = controller?.takeIf { it.isConnected && !it.playWhenReady } ?: return@withContext
-                val item = media.currentMediaItem?.takeIf { it.isRealBook() } ?: return@withContext
-                if (MediaItems.ownerOf(item) == owner.profileId && MediaItems.bookIdOf(item) == bookId &&
-                    audioOutputs.positions.effectivePosition(media) == at
-                ) {
-                    media.stop()
-                    media.clearMediaItems()
-                }
+        private fun TvTransferCheckpoint.isCurrent(): Boolean =
+            pendingTvClaim === claim && matches(controller, liveSession.currentToken(), audioOutputs.positions)
+
+        /** Consume even a refused acknowledgement so a later seek back cannot make it valid. */
+        suspend fun finishTvTransfer(checkpoint: TvTransferCheckpoint) = withContext(mainDispatcher) {
+            val authorized = checkpoint.owner.isCurrent(profileRepository)
+            if (pendingTvClaim !== checkpoint.claim) return@withContext
+            pendingTvClaim = null
+            if (!authorized ||
+                !checkpoint.matches(controller, liveSession.currentToken(), audioOutputs.positions)
+            ) {
+                return@withContext
             }
+            checkpoint.media.stop()
+            checkpoint.media.clearMediaItems()
+        }
 
         /** Open through the TV's own account. Read the final position only after the session is playable. */
         suspend fun receiveFromPhone(

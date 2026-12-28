@@ -10,10 +10,10 @@ import com.example.shelfplayer.domain.repository.ProfileRepository
 import com.example.shelfplayer.domain.repository.capturePlaybackOpenOwner
 import com.example.shelfplayer.domain.repository.playbackProfileChanged
 import com.example.shelfplayer.playback.PlaybackController
+import com.example.shelfplayer.playback.TvTransferCheckpoint
 import kotlinx.coroutines.flow.first
 import java.security.MessageDigest
 import javax.inject.Inject
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
 /** PLAY-002. One book, one signed-in TV. No route or media command is addressed to another app. */
@@ -40,14 +40,13 @@ internal class TvBookHandoff @Inject constructor(
         val account = account(source.owner) ?: return playbackProfileChanged()
         if (!allowed(source)) return playbackProfileChanged()
         val reference = account.reference(target.nonce, source.book)
-        var releasedAt: Duration? = null
+        var checkpoint: TvTransferCheckpoint? = null
         val result = transport.sendBook(target, reference) {
-            val position = playback.system.releaseForTv(source.owner, source.book) { allowed(source) }
-            releasedAt = position
-            position?.inWholeMilliseconds
+            checkpoint = playback.system.releaseForTv(source.owner, source.book) { allowed(source) }
+            checkpoint?.position?.inWholeMilliseconds
         }
         if (result is AppResult.Success) {
-            releasedAt?.let { playback.system.finishTvTransfer(source.owner, source.book, it) }
+            checkpoint?.let { playback.system.finishTvTransfer(it) }
         }
         return result
     }
