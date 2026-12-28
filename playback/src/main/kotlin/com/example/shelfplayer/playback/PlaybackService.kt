@@ -3343,15 +3343,20 @@ class PlaybackService : MediaLibraryService() {
 
     private fun recordAutoConnection(evidence: String, confirmed: Boolean) {
         val capture = autoCapture ?: return
-        val status = capture.state.value
-        val snapshot = status.enabled && (status.recordingAttempt == null || confirmed)
-        if (!confirmed && !snapshot) return
-        val playing = if (snapshot && routeObservationEffects.isAudible()) {
+        when (capture.state.value.connectionAction(confirmed)) {
+            AndroidAutoDiagnosticsCapture.ConnectionAction.Skip -> return
+
+            AndroidAutoDiagnosticsCapture.ConnectionAction.ConfirmWithoutSampling ->
+                return capture.confirmed(evidence, null, null)
+
+            AndroidAutoDiagnosticsCapture.ConnectionAction.Sample -> Unit
+        }
+        val playing = if (routeObservationEffects.isAudible()) {
             routeOwnership.headsetForCar(audioOutputs.outputs.value)?.takeIf(audioOutputs::isMeasuredHeadset)
         } else {
             null
         }
-        val present = if (snapshot) playing?.let { true } ?: audioOutputs.localOutputs.headsetPresence() else null
+        val present = if (playing != null) true else audioOutputs.localOutputs.headsetPresence()
         if (confirmed) capture.confirmed(evidence, present, playing) else capture.carBluetoothLink(present, playing)
     }
 
