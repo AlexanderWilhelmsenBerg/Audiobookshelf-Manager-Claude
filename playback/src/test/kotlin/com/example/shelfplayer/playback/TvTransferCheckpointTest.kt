@@ -116,8 +116,8 @@ class TvTransferCheckpointTest {
             }
         }
 
-    private class Phone(private val scope: TestScope, forwarding: Boolean = false) : AutoCloseable {
-        private val fixture = PlaybackServiceCommandContinuityFixture(scope)
+    internal class Phone(private val scope: TestScope, forwarding: Boolean = false, private val fixture: PlaybackServiceCommandContinuityFixture = PlaybackServiceCommandContinuityFixture(scope)) : AutoCloseable {
+
         private val service = fixture.service
         private val context = RuntimeEnvironment.getApplication()
         private val live = LivePlaybackSession()

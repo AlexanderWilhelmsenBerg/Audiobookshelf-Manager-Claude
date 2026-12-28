@@ -213,6 +213,20 @@ class DefaultPlaybackRepositoryTest {
     fun tearDown() = database.close()
 
     @Test
+    fun reviewSupersededReplay() = runTest {
+        repository.recordPosition(BOOK, position = 2.hours, duration = 2.hours, owner = profileId)
+        val before = storedProgress()
+        assertTrue(before.isFinished)
+        serverProgress.openSessionOverride = { owner, book -> openedAtStart(owner, book) }
+        serverProgress.suspendPatch = true
+        val request = async { repository.openSession(PlaybackOpenOwner(profileId, profiles.activeProfileGeneration()), BOOK) }
+        serverProgress.reachedPatch.await()
+        request.cancel()
+        request.join()
+        val after = storedProgress()
+        assertTrue(after.isFinished, "A cancelled lookup changed position ${before.positionMillis} -> ${after.positionMillis}, finished=${after.isFinished}, dirty=${after.hasUnsyncedChanges}")
+    }
+    @Test
     fun `a delayed journal tick cannot overwrite a later backwards seek`() = runTest {
         val releaseTick = CompletableDeferred<Unit>()
         var reads = 0
@@ -1062,6 +1076,15 @@ private class ScriptedProgressGateway(private val delegate: AudiobookshelfGatewa
         private set
     var openSessionOverride: (suspend (ProfileId, LibraryItemId) -> AppResult<PlaybackSession>)? = null
 
+    val reachedPatch = CompletableDeferred<Unit>()
+    override suspend fun setFinished(profileId: ProfileId, bookId: LibraryItemId, isFinished: Boolean, position: Duration): AppResult<Unit> {
+        if (suspendPatch) {
+            reachedPatch.complete(Unit)
+            kotlinx.coroutines.awaitCancellation()
+        }
+        return delegate.playback.setFinished(profileId,bookId,isFinished,position)
+    }
+    var suspendPatch = false
     override val playback: PlaybackApi get() = this
 
     override suspend fun openSession(profileId: ProfileId, bookId: LibraryItemId): AppResult<PlaybackSession> =

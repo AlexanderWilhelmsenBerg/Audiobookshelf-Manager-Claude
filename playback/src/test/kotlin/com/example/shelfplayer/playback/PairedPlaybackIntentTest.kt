@@ -12,6 +12,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import com.example.shelfplayer.core.model.playback.PlaybackSettings
 import com.example.shelfplayer.domain.lock.ProfileLockGuard
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +37,48 @@ import kotlin.test.assertTrue
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], shadows = [AudioTrackRouteQueryTest.QueryAudioTrack::class])
 class PairedPlaybackIntentTest {
+    @Test
+    fun `reviewAutomaticCallReturnOnLocalTrack`() = runTest {
+        withPlayer(companion = true) { fixture, identity ->
+            val service = fixture.service
+            service.audioOutputs.select(null)
+            runCurrent()
+            fixture.project()
+            fixture.startAudible()
+            val track = fixture.observeTrack(remoteSubmix())
+            val pairing = service.playbackCall("getPairedPlayback") as PairedPlayback
+            val peer = identity.peer()
+            val hints = Bundle().apply { putString(PairedPlayback.INSTALLATION, peer.installation) }
+            val controller = MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+                peer.packageName,
+                0,
+                0,
+                1,
+                1,
+                false,
+                hints,
+                true,
+            )
+            pairing.authorizeCarLease(controller)
+            service.playbackCall("syncExplicitOutputIntent")
+            val resume = ReflectionHelpers.callInstanceMethod<() -> Boolean>(service, "pausePairedCarForCall")
+            assertFalse(fixture.player.playWhenReady)
+            fixture.reportedIsPlaying = false
+            track.route = AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER).build()
+            assertTrue(resume())
+            launch { service.governor.resume(explicit = false, bypassFreshness = false, stillAuthorized = resume) }
+            runCurrent()
+            val plays = fixture.rawPlayCalls
+            val muted = fixture.isRouteMuted()
+            val volume = fixture.player.volume
+            assertTrue(plays == 0 || muted || volume == 0f, "Auto return issued $plays raw plays, muted=$muted volume=$volume")
+            assertTrue(resume())
+            pairing.retireCarLease(controller)
+            assertFalse(resume())
+        }
+    }
+
+
     @Test
     fun `Automatic publishes the green headset signal only during actual projected playback`() = runTest {
         withPlayer(companion = true) { fixture, identity ->

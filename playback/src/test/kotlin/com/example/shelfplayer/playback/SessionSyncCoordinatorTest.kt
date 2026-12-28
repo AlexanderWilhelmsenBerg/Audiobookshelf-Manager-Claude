@@ -52,6 +52,33 @@ import kotlin.time.Duration.Companion.seconds
 class SessionSyncCoordinatorTest {
 
     @Test
+    fun reviewOfflineCancelledBeforeStorage() = runTest {
+        val current = LibraryItemId("current")
+        val records = RecordingSessionSyncRepository()
+        val reached = CompletableDeferred<SessionProgress>()
+        val store = CompletableDeferred<Unit>()
+        val repository = object : SessionSyncRepository by records {
+            override suspend fun checkpointForChange(sessionId: String, progress: SessionProgress, updatedAt: Instant): AppResult<BookChangeClose> {
+                reached.complete(progress)
+                store.await()
+                return records.checkpointForChange(sessionId, progress, updatedAt)
+            }
+        }
+        val clock = TestAppClock()
+        val coordinator = coordinator(repository, clock, PlaybackVolumeEffects(clock))
+        coordinator.attach(playerFor(current)) { 42.minutes }
+        assertTrue(coordinator.acceptSession(session(current).copy(id = ""), { true }) {})
+        coordinator.onPlayingChanged(true)
+        clock.advanceBy(12.seconds)
+        val opening = async { coordinator.acceptSession(session(LibraryItemId("next")), { true }) {} }
+        assertEquals(12.seconds, reached.await().timeListened)
+        opening.cancelAndJoin()
+        assertTrue(coordinator.sync(SyncTrigger.Paused))
+        coordinator.detach()
+        assertEquals(12.seconds, records.lastSyncedProgress?.timeListened)
+    }
+
+    @Test
     fun `a ten second outbox drain does not move the next sync from sixty to seventy seconds`() = runTest {
         val records = RecordingSessionSyncRepository()
         val coordinator = withSlowDrain(records, 10.seconds)

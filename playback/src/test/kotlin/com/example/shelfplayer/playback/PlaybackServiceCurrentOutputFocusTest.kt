@@ -37,6 +37,59 @@ import kotlin.test.assertTrue
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackServiceCurrentOutputFocusTest {
     @Test
+    fun reviewTvTransferOnTransientLoss() = runTest {
+        val service = Robolectric.buildService(PlaybackService::class.java).get()
+        val f = PlaybackServiceCommandContinuityFixture(this, service = service)
+        TvTransferCheckpointTest.Phone(this, true, f).use { phone ->
+            f.configureNoManualGuard()
+            f.installServiceContinuityCallbacks()
+            f.returnMeasuredHeadset()
+            service.setPlaybackField(
+                "currentPlayerSettings",
+                PlaybackSettings(focusBehaviour = FocusBehaviour.CurrentOutput),
+            )
+            val monitor = service.audioTrackRouteMonitor
+            val track = Shadow.newInstanceOf(AudioTrack::class.java)
+            val native = Shadow.extract<AudioTrackRouteQueryTest.QueryAudioTrack>(track).apply { route = f.device }
+            monitor.setPlaybackField("active", track)
+            service.audioOutputs.setPlaybackField("currentTrackRoutes", monitor::currentRouteIds)
+            f.reportedIsPlaying = true
+
+            assertTrue(service.governor.transport(true, f.player))
+            assertTrue(f.commands.play(f.player, { true }))
+            val audio = shadowOf(service.getSystemService(AudioManager::class.java))
+            val request = audio.lastAudioFocusRequest.audioFocusRequest
+            val listener = listener(request)
+            val book = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+            val prompt = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+            audio.setAudioDevicesForAttributes(prompt, ImmutableList.of(f.device))
+            audio.setActivePlaybackConfigurationsFor(listOf(book, prompt), false)
+
+            listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+            native.trackPlayState = AudioTrack.PLAYSTATE_PAUSED
+            assertFalse(f.player.playWhenReady)
+            audio.setActivePlaybackConfigurationsFor(emptyList(), true)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            assertFalse(f.player.playWhenReady)
+
+            phone.flushSessionCommands()
+            phone.release()
+            phone.flushSessionCommands()
+            listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+            native.trackPlayState = AudioTrack.PLAYSTATE_PLAYING
+            audio.setActivePlaybackConfigurationsFor(listOf(book), false)
+            service.audioOutputs.onActualTrackRouteChanged()
+            runCurrent()
+            assertFalse(f.player.playWhenReady, "After release and no TV reply, focus gain restarted phone, plays=${f.rawPlayCalls}, muted=${f.isRouteMuted()}")
+            assertFalse(f.isRouteMuted())
+            assertEquals(12_000L, f.player.currentPosition)
+        }
+    }
+
+
+    @Test
     fun explicitPlayRequestsFocusAndOrdinaryLossPausesUntilAnotherExplicitPlay() = runTest {
         val service = Robolectric.buildService(PlaybackService::class.java).get()
         PlaybackServiceCommandContinuityFixture(this, service = service).use { f ->

@@ -32,6 +32,21 @@ import kotlin.time.Duration.Companion.seconds
 @Config(sdk = [34])
 internal class SessionPreparationTest : SessionSyncRepositoryFixture() {
     @Test
+    fun reviewRejectedLiveSwitchThenDrain() = runTest {
+        val id = openId(remoteSessionId = "live-A")
+        val first = SessionProgress(40.minutes, 6.hours, 12.seconds)
+        assertIs<AppResult.Success<BookChangeClose>>(repository.checkpointForChange(id, first, clock.now()))
+        // Rejection discards the candidate. No close of the old session.
+        gateway.offlineResults = { rows -> rows.map { OfflineSessionResult(it.id, true, true) } }
+        repository.drainOutbox(profileId)
+        // The existing coordinator test for a failed newer book verifies the retained 12s delta.
+        repository.syncOpenSession(id, first.copy(position = 39.minutes), clock.now(), SyncTrigger.Paused)
+        val local = gateway.uploaded.flatten().sumOf { it.progress.timeListened.inWholeSeconds }
+        val live = gateway.syncedProgress.sumOf { it.timeListened.inWholeSeconds }
+        assertEquals(12L, local + live, "Local upload $local seconds, live sync $live seconds")
+    }
+
+    @Test
     fun `a delayed close sends only the checkpoint that still belongs to the departing session`() = runTest {
         val id = openId()
         val first = SessionProgress(40.minutes, 6.hours, 12.seconds)
