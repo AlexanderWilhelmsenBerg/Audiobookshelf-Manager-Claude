@@ -1,6 +1,7 @@
 package com.example.shelfplayer.playback
 
 import android.os.Looper
+import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import com.example.shelfplayer.core.model.AppError
@@ -24,6 +25,7 @@ import com.example.shelfplayer.domain.usecase.RenewProfileSessionUseCase
 import com.example.shelfplayer.domain.usecase.RequireProfileReauthenticationUseCase
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -54,18 +56,52 @@ import kotlin.time.Duration.Companion.seconds
 @LooperMode(LooperMode.Mode.PAUSED)
 class DirectBookStartTest {
     @Test
-    fun reviewControlNoAckOnNewBook() = runTest {
-        Starts(this, forwarding = true).use { s ->
-            s.bindService()
-            requireNotNull(s.controller.system.releaseForTv(PlaybackOpenOwner(PROFILE, 0L), ORIGINAL) { true })
-            s.holdPreparation = true
-            s.tap(FIRST)
-            s.finish(FIRST)
-            assertEquals(listOf(FIRST), s.accepted)
-            s.flush()
-            s.releasePreparation.complete(Unit)
+    fun `a phone start can complete before TV confirmation`() = runTest {
+        startWhileAwaitingTv(acknowledge = false)
+    }
+
+    @Test
+    fun `a late TV confirmation cannot clear the source during a newer phone start`() = runTest {
+        startWhileAwaitingTv(acknowledge = true)
+    }
+
+    private suspend fun TestScope.startWhileAwaitingTv(acknowledge: Boolean) {
+        Starts(this, forwarding = true).use { starts ->
+            starts.bindService()
+            val checkpoint = requireNotNull(starts.controller.system.releaseForTv(OWNER, ORIGINAL) { true })
+            starts.holdPreparation = true
+            starts.tap(FIRST)
+            starts.finish(FIRST)
+            assertEquals(listOf(FIRST), starts.accepted)
+            if (acknowledge) starts.controller.system.finishTvTransfer(checkpoint)
+            starts.flushSessionCommands()
+            assertEquals(ORIGINAL.value, starts.media.currentMediaItem?.mediaId)
+            starts.releasePreparation.complete(Unit)
             runCurrent()
-            assertEquals(listOf(FIRST), s.successes)
+            assertEquals(listOf(FIRST), starts.successes)
+            assertEquals(listOf(true), starts.installed)
+            assertTrue(starts.errors.isEmpty())
+        }
+    }
+
+    @Test
+    fun `a TV checkpoint waiting for authorization cannot outlive a later failed phone tap`() = runTest {
+        Starts(this, forwarding = true).use { starts ->
+            starts.bindService()
+            val authorized = CompletableDeferred<Unit>()
+            val checkpoint = async {
+                starts.controller.system.releaseForTv(OWNER, ORIGINAL) {
+                    authorized.await()
+                    true
+                }
+            }
+            runCurrent()
+            starts.tap(FIRST)
+            starts.finish(FIRST, fail = true)
+            authorized.complete(Unit)
+            assertNull(checkpoint.await())
+            assertEquals(ORIGINAL, starts.controller.state.value.bookId)
+            assertEquals(listOf(FIRST), starts.errors)
         }
     }
 
@@ -105,51 +141,77 @@ class DirectBookStartTest {
     }
 
     @Test
-    fun reviewTvAckWithNewRequest() = runTest {
-        Starts(this, forwarding = true).use { s ->
-            s.bindService()
-            val ack = requireNotNull(s.controller.system.releaseForTv(PlaybackOpenOwner(PROFILE, 0L), ORIGINAL) { true })
-            s.holdPreparation = true
-            s.tap(FIRST)
-            s.finish(FIRST)
-            assertEquals(listOf(FIRST), s.accepted)
-            s.controller.system.finishTvTransfer(ack)
-            s.flush()
-            s.releasePreparation.complete(Unit)
-            runCurrent()
-            assertEquals(listOf(FIRST), s.successes)
+    fun `service Pause during lookup keeps the original book`() = runTest {
+        supersedeStart(duringPreparation = false) { handleSetPlayWhenReady(false).get() }
+    }
+
+    @Test
+    fun `service Pause during preparation silently discards the replacement`() = runTest {
+        supersedeStart(duringPreparation = true) { handleSetPlayWhenReady(false).get() }
+    }
+
+    @Test
+    fun `service Stop during lookup prevents a later start`() = runTest {
+        supersedeStart(duringPreparation = false) { handleStop().get() }
+    }
+
+    @Test
+    fun `service Stop during preparation silently discards the replacement`() = runTest {
+        supersedeStart(duringPreparation = true) { handleStop().get() }
+    }
+
+    private fun TestScope.supersedeStart(duringPreparation: Boolean, command: ResumeFreshnessPlayer.() -> Unit) {
+        Starts(this, playing = true, forwarding = true).use { starts ->
+            starts.bindService()
+            assertTrue(starts.media.playWhenReady)
+            starts.holdPreparation = duringPreparation
+            starts.tap(FIRST)
+            if (duringPreparation) starts.finish(FIRST)
+            starts.issueServiceCommand(command)
+            if (duringPreparation) {
+                starts.releasePreparation.complete(Unit)
+                runCurrent()
+                assertEquals(listOf(false), starts.installed)
+            } else {
+                starts.finish(FIRST)
+                assertTrue(starts.accepted.isEmpty())
+            }
+            starts.assertNoOpenResult()
         }
     }
 
     @Test
-    fun reviewServicePauseDuringLookup() = runTest {
-        Starts(this, playing = true, forwarding = true).use { s ->
-            s.bindService()
-            assertTrue(s.media.playWhenReady, "precondition active")
-            s.tap(FIRST)
-            val generation = s.generation()
-            s.newerPause()
-            assertTrue(generation != s.generation())
-            s.finish(FIRST)
-            assertTrue(s.installed.none { it }, "A new queue installed after an intervening service Pause")
+    fun `a service seek before UI attachment supersedes even a failed open`() = runTest {
+        Starts(this, forwarding = true).use { starts ->
+            starts.tap(FIRST)
+            starts.issueServiceCommand { handleSeek(0, 5_000L, Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM).get() }
+            starts.finish(FIRST, fail = true)
+            starts.assertNoOpenResult()
         }
     }
 
     @Test
-    fun reviewServicePauseDuringPrepare() = runTest {
-        Starts(this, playing = true, forwarding = true).use { s ->
-            s.bindService()
-            s.holdPreparation = true
-            assertTrue(s.media.playWhenReady, "precondition active")
-            s.tap(FIRST)
-            s.finish(FIRST)
-            val generation = s.generation()
-            s.newerPause()
-            assertTrue(generation != s.generation())
-            s.releasePreparation.complete(Unit)
-            runCurrent()
-            assertEquals(listOf(false), s.installed)
-            assertTrue(s.errors.isEmpty(), "The revoked request displayed a playback error")
+    fun `a cold request survives first service attachment without a competing command`() = runTest {
+        Starts(this, forwarding = true).use { starts ->
+            starts.hideService()
+            starts.tap(FIRST)
+            starts.bindService()
+            starts.finish(FIRST)
+            assertEquals(listOf(FIRST), starts.successes)
+            assertEquals(listOf(true), starts.installed)
+        }
+    }
+
+    @Test
+    fun `a genuine preparation failure remains visible to the listener`() = runTest {
+        Starts(this, forwarding = true).use { starts ->
+            starts.bindService()
+            starts.failPreparation = true
+            starts.tap(FIRST)
+            starts.finish(FIRST)
+            assertEquals(listOf(FIRST), starts.errors)
+            assertTrue(starts.successes.isEmpty())
+            assertEquals(ORIGINAL, starts.controller.state.value.bookId)
         }
     }
 
@@ -303,6 +365,7 @@ class DirectBookStartTest {
         val opened = mutableListOf<LibraryItemId>()
         val accepted = mutableListOf<LibraryItemId>()
         var holdPreparation = false
+        var failPreparation = false
         val releasePreparation = CompletableDeferred<Unit>()
         val installed = mutableListOf<Boolean>()
         val successes = mutableListOf<LibraryItemId>()
@@ -336,6 +399,7 @@ class DirectBookStartTest {
             override suspend fun openSession(session: PlaybackSession, startedAt: Instant): AppResult<String> {
                 accepted += session.bookId
                 if (holdPreparation) releasePreparation.await()
+                if (failPreparation) return AppResult.Failure(AppError.Network())
                 return AppResult.Success(session.id)
             }
 
@@ -374,19 +438,29 @@ class DirectBookStartTest {
             assertEquals(0, savedRenewals)
         }
 
+        fun hideService() {
+            live.clear(mediaSession.token)
+            service.audioOutputs.positions.clear()
+        }
+
         fun bindService() {
-            fixture.player.setMediaItem(MediaItems.queueFor(session(ORIGINAL), openProfileGeneration = 0L).item, 12_000L)
-            sync.attach(fixture.player, { fixture.commandGeneration() }) { it.bookPosition() }
+            if (live.currentToken() == null) {
+                service.installPositionCheckpointHandlers()
+                live.publish(mediaSession.token)
+            }
+            val queue = MediaItems.queueFor(session(ORIGINAL), openProfileGeneration = OWNER.generation)
+            fixture.player.setMediaItem(queue.item, 12_000L)
+            sync.attach(fixture.player, fixture::commandGeneration) { it.bookPosition() }
             attach()
         }
 
-        fun generation() = fixture.commandGeneration()
-
-        fun newerPause() {
-            fixture.forwarding.handleSetPlayWhenReady(false).get()
+        fun issueServiceCommand(command: ResumeFreshnessPlayer.() -> Unit) {
+            val previous = fixture.commandGeneration()
+            fixture.forwarding.command()
+            assertTrue(fixture.commandGeneration() > previous)
         }
 
-        fun flush() {
+        fun flushSessionCommands() {
             repeat(4) {
                 shadowOf(Looper.getMainLooper()).idle()
                 scope.runCurrent()
@@ -487,6 +561,7 @@ class DirectBookStartTest {
     private companion object {
         const val MAX_PUMPS = 10_000
         val PROFILE = ProfileId("listener")
+        val OWNER = PlaybackOpenOwner(PROFILE, 0L)
         val ORIGINAL = LibraryItemId("original")
         val FIRST = LibraryItemId("first")
         val SECOND = LibraryItemId("second")

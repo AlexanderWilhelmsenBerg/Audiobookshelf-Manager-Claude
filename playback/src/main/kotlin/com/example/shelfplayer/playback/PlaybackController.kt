@@ -148,6 +148,9 @@ class PlaybackController @Inject constructor(
     private var ticker: Job? = null
     private var phoneOpen: PhoneRequest? = null
 
+    // Main-dispatcher identity only. Never retain the controller, queue or transfer on a lost reply.
+    private var pendingTvClaim = Any()
+
     /**
      * Media3 owns connection liveness; a non-null Kotlin reference is not proof that its session still exists.
      *
@@ -182,7 +185,26 @@ class PlaybackController @Inject constructor(
      */
     private var lastChapter: Chapter? = null
 
-    private class PhoneRequest
+    /**
+     * The service can receive a Pause, Stop or seek before the phone has even attached.
+     * A cold request may acquire its first session, provided no command reached it meanwhile.
+     * Passive attachment and installing an idle resume card leave the command counter unchanged.
+     */
+    private inner class PhoneRequest {
+        private var token = liveSession.currentToken()
+        private val command = serviceCommand()
+        var dispatched = false
+
+        fun isCurrent(): Boolean {
+            if (phoneOpen !== this) return false
+            if (dispatched) return true
+            val active = liveSession.currentToken()
+            if (token == null) token = active
+            return token == active && command == serviceCommand()
+        }
+
+        private fun serviceCommand(): Long = audioOutputs.positions.handlers?.authority()?.command ?: 0L
+    }
 
     /**
      * PLAY-001 / AUTH-004. Each screen owns its lookup. A newer tap revokes the older request's
@@ -190,6 +212,7 @@ class PlaybackController @Inject constructor(
      * saving the replacement token even when the listener chooses a different book.
      */
     suspend fun play(bookId: LibraryItemId): AppResult<Unit> = withContext(mainDispatcher) {
+        pendingTvClaim = Any()
         val request = PhoneRequest()
         phoneOpen = request
         _state.value = _state.value.copy(isLoading = true, openingBookId = bookId)
@@ -206,7 +229,7 @@ class PlaybackController @Inject constructor(
     }
 
     private fun ensureRequested(request: PhoneRequest) {
-        if (phoneOpen !== request) throw CancellationException("A newer playback command was issued")
+        if (!request.isCurrent()) throw CancellationException("A newer playback command was issued")
     }
 
     /** A direct command on the loaded book also supersedes a pending shelf or details request. */
@@ -219,15 +242,12 @@ class PlaybackController @Inject constructor(
         )
     }
 
-    private fun currentPhoneRequest(request: PhoneRequest?): Boolean = request == null || phoneOpen === request
+    private fun currentPhoneRequest(request: PhoneRequest?): Boolean = request == null || request.isCurrent()
 
     val system = SystemAccess()
 
     /** Authorized operations shared by Android entry points. */
     inner class SystemAccess internal constructor() {
-        // Main-dispatcher identity only. A lost reply must not retain a controller or queue.
-        private var pendingTvClaim: Any? = null
-
         /** ROUTE-003. Resume on open runs under the startup policy, independently of phone taps. */
         suspend fun resumeOnOpen(bookId: LibraryItemId): AppResult<Unit> =
             this@PlaybackController.open(bookId, startPlaying = true)
@@ -238,7 +258,11 @@ class PlaybackController @Inject constructor(
             bookId: LibraryItemId,
             stillAuthorized: suspend () -> Boolean,
         ): TvTransferCheckpoint? = withContext(mainDispatcher) {
-            if (!stillAuthorized() || !owner.isCurrent(profileRepository)) return@withContext null
+            // A phone tap during either authorization read also revokes this pending checkpoint.
+            val previous = pendingTvClaim
+            if (!stillAuthorized() || !owner.isCurrent(profileRepository) || pendingTvClaim !== previous) {
+                return@withContext null
+            }
             val token = controllerToken?.takeIf { it == liveSession.currentToken() } ?: return@withContext null
             val media = controller?.takeIf { it.isConnected } ?: return@withContext null
             val item = media.currentMediaItem?.takeIf { it.isRealBook() } ?: return@withContext null
@@ -281,7 +305,7 @@ class PlaybackController @Inject constructor(
         suspend fun finishTvTransfer(checkpoint: TvTransferCheckpoint) = withContext(mainDispatcher) {
             val authorized = checkpoint.owner.isCurrent(profileRepository)
             if (pendingTvClaim !== checkpoint.claim) return@withContext
-            pendingTvClaim = null
+            pendingTvClaim = Any()
             if (!authorized ||
                 !checkpoint.matches(controller, liveSession.currentToken(), audioOutputs.positions)
             ) {
@@ -437,6 +461,8 @@ class PlaybackController @Inject constructor(
             stillAuthorized = { canInstall(media, owner, startPlaying, stillAuthorized, phoneRequest) },
             initialPlayWillFollow = startPlaying,
         ) {
+            // Our own queue and Play commands advance the service counter after acceptance.
+            phoneRequest?.dispatched = true
             chapters = session.chapters
             lastChapter = null
             media.setMediaItem(queue.item, queue.startPositionMs)
@@ -558,6 +584,7 @@ class PlaybackController @Inject constructor(
      */
     private fun seekTo(position: Duration, event: PlaybackEvent) {
         applicationScope.launch(mainDispatcher) {
+            retirePhoneOpen()
             // `connect()`, not the cached field. Reading `controller` directly was R-87's mechanism: a seek
             // arriving after the controller had been released returned here silently, and the caller had no
             // way to tell a dropped seek from a completed one. Connecting costs nothing when one is already
