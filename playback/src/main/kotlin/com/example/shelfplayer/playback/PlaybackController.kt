@@ -58,20 +58,13 @@ import kotlin.time.Duration
 /**
  * PRODUCT_SPEC PLAY-001 — the app's one handle on playback.
  *
- * ### Why the app talks to a controller rather than to the service
+ * The UI observes one Media3 session through [MediaController]. A connected controller
+ * can request installation of a locally opened book through [LivePlaybackSession]. This
+ * lets the service check the PIN and commit a prepared book at the forwarding player
+ * before any work is attributed to it. The same player handles external commands.
  *
- * A [MediaController] is a client of the media session, which means it is the *same* client Android
- * Auto, a headset and the notification are. Anything this class can do, those can do too, and anything
- * they do shows up in [state]. Reaching into the service directly would create a second control path
- * that the notification did not know about, which is how a play button and a lock screen end up
- * disagreeing about what is playing.
- *
- * ### Opening the session is part of playing
- *
- * [play] does both halves — asks the server for a session, then hands the playlist to the controller.
- * They are one action from the caller's point of view, and separating them would put a half-started
- * state (a session opened, nothing playing, a listening entry already recorded on the server) in a
- * ViewModel's hands.
+ * [play] owns the lookup and the installation together. Only a successful installation
+ * can expand the player or create a resume event.
  */
 @Singleton
 class PlaybackController @Inject constructor(
@@ -370,7 +363,8 @@ class PlaybackController @Inject constructor(
         suspend fun existingPlayback(): PlaybackUiState = withContext(mainDispatcher) {
             val token = liveSession.currentToken() ?: return@withContext PlaybackUiState.Idle
             attachToExistingSession(token)
-            if (controllerToken == token && controller?.isConnected == true) state.value else PlaybackUiState.Idle
+            if (controllerToken != token || controller?.isConnected != true) return@withContext PlaybackUiState.Idle
+            liveSession.installedPlayback(token, chapters, audioOutputs.positions) ?: state.value
         }
 
         suspend fun controlExistingBook(
@@ -383,7 +377,7 @@ class PlaybackController @Inject constructor(
             val media = controller?.takeIf { it.isConnected } ?: return@withContext false
             val item = media.currentMediaItem?.takeIf { it.isRealBook() } ?: return@withContext false
             if (MediaItems.ownerOf(item) != owner.profileId ||
-                MediaItems.bookIdOf(item) != bookId
+                MediaItems.bookIdOf(item) != bookId || !liveSession.matchesBook(controllerToken, item)
             ) {
                 return@withContext false
             }
@@ -469,20 +463,20 @@ class PlaybackController @Inject constructor(
 
         val speed = playbackSettings.speedFor(session.bookId).value
         val queue = MediaItems.queueFor(session, openProfileGeneration = owner.generation)
+        val direct =
+            liveSession.installation(controllerToken, owner, queue) ?: return@withContext playbackProfileChanged()
         val installed = bookChanges.acceptBook(
             session = session,
-            stillAuthorized = { canInstall(media, owner, startPlaying, stillAuthorized, phoneRequest) },
+            stillAuthorized = { canInstall(media, owner, startPlaying, stillAuthorized, phoneRequest, direct) },
             initialPlayWillFollow = startPlaying,
+            direct = direct,
         ) {
             // Our own queue and Play commands advance the service counter after acceptance.
             phoneRequest?.dispatched = true
             chapters = session.chapters
             lastChapter = null
-            media.setMediaItem(queue.item, queue.startPositionMs)
-            media.setPlaybackSpeed(speed)
-            media.prepare()
-            if (startPlaying) media.play()
         }
+        if (installed) direct.prepare(speed, startPlaying)
         playbackOpenResult(session, owner, startPlaying, installed)
     }
 
@@ -493,11 +487,12 @@ class PlaybackController @Inject constructor(
         startPlaying: Boolean,
         stillAuthorized: suspend () -> Boolean,
         phoneRequest: PhoneRequest?,
+        direct: DirectBookInstallation,
     ): Boolean {
         if (!currentPhoneRequest(phoneRequest) || !stillAuthorized()) return false
-        if (!owner.isCurrent(profileRepository)) return false
+        if (!owner.isCurrent(profileRepository) || !direct.authorized()) return false
         val controllerMatches = controller === media && media.isConnected
-        val canReplace = startPlaying || !media.currentMediaItem.isRealBook()
+        val canReplace = startPlaying || (!media.currentMediaItem.isRealBook() && direct.canArm())
         return currentPhoneRequest(phoneRequest) && controllerMatches && canReplace
     }
 

@@ -63,7 +63,7 @@ class DirectBookStartTest {
         startWhileAwaitingTv(acknowledge = true)
 
     private fun startWhileAwaitingTv(acknowledge: Boolean) = runTest {
-        Starts(this, forwarding = true).use { starts ->
+        Starts(this).use { starts ->
             starts.bindService()
             val checkpoint = requireNotNull(starts.controller.system.releaseForTv(OWNER, ORIGINAL) { true })
             starts.holdPreparation = true
@@ -83,7 +83,7 @@ class DirectBookStartTest {
 
     @Test
     fun `a TV checkpoint waiting for authorization cannot outlive a later failed phone tap`() = runTest {
-        Starts(this, forwarding = true).use { starts ->
+        Starts(this).use { starts ->
             starts.bindService()
             val authorized = CompletableDeferred<Unit>()
             val checkpoint = async {
@@ -158,7 +158,7 @@ class DirectBookStartTest {
     }
 
     private fun TestScope.supersedeStart(duringPreparation: Boolean, command: ResumeFreshnessPlayer.() -> Unit) {
-        Starts(this, playing = true, forwarding = true).use { starts ->
+        Starts(this, playing = true).use { starts ->
             starts.bindService()
             assertTrue(starts.media.playWhenReady)
             starts.holdPreparation = duringPreparation
@@ -179,7 +179,7 @@ class DirectBookStartTest {
 
     @Test
     fun `a service seek before UI attachment supersedes even a failed open`() = runTest {
-        Starts(this, forwarding = true).use { starts ->
+        Starts(this).use { starts ->
             starts.tap(FIRST)
             starts.issueServiceCommand {
                 assertNull(handleSeek(0, 5_000L, Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM).get())
@@ -191,7 +191,7 @@ class DirectBookStartTest {
 
     @Test
     fun `a cold request survives first service attachment without a competing command`() = runTest {
-        Starts(this, forwarding = true).use { starts ->
+        Starts(this).use { starts ->
             starts.hideService()
             starts.tap(FIRST)
             starts.bindService()
@@ -203,7 +203,7 @@ class DirectBookStartTest {
 
     @Test
     fun `a genuine preparation failure remains visible to the listener`() = runTest {
-        Starts(this, forwarding = true).use { starts ->
+        Starts(this).use { starts ->
             starts.bindService()
             starts.failPreparation = true
             starts.tap(FIRST)
@@ -344,9 +344,9 @@ class DirectBookStartTest {
         }
     }
 
-    private class Starts(private val scope: TestScope, playing: Boolean = false, forwarding: Boolean = false) :
-        AutoCloseable {
+    private class Starts(private val scope: TestScope, playing: Boolean = false) : AutoCloseable {
         private val fixture = PlaybackServiceCommandContinuityFixture(scope).apply {
+            configurePostConnectRace()
             if (playing) {
                 reportedIsPlaying = true
                 player.playWhenReady = true
@@ -354,9 +354,9 @@ class DirectBookStartTest {
         }
         private val service = fixture.service
         private val context = RuntimeEnvironment.getApplication()
-        private val sessionPlayer = if (forwarding) fixture.forwarding else fixture.player
+        private val sessionPlayer = fixture.forwarding
         private val mediaSession = MediaSession.Builder(context, sessionPlayer).build()
-        private val live = LivePlaybackSession().apply { publish(mediaSession) }
+        private val live = LivePlaybackSession().apply { publish(mediaSession, service.controllerQueueResolution) }
         private val pending = mutableMapOf<LibraryItemId, CompletableDeferred<AppResult<PlaybackSession>>>()
         val opened = mutableListOf<LibraryItemId>()
         val accepted = mutableListOf<LibraryItemId>()
@@ -442,7 +442,7 @@ class DirectBookStartTest {
         fun bindService() {
             if (live.currentToken() == null) {
                 service.installPositionCheckpointHandlers()
-                live.publish(mediaSession)
+                live.publish(mediaSession, service.controllerQueueResolution)
             }
             val queue = MediaItems.queueFor(session(ORIGINAL), openProfileGeneration = OWNER.generation)
             fixture.player.setMediaItem(queue.item, 12_000L)
@@ -487,6 +487,14 @@ class DirectBookStartTest {
             service.resumeFreshness,
             ListeningHistoryRecorder(history),
         )
+        init {
+            service.sessionSync = sync
+            service.bookChanges = changes
+            service.playbackSettings = settings
+            service.history = history
+            service.resumeFreshness.attach(fixture.player)
+        }
+
         val controller = PlaybackController(
             SessionConnector(context, service.logger, live),
             live,
@@ -556,7 +564,7 @@ class DirectBookStartTest {
 
     private companion object {
         const val MAX_PUMPS = 10_000
-        val PROFILE = ProfileId("listener")
+        val PROFILE = ProfileId("post-connect-profile")
         val OWNER = PlaybackOpenOwner(PROFILE, 0L)
         val ORIGINAL = LibraryItemId("original")
         val FIRST = LibraryItemId("first")

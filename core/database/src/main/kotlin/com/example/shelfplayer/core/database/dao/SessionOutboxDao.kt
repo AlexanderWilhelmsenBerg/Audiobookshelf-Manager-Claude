@@ -49,6 +49,22 @@ interface SessionOutboxDao {
     )
     suspend fun finishOpen(sessionId: String): Int
 
+    /** Only move the current recovery cursor. Leave session state, verdict and listening time intact. */
+    @Query(
+        """
+        UPDATE playback_sessions SET positionMillis = :positionMillis, updatedAt = :updatedAt
+        WHERE sessionId = :sessionId AND profileId = :profileId AND remoteBookId = :bookId
+            AND state = '${SessionOutboxState.OPEN}' AND updatedAt <= :updatedAt
+        """,
+    )
+    suspend fun checkpointPosition(
+        sessionId: String,
+        profileId: String,
+        bookId: String,
+        positionMillis: Long,
+        updatedAt: Long,
+    ): Int
+
     /** Retire abandoned preparations from a previous process, never committed listening sessions. */
     @Query("DELETE FROM playback_sessions WHERE state = '${SessionOutboxState.PREPARED}' AND startedAt < :before")
     suspend fun discardAbandonedPreparations(before: Long): Int

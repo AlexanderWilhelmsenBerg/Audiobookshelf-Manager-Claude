@@ -51,12 +51,21 @@ class BookChanges @Inject internal constructor(
         session: PlaybackSession,
         stillAuthorized: suspend () -> Boolean,
         initialPlayWillFollow: Boolean = false,
+        direct: DirectBookInstallation? = null,
         install: () -> Unit,
-    ): Boolean = sessionSync.acceptSession(session, stillAuthorized) {
+    ): Boolean = sessionSync.acceptSession(
+        session,
+        stillAuthorized,
+        install = { commit -> if (direct == null) commit() else direct.install(commit) },
+    ) {
         listeningHistory.onBookOpened(session.bookId, session.chapters, session.startAt, session.profileId)
         val serverStart = session.serverAcknowledgedStartPosition()
         resumeBaseline.stageServerPosition(session.bookId, serverStart)
-        resumeFreshness.onSessionOpenedImmediately(session, initialPlayWillFollow)
+        resumeFreshness.onSessionOpenedImmediately(
+            session,
+            initialPlayWillFollow,
+            awaitingMediaInstall = direct == null,
+        )
         sleepTimer.onBookChangedImmediately(session.chapters)
         autoRewind.onBookChanged(session.chapters)
         restart = serverStart?.let { Restart(session) }

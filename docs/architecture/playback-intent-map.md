@@ -55,6 +55,20 @@ Use two short books at recognizable positions and an account reserved for testin
   pending upload between requests. A rejected switch must neither erase nor double count
   that interval.
 
+### Recovery and PIN checks
+
+- Hold the previous book's close on a test server. Start a new book at ten minutes,
+  rewind to five minutes and pause. Interrupt the process, reopen online and check
+  that playback starts at five minutes. Repeat with a newer seek on a second device.
+  A stationary phone must not overrule the second device. See `SlowCloseRecoveryTest`
+  and `DelayedCloseRestartTest`.
+- With the profile set to relock immediately, background the app while a replacement
+  loads. After unlocking, verify that the original book can still sync. Compare a
+  normal unlocked change and verify that the new book starts. See `PhoneBookRelockTest`.
+- Hold a resume check for the original book and directly select a new one. Confirm
+  that the new book plays without waiting for the previous check. A delayed command
+  naming the original book must leave the new one alone.
+
 ## What can change the output or saved position?
 
 Use the [S01–S22 ledger](../testing/playback-scenario-coverage.md) for detailed coverage and the

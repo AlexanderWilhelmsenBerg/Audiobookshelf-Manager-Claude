@@ -633,6 +633,14 @@ internal class FakeSessionSync : SessionSyncRepository {
 
     override suspend fun resolvePreparation(sessionId: String, installed: Boolean) = Unit
 
+    override suspend fun checkpointPosition(
+        sessionId: String,
+        profileId: ProfileId,
+        bookId: LibraryItemId,
+        position: kotlin.time.Duration,
+        updatedAt: Instant,
+    ): AppResult<Unit> = AppResult.Success(Unit)
+
     override suspend fun checkpointForChange(
         sessionId: String,
         progress: SessionProgress,

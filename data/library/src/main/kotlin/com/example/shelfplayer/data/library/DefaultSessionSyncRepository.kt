@@ -29,6 +29,7 @@ import com.example.shelfplayer.core.model.playback.SessionProgress
 import com.example.shelfplayer.core.model.playback.SessionSyncDiagnostics
 import com.example.shelfplayer.core.model.playback.SyncOutcome
 import com.example.shelfplayer.core.model.playback.SyncTrigger
+import com.example.shelfplayer.core.model.resultOf
 import com.example.shelfplayer.domain.repository.BookChangeClose
 import com.example.shelfplayer.domain.repository.SessionSyncRepository
 import kotlinx.coroutines.CoroutineDispatcher
@@ -170,6 +171,31 @@ constructor(
         }
     }
 
+    /** A fresh process has no reservations and can drain the last committed position. */
+    private class Successor(val id: String)
+
+    override suspend fun checkpointPosition(
+        sessionId: String,
+        profileId: ProfileId,
+        bookId: LibraryItemId,
+        position: Duration,
+        updatedAt: Instant,
+    ): AppResult<Unit> = withContext(ioDispatcher) {
+        resultOf(onError = { AppError.Storage(summary = "Could not save the current playback position.") }) {
+            transaction<Unit> {
+                if (liveCheckpoints[sessionId] is Successor) {
+                    outbox.checkpointPosition(
+                        sessionId,
+                        profileId.value,
+                        bookId.value,
+                        position.inWholeMilliseconds,
+                        updatedAt.toEpochMilli(),
+                    )
+                }
+            }
+        }
+    }
+
     override suspend fun checkpointForChange(
         sessionId: String,
         progress: SessionProgress,
@@ -180,8 +206,19 @@ constructor(
         val reservation = row.remoteSessionId?.let { Any() }
         record(row, reservation)
         AppResult.Success(object : BookChangeClose {
+            private var successor: Successor? = null
+
+            override fun reserveSuccessor(sessionId: String) {
+                val next = Successor(sessionId)
+                if (successor == null && liveCheckpoints.putIfAbsent(sessionId, next) == null) successor = next
+            }
+
             override suspend fun send() = closeCheckpoint(row, progress, reservation)
-            override fun release() = releaseReservation(sessionId, reservation)
+
+            override fun release() {
+                releaseReservation(row.sessionId, reservation)
+                successor?.let { releaseReservation(it.id, it) }
+            }
         })
     }
 

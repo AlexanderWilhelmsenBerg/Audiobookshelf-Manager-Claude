@@ -544,7 +544,7 @@ class PlaybackService : MediaLibraryService() {
         session = mediaSession
         // Issue #75 — publish only after the real MediaSession exists. A direct session token lets a
         // recreated Activity attach to this exact session without using the service token that can start us.
-        liveSession.publish(mediaSession)
+        liveSession.publish(mediaSession, controllerQueueResolution)
         // Attach route/volume ownership before sleep and sync observe the successor. A retiring probe may
         // restore only its own old player and cannot emit an audible-resume event into the new observers.
         installPositionCheckpointHandlers()
@@ -1814,7 +1814,9 @@ class PlaybackService : MediaLibraryService() {
      * is still on the first item at position zero has not started, and writing that would move a
      * listener back to the beginning of a book they were part-way through (product priority 2).
      */
-    private fun positionSnapshot(): PositionSnapshot? {
+    private fun positionSnapshot(): PositionSnapshot? = positionSnapshot(seek = false)
+
+    private fun positionSnapshot(seek: Boolean): PositionSnapshot? {
         val current = player ?: return null
         val item = current.currentMediaItem
         // Issue #88 — this position was copied from cached/server progress solely for system presentation.
@@ -1838,6 +1840,7 @@ class PlaybackService : MediaLibraryService() {
          * session with the reason. A warning per tick would bury it.
          */
         if (!isPersistablePlaybackPosition(positionMs, MediaItems.isSingleFileFallback(item))) return null
+        sessionSync.onJournalPosition(current, item, position, seek)
         // ADR-0016 — the player's timeline is the book, so the position and the duration are read straight
         // off it. There is no per-file arithmetic left to get wrong.
         return PositionSnapshot(
@@ -2409,7 +2412,7 @@ class PlaybackService : MediaLibraryService() {
                 // describes it. Including the adopting seek itself: the pause it belonged to is over.
                 resumeBaseline.onLocalMove()
                 // Record before the sync that follows it, so the row the sync uploads is the seek's own.
-                val snapshot = positionSnapshot()
+                val snapshot = positionSnapshot(seek = reason == Player.DISCONTINUITY_REASON_SEEK)
                 val claim = deferredWork.capture()
                 scope.launch {
                     if (snapshot != null) recordPosition(snapshot)
@@ -3734,7 +3737,7 @@ class PlaybackService : MediaLibraryService() {
 
     private val callbackFutures by lazy { SessionCallbackFutures(applicationScope, mainDispatcher, logger) }
 
-    private val controllerQueueResolution by lazy {
+    internal val controllerQueueResolution by lazy {
         ControllerQueueResolution(
             commandGeneration = { controllerCommandGeneration },
             profileGeneration = auto::stableActiveProfileGeneration,

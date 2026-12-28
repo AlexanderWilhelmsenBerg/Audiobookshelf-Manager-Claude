@@ -6,28 +6,25 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.shelfplayer.core.common.log.DefaultRedactor
 import com.example.shelfplayer.core.common.log.RedactingLogger
 import com.example.shelfplayer.core.common.log.RedactionPolicy
-import com.example.shelfplayer.core.common.time.ServerClock
-import com.example.shelfplayer.core.database.RoomDatabaseTransactionRunner
 import com.example.shelfplayer.core.database.ShelfPlayerDatabase
 import com.example.shelfplayer.core.database.entity.SessionOutboxState
+import com.example.shelfplayer.core.model.AppError
 import com.example.shelfplayer.core.model.AppResult
 import com.example.shelfplayer.core.model.LibraryItemId
-import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.library.PlayableTrack
 import com.example.shelfplayer.core.model.library.PlaybackSession
-import com.example.shelfplayer.core.model.playback.OfflineSession
 import com.example.shelfplayer.core.model.playback.OfflineSessionResult
+import com.example.shelfplayer.core.model.playback.ServerProgress
 import com.example.shelfplayer.core.model.playback.SessionProgress
 import com.example.shelfplayer.core.model.playback.SyncTrigger
-import com.example.shelfplayer.core.network.gateway.AudiobookshelfGateway
-import com.example.shelfplayer.core.network.gateway.PlaybackApi
 import com.example.shelfplayer.domain.download.SmartDownload
 import com.example.shelfplayer.domain.repository.BookChangeClose
 import com.example.shelfplayer.domain.repository.PlaybackOpenOwner
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.async
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -48,166 +45,172 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
+/** PLAY-004/005. A previous book's slow close must not hide a newer rewind on the next online Play. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 internal class DelayedCloseRestartTest : SessionSyncRepositoryFixture() {
-    @get:Rule val tmp = TemporaryFolder()
+    @get:Rule
+    val files = TemporaryFolder()
+
     private val book = LibraryItemId("book-1")
-    private val prior = LibraryItemId("previous")
-    private val closeEntered = CompletableDeferred<Unit>()
     private val release = CompletableDeferred<Unit>()
-    private val events = mutableListOf<String>()
-    private var serverAt = 10.minutes
-    private var serverUpdated = clock.now().minusSeconds(60)
-    private val server = object : AudiobookshelfGateway by gateway {
-        override val playback = object : PlaybackApi by gateway {
-            override suspend fun openSession(profileId: ProfileId, bookId: LibraryItemId): AppResult<PlaybackSession> {
-                assertEquals(book, bookId)
-                events += "play $serverAt"
-                return AppResult.Success(
-                    PlaybackSession(
-                        "live-${events.size}", profileId, book, fixtureBookTitle, fixtureBookAuthor,
-                        null, serverAt, 6.hours,
-                        listOf(PlayableTrack(0, "https://fixture.invalid/track", Duration.ZERO, 6.hours, "audio/mpeg", false)),
-                        emptyList(),
-                    ),
-                )
-            }
+    private var server = ServerProgress(10.minutes, clock.now().minusSeconds(60), isFinished = false)
+    private val session = PlaybackSession(
+        id = "successor",
+        profileId = profileId,
+        bookId = book,
+        title = fixtureBookTitle,
+        author = fixtureBookAuthor,
+        coverUrl = null,
+        startAt = server.position,
+        duration = 6.hours,
+        tracks = listOf(PlayableTrack(0, "https://fixture.invalid/track", Duration.ZERO, 6.hours, "audio/mpeg", false)),
+        chapters = emptyList(),
+    )
 
-            override suspend fun closeSession(
-                profileId: ProfileId, sessionId: String, progress: SessionProgress,
-            ): AppResult<Unit> {
-                assertEquals("previous-session", sessionId)
-                closeEntered.complete(Unit)
-                release.await()
-                return AppResult.Success(Unit)
-            }
+    override fun createDatabase(context: Context): ShelfPlayerDatabase =
+        Room.databaseBuilder(context, ShelfPlayerDatabase::class.java, File(files.root, "restart.db").absolutePath)
+            .allowMainThreadQueries()
+            .build()
 
-            override suspend fun syncSession(
-                profileId: ProfileId, sessionId: String, progress: SessionProgress,
-            ): AppResult<Unit> {
-                assertTrue(sessionId.startsWith("live-"))
-                serverAt = progress.position
-                serverUpdated = clock.now()
-                events += "sync $serverAt"
-                return AppResult.Success(Unit)
-            }
-
-            override suspend fun syncOfflineSessions(
-                profileId: ProfileId, sessions: List<OfflineSession>,
-            ): AppResult<List<OfflineSessionResult>> = AppResult.Success(
-                sessions.map { row ->
-                    val accepted = row.bookId != book || row.updatedAt > serverUpdated
-                    if (row.bookId == book) {
-                        events += "batch ${row.progress.position} @${row.updatedAt} applied=$accepted"
-                        if (accepted) {
-                            serverAt = row.progress.position
-                            serverUpdated = row.updatedAt
-                        }
-                    }
-                    OfflineSessionResult(row.id, wasAccepted = true, wasProgressApplied = accepted)
-                },
-            )
-        }
+    @Test
+    fun `an interrupted close recovers the rewound position before online Play`() = runTest {
+        val switch = switchAndRewind(this)
+        switch.closing.cancelAndJoin()
+        assertRestartAt(5.minutes)
+        assertEquals(5.minutes, gateway.uploaded.flatten().single { it.bookId == book }.progress.position)
+        assertEquals(false, storedProgress().hasUnsyncedChanges)
     }
 
-    private val logger = RedactingLogger(sink, DefaultRedactor(RedactionPolicy.Default))
-    private lateinit var playback: RefreshingPlaybackRepository
-    private lateinit var owner: PlaybackOpenOwner
+    @Test
+    fun `cancelling the close releases the successor for upload and ignores late samples`() = runTest {
+        val switch = switchAndRewind(this)
+        switch.closing.cancelAndJoin()
+        repository.checkpointPosition(switch.id, profileId, book, 8.minutes, clock.now())
+        repository.drainOutbox(profileId)
 
-    private fun reopen() {
+        val sent = gateway.uploaded.flatten().single { it.id == switch.id }
+        assertEquals(5.minutes, sent.progress.position)
+        assertEquals(SessionOutboxState.SYNCED, assertNotNull(database.sessionOutboxDao().find(switch.id)).state)
+    }
+
+    @Test
+    fun `a completed pause already owns the rewind and needs no recovery upload`() = runTest {
+        val switch = switchAndRewind(this)
+        release.complete(Unit)
+        switch.closing.join()
+        val pause = SessionProgress(5.minutes, session.duration, 4.seconds)
+        assertIs<AppResult.Success<*>>(repository.syncOpenSession(switch.id, pause, clock.now(), SyncTrigger.Paused))
+        server = ServerProgress(gateway.syncedProgress.last().position, clock.now(), isFinished = false)
+
+        assertRestartAt(5.minutes)
+        assertTrue(gateway.uploaded.flatten().none { it.bookId == book })
+    }
+
+    @Test
+    fun `a newer position from another device still wins after an interrupted close`() = runTest {
+        val switch = switchAndRewind(this)
+        switch.closing.cancelAndJoin()
+        clock.advanceBy(20.seconds)
+        server = ServerProgress(4.minutes, clock.now(), isFinished = false)
+
+        assertRestartAt(4.minutes)
+        assertTrue(storedProgress().hasUnsyncedChanges)
+    }
+
+    private data class Switch(val id: String, val closing: Job)
+
+    private suspend fun switchAndRewind(scope: TestScope): Switch {
+        seedBook()
+        val previous = session.copy(id = "previous", bookId = LibraryItemId("previous"))
+        val old = assertIs<AppResult.Success<String>>(repository.openSession(previous, clock.now())).value
+        val id = assertIs<AppResult.Success<String>>(repository.prepareSession(session, clock.now())).value
+        val close = assertIs<AppResult.Success<BookChangeClose>>(
+            repository.checkpointForChange(old, SessionProgress(1.minutes, 6.hours, 1.seconds), clock.now()),
+        ).value
+        close.reserveSuccessor(id)
+        repository.resolvePreparation(id, installed = true)
+        val entered = CompletableDeferred<Unit>()
+        gateway.syncResponses += AppResult.Failure(AppError.Authentication())
+        auth.onRenew = {
+            entered.complete(Unit)
+            release.await()
+        }
+        val closing = scope.launch {
+            try {
+                close.send()
+            } finally {
+                close.release()
+            }
+        }
+        entered.await()
+        assertUnrelatedDrain()
+        clock.advanceBy(4.seconds)
+        val sampledAt = clock.now()
+        assertIs<AppResult.Success<*>>(playback().recordPosition(book, 5.minutes, session.duration, profileId))
+        clock.advanceBy(1.seconds)
+        assertEquals(AppResult.Success(Unit), repository.checkpointPosition(id, profileId, book, 5.minutes, sampledAt))
+        val row = assertNotNull(database.sessionOutboxDao().find(id))
+        assertEquals(SessionOutboxState.OPEN, row.state)
+        assertEquals(sampledAt.toEpochMilli(), row.updatedAt)
+        assertEquals(0L, row.timeListenedMillis)
+        return Switch(id, closing)
+    }
+
+    private suspend fun assertUnrelatedDrain() {
+        val unrelated = session.copy(id = "", bookId = LibraryItemId("unrelated"))
+        val other = assertIs<AppResult.Success<String>>(repository.openSession(unrelated, clock.now())).value
+        gateway.offlineResults = { rows -> rows.map { OfflineSessionResult(it.id, true, true) } }
+        assertEquals(AppResult.Success(1), repository.drainOutbox(profileId))
+        assertEquals(listOf(other), gateway.uploaded.single().map { it.id })
+    }
+
+    private suspend fun assertRestartAt(expected: Duration) {
         database.close()
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val path = File(tmp.root, "probe.db").absolutePath
-        database = Room.databaseBuilder(context, ShelfPlayerDatabase::class.java, path)
-            .allowMainThreadQueries().build()
+        database = createDatabase(ApplicationProvider.getApplicationContext())
+        repository = newRepository()
+        assertEquals(5.minutes, storedProgress().positionMillis.milliseconds)
+        // ABS compares each session's observation time with the stored progress version.
+        gateway.offlineResults = { rows ->
+            rows.map { row ->
+                val apply = row.bookId != book || row.updatedAt > server.updatedAt
+                if (apply && row.bookId == book) {
+                    server = ServerProgress(row.progress.position, row.updatedAt, isFinished = false)
+                }
+                OfflineSessionResult(row.id, wasAccepted = true, wasProgressApplied = apply)
+            }
+        }
+        val owner = PlaybackOpenOwner(profileId, StubProfileRepository(profileId).activeProfileGeneration())
+        val resumed = assertIs<AppResult.Success<PlaybackSession>>(playback().openSession(owner, book)).value
+        assertEquals(expected, resumed.startAt)
+    }
+
+    private fun playback(): RefreshingPlaybackRepository {
         val profiles = StubProfileRepository(profileId)
-        owner = PlaybackOpenOwner(profileId, profiles.activeProfileGeneration())
-        val dispatcher = UnconfinedTestDispatcher()
-        repository = DefaultSessionSyncRepository(
-            settings, database.profileDao(), database.sessionOutboxDao(), database.progressDao(),
-            RoomDatabaseTransactionRunner(database), SessionSyncRequests(server, auth), ServerClock(logger),
-            clock, logger, dispatcher,
-        )
+        val remote = ScriptedProgressGateway(gateway).apply {
+            openSessionOverride =
+                { _, _ -> AppResult.Success(session.copy(id = "reopened", startAt = server.position)) }
+        }
         val delegate = DefaultPlaybackRepository(
-            profiles, database.profileDao(), database.progressDao(), database.libraryDao(), server,
-            DownloadSupport(
+            profileRepository = profiles,
+            profileDao = database.profileDao(),
+            progressDao = database.progressDao(),
+            libraryDao = database.libraryDao(),
+            gateway = remote,
+            downloads = DownloadSupport(
                 sessions = OfflineSessionBuilder(
-                    database.libraryDao(), database.progressDao(), NoDownloads, InternalDownloadLocations,
+                    database.libraryDao(),
+                    database.progressDao(),
+                    NoDownloads,
+                    InternalDownloadLocations,
                 ),
                 smartDownload = SmartDownload { _, _, _, _ -> },
             ),
-            clock, logger, dispatcher,
+            clock = clock,
+            logger = RedactingLogger(sink, DefaultRedactor(RedactionPolicy.Default)),
+            ioDispatcher = UnconfinedTestDispatcher(),
         )
-        playback = RefreshingPlaybackRepository(delegate, repository, profiles)
-    }
-
-    @Test fun completedPauseControl() = runTest { restart(pauseSent = true) }
-    @Test fun rewindDuringCloseSurvivesRestart() = runTest { restart(pauseSent = false) }
-    @Test fun newerRemoteProgressControl() = runTest { restart(pauseSent = false, anotherDevice = true) }
-
-    private suspend fun TestScope.restart(pauseSent: Boolean, anotherDevice: Boolean = false) {
-        reopen()
-        seedProfile()
-        seedBook()
-        val session = assertIs<AppResult.Success<PlaybackSession>>(playback.openSession(owner, book)).value
-        assertEquals(10.minutes, session.startAt)
-        val a = session.copy(id = "previous-session", bookId = prior)
-        val outId = assertIs<AppResult.Success<String>>(repository.openSession(a, clock.now())).value
-        val publishedAt = clock.now()
-        val id = assertIs<AppResult.Success<String>>(repository.prepareSession(session, publishedAt)).value
-        val close = assertIs<AppResult.Success<BookChangeClose>>(
-            repository.checkpointForChange(outId, SessionProgress(1.minutes, 6.hours, 1.seconds), clock.now()),
-        ).value
-        repository.resolvePreparation(id, installed = true)
-        val held = async { close.send() }
-        closeEntered.await()
-        clock.advanceBy(4.seconds)
-        val rewindAt = clock.now()
-        assertIs<AppResult.Success<*>>(playback.recordPosition(book, 5.minutes, 6.hours, profileId))
-        assertTrue(storedProgress().hasUnsyncedChanges)
-        assertEquals(5.minutes, storedProgress().positionMillis.milliseconds)
-        assertEquals(rewindAt.toEpochMilli(), storedProgress().updatedAt)
-        assertTrue(rewindAt > publishedAt)
-        // In the interrupted case the coordinator has queued B's pause behind A's close.
-        // No B session write can enter the repository before the old process exits.
-        if (pauseSent) {
-            release.complete(Unit)
-            held.await()
-            assertIs<AppResult.Success<*>>(
-                repository.syncOpenSession(id, SessionProgress(5.minutes, 6.hours, 4.seconds), clock.now(), SyncTrigger.Paused),
-            )
-        } else {
-            held.cancelAndJoin()
-        }
-        clock.advanceBy(20.seconds)
-        if (anotherDevice) {
-            serverAt = 4.minutes
-            serverUpdated = clock.now()
-        }
-        reopen()
-        val row = assertNotNull(database.sessionOutboxDao().find(id))
-        assertEquals(if (pauseSent) SessionOutboxState.SYNCED else SessionOutboxState.OPEN, row.state)
-        assertEquals(if (pauseSent) 5.minutes else 10.minutes, row.positionMillis.milliseconds)
-        assertEquals(if (pauseSent) rewindAt.toEpochMilli() else publishedAt.toEpochMilli(), row.updatedAt)
-        val before = storedProgress()
-        assertEquals(5.minutes, before.positionMillis.milliseconds)
-        assertEquals(!pauseSent, before.hasUnsyncedChanges)
-        val resumed = assertIs<AppResult.Success<PlaybackSession>>(playback.openSession(owner, book)).value
-        val afterOpen = storedProgress()
-        assertEquals(5.minutes, afterOpen.positionMillis.milliseconds)
-        assertEquals(!pauseSent, afterOpen.hasUnsyncedChanges)
-        assertTrue(events.last().startsWith("play "))
-        assertEquals(if (pauseSent) 0 else 1, events.count { it.startsWith("batch ") })
-        // Model the next service journal sample at the returned position plus five seconds.
-        clock.advanceBy(5.seconds)
-        playback.recordPosition(book, resumed.startAt + 5.seconds, resumed.duration, profileId)
-        val tick = storedProgress()
-        val expected = if (anotherDevice) 4.minutes else 5.minutes
-        val trace = "events=$events, pre-and-post-open journal=${before.positionMillis.milliseconds} dirty=${afterOpen.hasUnsyncedChanges}, returned=${resumed.startAt}, next journal=${tick.positionMillis.milliseconds}"
-        println(trace)
-        assertEquals(expected, resumed.startAt, trace)
-        assertEquals(expected + 5.seconds, tick.positionMillis.milliseconds, trace)
+        return RefreshingPlaybackRepository(delegate, repository, profiles)
     }
 }

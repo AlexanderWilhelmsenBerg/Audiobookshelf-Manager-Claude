@@ -50,6 +50,10 @@ internal class ControllerQueueResolution(
         return PlaybackOpenOwner(profile, generation)
     }
 
+    /** Direct installs share the same service-side profile and PIN policy as controller callbacks. */
+    suspend fun permits(claim: Claim, owner: PlaybackOpenOwner): Boolean =
+        owner.generation == claim.profileGeneration && isCurrent(claim, owner.profileId)
+
     fun requireItemOwner(item: MediaItem, owner: PlaybackOpenOwner) {
         val generation = item.requestMetadata.extras?.getLong(MediaItems.KEY_OPEN_PROFILE_GENERATION, -1L)
         if (MediaItems.ownerOf(item) != owner.profileId || generation != owner.generation) superseded()

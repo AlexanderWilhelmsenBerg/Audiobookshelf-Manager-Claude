@@ -68,9 +68,7 @@ internal open class SessionSyncRepositoryFixture {
     @Before
     fun setUp() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        database = Room.inMemoryDatabaseBuilder(context, ShelfPlayerDatabase::class.java)
-            .allowMainThreadQueries()
-            .build()
+        database = createDatabase(context)
         storeFile = File(context.cacheDir, "session-sync-test.pb").also(File::delete)
         val logger = RedactingLogger(sink, DefaultRedactor(RedactionPolicy.Default))
         storeScope = CoroutineScope(UnconfinedTestDispatcher() + Job())
@@ -86,6 +84,11 @@ internal open class SessionSyncRepositoryFixture {
         seedProfile()
         settings.setActiveProfile(profileId)
     }
+
+    protected open fun createDatabase(context: Context): ShelfPlayerDatabase =
+        Room.inMemoryDatabaseBuilder(context, ShelfPlayerDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
 
     protected fun newRepository(outbox: SessionOutboxDao = database.sessionOutboxDao()): DefaultSessionSyncRepository {
         val logger = RedactingLogger(sink, DefaultRedactor(RedactionPolicy.Default))

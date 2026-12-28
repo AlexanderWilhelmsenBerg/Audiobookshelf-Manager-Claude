@@ -104,14 +104,35 @@ internal class ResumeFreshnessPlayer(
         mediaItems: List<MediaItem>,
         startIndex: Int,
         startPositionMs: Long,
-    ): ListenableFuture<*> {
-        if (!allowEffects()) return Futures.immediateVoidFuture()
-        return movement(PlaybackMovement.ReplaceCurrent) {
-            if (!invalidate(ResumeInvalidation.MediaChanged)) return@movement Futures.immediateFuture(false)
-            onPositionWrite(PlaybackPositionWrite.SessionQueue, startPositionMs)
-            super.handleSetMediaItems(mediaItems, startIndex, startPositionMs)
+    ): ListenableFuture<*> = replaceQueue(startPositionMs) {
+        super.handleSetMediaItems(mediaItems, startIndex, startPositionMs)
+    }
+
+    // A pending controller command can hold the forwarding player's cached state on the
+    // previous book. Only the service delegate can confirm a just-installed queue.
+    internal val installedItem: MediaItem? get() = delegate.currentMediaItem
+
+    internal fun installedPlayback(
+        chapters: List<com.example.shelfplayer.core.model.library.Chapter>,
+        positions: AudioOutputRouter.PositionAccess,
+    ): PlaybackUiState = delegate.playbackUiState(chapters, positions.effectivePosition(delegate))
+
+    /** No Binder round trip between accepting a local open and setting its single book window. */
+    internal fun installBook(queue: MediaItems.Queue, commit: () -> Unit) {
+        if (!delegate.isCommandAvailable(Player.COMMAND_SET_MEDIA_ITEM)) return
+        replaceQueue(queue.startPositionMs) {
+            commit()
+            delegate.setMediaItem(queue.item, queue.startPositionMs)
+            Futures.immediateVoidFuture()
         }
     }
+
+    private inline fun replaceQueue(startPositionMs: Long, install: () -> ListenableFuture<*>) =
+        movement(PlaybackMovement.ReplaceCurrent) {
+            if (!invalidate(ResumeInvalidation.MediaChanged)) return@movement Futures.immediateFuture(false)
+            onPositionWrite(PlaybackPositionWrite.SessionQueue, startPositionMs)
+            install()
+        }
 
     public override fun handleAddMediaItems(index: Int, mediaItems: List<MediaItem>): ListenableFuture<*> {
         if (!allowEffects()) return Futures.immediateVoidFuture()

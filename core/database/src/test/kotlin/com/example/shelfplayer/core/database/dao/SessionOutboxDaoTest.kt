@@ -250,6 +250,38 @@ class SessionOutboxDaoTest {
         assertNotNull(outbox.find("accepted"))
     }
 
+    @Test
+    fun `a handoff position preserves listening accounting and a same time rewind beats an older sample`() = runTest {
+        val open = row("current", state = SessionOutboxState.OPEN).copy(
+            attempts = 2,
+            lastErrorCode = "network",
+            wasProgressApplied = false,
+        )
+        outbox.upsert(open)
+        outbox.upsert(open.copy(sessionId = "other"))
+        assertEquals(1, outbox.checkpointPosition("current", PROFILE_ID, "book-1", 80_000, 3_000))
+        assertEquals(1, outbox.checkpointPosition("current", PROFILE_ID, "book-1", 30_000, 3_000))
+        assertEquals(0, outbox.checkpointPosition("current", PROFILE_ID, "book-1", 90_000, 2_999))
+        assertEquals(open.copy(positionMillis = 30_000, updatedAt = 3_000), outbox.find("current"))
+        assertEquals(open.copy(sessionId = "other"), outbox.find("other"))
+    }
+
+    @Test
+    fun `only a matching open handoff can receive a recovery position`() = runTest {
+        val open = row("current", state = SessionOutboxState.OPEN)
+        outbox.upsert(open)
+        assertEquals(0, outbox.checkpointPosition("current", OTHER_PROFILE_ID, "book-1", 35_000, 3_000))
+        assertEquals(0, outbox.checkpointPosition("current", PROFILE_ID, "book-2", 35_000, 3_000))
+        assertEquals(open, outbox.find("current"))
+
+        listOf(SessionOutboxState.SYNCED, SessionOutboxState.PREPARED, SessionOutboxState.PENDING).forEach { state ->
+            val ineligible = open.copy(state = state)
+            outbox.upsert(ineligible)
+            assertEquals(0, outbox.checkpointPosition("current", PROFILE_ID, "book-1", 35_000, 3_000))
+            assertEquals(ineligible, outbox.find("current"))
+        }
+    }
+
     private suspend fun seedProfiles() {
         database.profileDao().upsertServer(
             ServerEntity(

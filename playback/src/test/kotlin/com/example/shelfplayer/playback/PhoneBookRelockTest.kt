@@ -1,0 +1,407 @@
+package com.example.shelfplayer.playback
+
+import android.os.Looper
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
+import com.example.shelfplayer.core.model.AppResult
+import com.example.shelfplayer.core.model.LibraryItemId
+import com.example.shelfplayer.core.model.ProfileId
+import com.example.shelfplayer.core.model.library.PlayableTrack
+import com.example.shelfplayer.core.model.library.PlaybackSession
+import com.example.shelfplayer.core.model.playback.PlaybackSettings
+import com.example.shelfplayer.core.model.playback.PlaybackSpeed
+import com.example.shelfplayer.core.model.playback.SessionProgress
+import com.example.shelfplayer.core.model.playback.SyncOutcome
+import com.example.shelfplayer.core.model.playback.SyncTrigger
+import com.example.shelfplayer.domain.lock.ProfileActivationGuard
+import com.example.shelfplayer.domain.lock.ProfileLockGate
+import com.example.shelfplayer.domain.lock.ProfileLockGuard
+import com.example.shelfplayer.domain.repository.BookChangeClose
+import com.example.shelfplayer.domain.repository.LibraryRepository
+import com.example.shelfplayer.domain.repository.PlaybackHistoryRepository
+import com.example.shelfplayer.domain.repository.PlaybackOpenOwner
+import com.example.shelfplayer.domain.repository.PlaybackRepository
+import com.example.shelfplayer.domain.repository.PlaybackSettingsRepository
+import com.example.shelfplayer.domain.repository.ProfileRepository
+import com.example.shelfplayer.domain.usecase.ObserveHomeShelvesUseCase
+import com.example.shelfplayer.domain.usecase.OpenPlaybackSessionUseCase
+import com.example.shelfplayer.domain.usecase.RenewProfileSessionUseCase
+import com.example.shelfplayer.domain.usecase.RequireProfileReauthenticationUseCase
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+import java.time.Instant
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.seconds
+
+/** PLAY-001 / PLAY-005 / AUTH-002. A PIN relock does not change the active profile generation. */
+@OptIn(ExperimentalCoroutinesApi::class)
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+@LooperMode(LooperMode.Mode.PAUSED)
+class PhoneBookRelockTest {
+    @Test
+    fun `an unlocked start moves both the player and the next interval write to the new book`() = runTest {
+        Phone(this).use { phone ->
+            phone.attachOriginal()
+            assertIs<AppResult.Success<Unit>>(phone.selectReplacement())
+            phone.assertCurrent(REPLACEMENT)
+            assertEquals(listOf(ORIGINAL.id), phone.closed)
+            assertEquals(listOf(REPLACEMENT.id to true), phone.resolutions)
+        }
+    }
+
+    @Test
+    fun `a PIN relock during lookup keeps the original session open and syncing`() = runTest {
+        Phone(this, Relock.DuringLookup).use { phone ->
+            phone.assertRefusedReplacement()
+        }
+    }
+
+    @Test
+    fun `a PIN relock during the final profile read discards the prepared replacement`() = runTest {
+        Phone(this, Relock.AfterCheckpoint).use { phone ->
+            phone.assertRefusedReplacement()
+            assertEquals(listOf(REPLACEMENT.id to false), phone.resolutions)
+        }
+    }
+
+    @Test
+    fun `TV status sees the accepted transfer before the controller receives its next event`() = runTest {
+        Phone(this).use { phone ->
+            phone.attachOriginal()
+            phone.checkImmediateTransferStatus()
+        }
+    }
+
+    @Test
+    fun `a command for the previous book cannot stop its replacement before controller refresh`() = runTest {
+        Phone(this).use { phone ->
+            phone.attachOriginal()
+            phone.rejectStaleStop()
+        }
+    }
+
+    @Test
+    fun `a profile switch installs its requested book paused when the player is empty`() = runTest {
+        Phone(this).use { phone ->
+            phone.armEmptyPlayer()
+        }
+    }
+
+    @Test
+    fun `a paused startup arm cannot displace a book the controller has yet to observe`() = runTest {
+        Phone(this).use { phone ->
+            phone.attachOriginal()
+            phone.armBeforeRefresh()
+        }
+    }
+
+    private enum class Relock { DuringLookup, AfterCheckpoint }
+
+    private class Phone(private val scope: TestScope, private val relock: Relock? = null) : AutoCloseable {
+        private val service = Robolectric.buildService(PlaybackService::class.java).get()
+        private val fixture = PlaybackServiceCommandContinuityFixture(scope, service = service)
+        private val context = RuntimeEnvironment.getApplication()
+        private val gate = ProfileLockGate(service.clock)
+        private val live = LivePlaybackSession()
+        private val mediaSession: MediaLibrarySession
+        private val reached = CompletableDeferred<Unit>()
+        private val resume = CompletableDeferred<Unit>()
+        private var checkpointStored = false
+        private val sent = mutableListOf<Pair<String, Duration>>()
+        val closed = mutableListOf<String>()
+        val resolutions = mutableListOf<Pair<String, Boolean>>()
+
+        private suspend fun waitForRelock(point: Relock) {
+            if (point != relock || reached.isCompleted) return
+            reached.complete(Unit)
+            resume.await()
+        }
+
+        private val profiles = object : ProfileRepository by unusedPlaybackDependency<ProfileRepository>() {
+            override suspend fun activeProfileId(): ProfileId {
+                if (checkpointStored) waitForRelock(Relock.AfterCheckpoint)
+                return OWNER.profileId
+            }
+
+            override fun activeProfileGeneration() = OWNER.generation
+            override fun stableActiveProfileGeneration() = OWNER.generation
+        }
+        private val repository = object : PlaybackRepository by unusedPlaybackDependency<PlaybackRepository>() {
+            override suspend fun openSession(
+                owner: PlaybackOpenOwner,
+                bookId: LibraryItemId,
+            ): AppResult<PlaybackSession> {
+                assertEquals(OWNER, owner)
+                assertEquals(REPLACEMENT.bookId, bookId)
+                waitForRelock(Relock.DuringLookup)
+                return AppResult.Success(REPLACEMENT)
+            }
+        }
+        private val sessions = object : TestSessionSyncRepository() {
+            override suspend fun openSession(session: PlaybackSession, startedAt: Instant) =
+                AppResult.Success(session.id)
+
+            override suspend fun checkpointForChange(
+                sessionId: String,
+                progress: SessionProgress,
+                updatedAt: Instant,
+            ): AppResult<BookChangeClose> {
+                assertEquals(ORIGINAL.id, sessionId)
+                val checkpoint = super.checkpointForChange(sessionId, progress, updatedAt)
+                checkpointStored = true
+                return checkpoint
+            }
+
+            override suspend fun resolvePreparation(sessionId: String, installed: Boolean) {
+                resolutions += sessionId to installed
+            }
+
+            override suspend fun closeSession(
+                sessionId: String,
+                progress: SessionProgress,
+                updatedAt: Instant,
+                trigger: SyncTrigger,
+            ): AppResult<SyncOutcome> {
+                closed += sessionId
+                return AppResult.Success(SyncOutcome.Accepted)
+            }
+
+            override suspend fun syncOpenSession(
+                sessionId: String,
+                progress: SessionProgress,
+                updatedAt: Instant,
+                trigger: SyncTrigger,
+            ): AppResult<SyncOutcome> {
+                sent += sessionId to progress.position
+                return AppResult.Success(SyncOutcome.Accepted)
+            }
+        }
+        private val library = playbackDependencyProxy<LibraryRepository> { flowOf(null) }
+        private val unusedSettings = unusedPlaybackDependency<PlaybackSettingsRepository>()
+        private val settings = object : PlaybackSettingsRepository by unusedSettings {
+            override fun observeSettings() = flowOf(PlaybackSettings.Default)
+            override suspend fun speedFor(bookId: LibraryItemId) = PlaybackSpeed.Normal
+        }
+        private val history = playbackDependencyProxy<PlaybackHistoryRepository> { method ->
+            check(method.substringBefore('-') == "record")
+            Unit
+        }
+        private val opener = OpenPlaybackSessionUseCase(
+            profiles,
+            repository,
+            library,
+            RenewProfileSessionUseCase(unusedPlaybackDependency()),
+            RequireProfileReauthenticationUseCase(unusedPlaybackDependency()),
+        )
+        private val sync = SessionSyncCoordinator(
+            sessions,
+            service.resumeBaseline,
+            service.clock,
+            service.logger,
+            volumeEffects = service.volumeEffects,
+            applicationScope = scope.backgroundScope,
+            mainDispatcher = service.mainDispatcher,
+        )
+        private val changes = BookChanges(
+            service.sleepTimer,
+            sync,
+            AutoRewindController(settings, service.clock, history, service.logger, scope.backgroundScope),
+            service.resumeBaseline,
+            service.resumeFreshness,
+            ListeningHistoryRecorder(history),
+        )
+        private val controller = PlaybackController(
+            SessionConnector(context, service.logger, live),
+            live,
+            repository,
+            opener,
+            profiles,
+            changes,
+            settings,
+            history,
+            service.audioOutputs,
+            service.logger,
+            scope.backgroundScope,
+            service.mainDispatcher,
+        )
+
+        init {
+            // LibraryCallback captures the guard when it is constructed, just as it does in onCreate.
+            service.lock = ProfileLockGuard { !gate.isUnlocked(OWNER.profileId) }
+            service.auto = AutoLibrary(
+                context = context,
+                profiles = profiles,
+                library = library,
+                downloads = unusedPlaybackDependency(),
+                rememberedBooks = unusedPlaybackDependency(),
+                homeShelves = ObserveHomeShelvesUseCase(profiles, library, service.mainDispatcher),
+                activation = ProfileActivationGuard { true },
+                artwork = AutoArtwork.None,
+                preferences = AutoTestPreferences(),
+            )
+            service.coldResumeStartPosition = ColdResumeStartPosition(DisabledColdResumeDiagnostic())
+            service.sessionSync = sync
+            service.bookChanges = changes
+            service.playbackRepository = repository
+            service.openPlaybackSession = opener
+            service.playbackSettings = settings
+            service.history = history
+            service.resumeFreshness.attach(fixture.player)
+            mediaSession = MediaLibrarySession.Builder(context, fixture.forwarding, fixture.libraryCallback()).build()
+            service.setPlaybackField("session", mediaSession)
+            live.publish(mediaSession, service.controllerQueueResolution)
+        }
+
+        suspend fun attachOriginal() {
+            gate.grant(OWNER.profileId, Duration.ZERO)
+            val queue = MediaItems.queueFor(ORIGINAL, OWNER.generation)
+            fixture.player.setMediaItem(queue.item, queue.startPositionMs)
+            // Use Automatic here. The continuity fixture otherwise simulates an unavailable locked headset.
+            fixture.configureNoManualGuard()
+            sync.attach(fixture.player, fixture::commandGeneration) { it.bookPosition() }
+            sync.onSessionOpened(ORIGINAL)
+            scope.backgroundScope.launch { controller.observeExistingSessions() }
+            pumpUntil { controller.state.value.bookId == ORIGINAL.bookId }
+            assertCurrent(ORIGINAL)
+        }
+
+        suspend fun checkImmediateTransferStatus() {
+            val transfer = controller.system.receiveFromPhone(OWNER, REPLACEMENT.bookId, { true }) {
+                REPLACEMENT.startAt
+            }
+            assertIs<AppResult.Success<Unit>>(transfer)
+            val status = controller.system.existingPlayback()
+            assertEquals(REPLACEMENT.bookId, status.bookId)
+            assertEquals(REPLACEMENT.startAt, status.position)
+            assertTrue(status.playWhenReady)
+        }
+
+        suspend fun rejectStaleStop() {
+            assertIs<AppResult.Success<Unit>>(controller.play(REPLACEMENT.bookId))
+            val stopped = controller.system.controlExistingBook(OWNER, ORIGINAL.bookId, ExistingPlaybackAction.Stop) {
+                true
+            }
+            assertFalse(stopped)
+            assertEquals(REPLACEMENT.bookId.value, fixture.player.currentMediaItem?.mediaId)
+        }
+
+        suspend fun armEmptyPlayer() {
+            attachOriginal()
+            fixture.player.clearMediaItems()
+            pumpUntil { controller.state.value.bookId == null }
+            val result = controller.armForProfile(REPLACEMENT.bookId, OWNER.profileId, OWNER.generation)
+            assertIs<AppResult.Success<Unit>>(result)
+            pumpUntil { resolutions.isNotEmpty() || fixture.player.currentMediaItem != null }
+            assertEquals(REPLACEMENT.bookId.value, fixture.player.currentMediaItem?.mediaId)
+            assertEquals(REPLACEMENT.startAt, fixture.player.bookPosition())
+            assertFalse(fixture.player.playWhenReady)
+            assertEquals(0, fixture.rawPlayCalls)
+            assertEquals(listOf(REPLACEMENT.id to true), resolutions)
+        }
+
+        suspend fun armBeforeRefresh() {
+            fixture.player.clearMediaItems()
+            pumpUntil { controller.state.value.bookId == null }
+            val queue = MediaItems.queueFor(ORIGINAL, OWNER.generation)
+            fixture.player.setMediaItem(queue.item, queue.startPositionMs)
+            controller.arm(REPLACEMENT.bookId)
+            assertTrue(closed.isEmpty())
+            assertCurrent(ORIGINAL)
+        }
+
+        suspend fun selectReplacement(): AppResult<Unit> {
+            assertTrue(gate.isUnlocked(OWNER.profileId))
+            val result = scope.backgroundScope.async { controller.play(REPLACEMENT.bookId) }
+            scope.runCurrent()
+            if (relock != null) {
+                assertTrue(reached.isCompleted, "The phone request never reached $relock")
+                gate.onBackgrounded()
+                assertFalse(gate.isUnlocked(OWNER.profileId))
+                resume.complete(Unit)
+            }
+            pumpUntil { result.isCompleted }
+            return result.await()
+        }
+
+        suspend fun assertRefusedReplacement() {
+            attachOriginal()
+            assertIs<AppResult.Failure>(selectReplacement())
+            assertTrue(OWNER.isCurrent(profiles))
+            assertTrue(closed.isEmpty())
+            assertTrue(resolutions.none { it.second })
+            assertCurrent(ORIGINAL)
+        }
+
+        suspend fun assertCurrent(expected: PlaybackSession) {
+            // MediaController may report a masked queue while Media3 is still processing a command.
+            assertEquals(expected.bookId.value, fixture.player.currentMediaItem?.mediaId)
+            assertEquals(expected.startAt, fixture.player.bookPosition())
+            assertEquals(if (expected == REPLACEMENT) 1 else 0, fixture.rawPlayCalls, "Unexpected Play commands")
+            sent.clear()
+            assertTrue(sync.sync(SyncTrigger.Interval))
+            assertEquals(listOf(expected.id to expected.startAt), sent)
+        }
+
+        private fun pumpUntil(complete: () -> Boolean) {
+            val looper = shadowOf(Looper.getMainLooper())
+            repeat(MAX_PUMPS) {
+                scope.runCurrent()
+                looper.idle()
+                scope.runCurrent()
+                if (complete()) return
+                Thread.yield()
+            }
+            error("Media3 did not settle")
+        }
+
+        override fun close() {
+            controller.release()
+            live.clear(mediaSession.token)
+            sync.detach()
+            service.resumeFreshness.attach(null)
+            mediaSession.release()
+            fixture.close()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    private companion object {
+        const val MAX_PUMPS = 10_000
+        val OWNER = PlaybackOpenOwner(ProfileId("listener"), 0L)
+        val ORIGINAL = session("original", 12.seconds)
+        val REPLACEMENT = session("replacement", 30.seconds)
+
+        fun session(book: String, position: Duration) = PlaybackSession(
+            id = "session-$book",
+            profileId = OWNER.profileId,
+            bookId = LibraryItemId(book),
+            title = "Fixture",
+            author = null,
+            coverUrl = null,
+            startAt = position,
+            duration = 1.hours,
+            tracks = listOf(PlayableTrack(0, "file:///fixture", Duration.ZERO, 1.hours, "audio/mp4", false)),
+            chapters = emptyList(),
+        )
+    }
+}

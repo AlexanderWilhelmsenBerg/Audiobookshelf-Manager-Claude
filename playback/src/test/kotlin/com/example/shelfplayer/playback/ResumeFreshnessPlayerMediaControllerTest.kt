@@ -7,7 +7,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.test.core.app.ApplicationProvider
+import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.playback.SkipIntervals
+import com.example.shelfplayer.domain.repository.PlaybackOpenOwner
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.SettableFuture
 import org.junit.Test
@@ -19,8 +21,10 @@ import org.robolectric.annotation.LooperMode
 import java.util.concurrent.FutureTask
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.LockSupport
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /** The real session/controller boundary must not advertise guarded Play before the service commits it. */
@@ -69,6 +73,56 @@ class ResumeFreshnessPlayerMediaControllerTest {
             preparation.cancel(true)
             controller?.release()
             session.release()
+            delegate.release()
+        }
+    }
+
+    @Test
+    fun `a pending Play on the previous book cannot withhold Play from an accepted replacement`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val delegate = ExoPlayer.Builder(context).build()
+        val original = MediaItem.fromUri("file:///first")
+        val next = MediaItem.fromUri("file:///next")
+        val pending = SettableFuture.create<Boolean>()
+        try {
+            delegate.setMediaItem(original)
+            val requests = mutableListOf<MediaItem?>()
+            val player = ResumeFreshnessPlayer(
+                delegate = delegate,
+                preparePlay = {
+                    requests += delegate.currentMediaItem
+                    if (requests.size == 1) pending else Futures.immediateFuture(true)
+                },
+                consumeFreshStart = { false },
+                invalidate = { true },
+                onPlayWhenReadyRequest = { true },
+                skipIntervals = { SkipIntervals(30.seconds, 30.seconds) },
+                prepareCurrentOutput = { Futures.immediateVoidFuture() },
+                movementEffects = unprotectedMovementEffects(delegate),
+            )
+            player.play()
+            assertEquals(listOf<MediaItem?>(original), requests)
+            val owner = PlaybackOpenOwner(ProfileId("fixture"), 0L)
+            val policy = ControllerQueueResolution(
+                commandGeneration = { 0L },
+                profileGeneration = { owner.generation },
+                explicitSelectionSequence = { 0L },
+                serviceOwner = { delegate },
+                activeProfileId = { owner.profileId },
+                isProfileLocked = { false },
+                prepare = { _, _, _ -> error("already prepared") },
+                accept = { _, _, _ -> error("direct replacement") },
+            )
+            val install = DirectBookInstallation(player, MediaItems.Queue(next, 0L), owner, policy) { true }
+            var committed = false
+            install.install { committed = true }
+            assertTrue(committed)
+            assertEquals(next, delegate.currentMediaItem)
+            install.prepare(1f, play = true)
+            assertFalse(pending.isDone)
+            assertEquals(listOf<MediaItem?>(original, next), requests)
+        } finally {
+            pending.cancel(true)
             delegate.release()
         }
     }

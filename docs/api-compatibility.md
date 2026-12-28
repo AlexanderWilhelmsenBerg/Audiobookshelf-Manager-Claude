@@ -645,6 +645,11 @@ A live sync or close owns its listening interval while pending, so an overlappin
 `/api/session/local-all` upload must exclude that checkpoint. These changes use the existing
 contracts and add no server version claim.
 
+While a previous close is pending, the new book's open row can accept local position
+updates without sending a second live request. After interruption, the existing upload
+uses the position and time of the latest movement. The service also verifies the profile
+lock before accepting a direct installation. The Room schema and wire format are unchanged.
+
 Both answer **`200` with an empty `text/plain` body**. No JSON, no echo of the accepted position, no
 session state.
 

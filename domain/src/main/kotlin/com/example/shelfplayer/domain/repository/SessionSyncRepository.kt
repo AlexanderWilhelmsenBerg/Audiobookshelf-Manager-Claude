@@ -1,6 +1,7 @@
 package com.example.shelfplayer.domain.repository
 
 import com.example.shelfplayer.core.model.AppResult
+import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.library.PlaybackSession
 import com.example.shelfplayer.core.model.playback.SessionProgress
@@ -9,6 +10,7 @@ import com.example.shelfplayer.core.model.playback.SyncOutcome
 import com.example.shelfplayer.core.model.playback.SyncTrigger
 import kotlinx.coroutines.flow.Flow
 import java.time.Instant
+import kotlin.time.Duration
 
 /**
  * PRODUCT_SPEC PLAY-004 / PLAY-005 — getting a position back to the server, and never losing it on the way.
@@ -52,6 +54,19 @@ interface SessionSyncRepository {
 
     /** Publish only the named preparation, or discard it when a newer request won. Local I/O only. */
     suspend fun resolvePreparation(sessionId: String, installed: Boolean)
+
+    /**
+     * PLAY-004. Save the successor's observed position while the previous close still owns the
+     * network. The player supplies samples in order, including equal-time rewinds. A sample for
+     * a released, superseded or settled session is a no-op. This never consumes listening time.
+     */
+    suspend fun checkpointPosition(
+        sessionId: String,
+        profileId: ProfileId,
+        bookId: LibraryItemId,
+        position: Duration,
+        updatedAt: Instant,
+    ): AppResult<Unit>
 
     /**
      * Record the outgoing position before replacing the queue. The old session remains usable if
@@ -122,6 +137,9 @@ interface SessionSyncRepository {
 
 /** Send a previously persisted close once the replacement owns playback. */
 fun interface BookChangeClose {
+    /** Protect the successor from drains before publication until [release] after local writes. */
+    fun reserveSuccessor(sessionId: String) = Unit
+
     suspend fun send(): AppResult<SyncOutcome>
 
     /** Retire this reservation if its player can no longer send. The durable row remains queued. */

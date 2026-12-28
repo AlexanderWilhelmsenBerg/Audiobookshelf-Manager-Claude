@@ -96,7 +96,29 @@ Queue installation and the Room state change cannot be atomic across a process d
 A kill after acceptance but before publication can leave a private preparation. The next
 process must exclude that candidate from upload. A later cleanup retires preparations older
 than the retention cutoff established at repository creation. The server close runs outside
-the caller after publication, and later sync work waits for that close.
+the caller after publication. Later network sends wait for that close.
+
+While that close is pending, the installed book can already play, seek and pause. The
+service writes the latest observed cursor to the exact open row for that session, profile
+and book. One local writer retains the newest waiting position. A repeated paused sample
+keeps the time of the last movement, even if the previous write failed. An explicit rewind
+can move the cursor backwards. A batch upload skips the row until these writes finish or
+the process restarts. These position updates never consume a listening interval.
+
+### Accepting a book opened in this process
+
+For a direct book change the connected controller binds the request to the service's
+current session and forwarding player. The service checks its profile generation, PIN,
+selected output and player again after storage work. The forwarding player authorizes
+movement and invalidates the previous command before committing the session and setting
+its book in one player-thread operation. This keeps a refused replacement from changing
+the active sync session, timer or listening history. External media controllers continue
+to use the Media3 library callbacks.
+
+Media3 can still show the previous item until it publishes the next timeline. Initial
+Play, a paused startup request, TV status and commands for a named book check the actual
+installed item during that interval. A pending Play for the old book cannot block the
+new one's initial Play.
 
 ## Transferring or resuming interrupted playback
 

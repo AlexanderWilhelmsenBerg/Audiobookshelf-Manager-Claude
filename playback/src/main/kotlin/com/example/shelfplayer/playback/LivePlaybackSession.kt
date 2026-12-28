@@ -3,6 +3,8 @@ package com.example.shelfplayer.playback
 import androidx.media3.common.MediaItem
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionToken
+import com.example.shelfplayer.core.model.library.Chapter
+import com.example.shelfplayer.domain.repository.PlaybackOpenOwner
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +34,7 @@ class LivePlaybackSession @Inject constructor() {
     private val lock = Any()
     private val _token = MutableStateFlow<SessionToken?>(null)
     private var session: MediaSession? = null
+    private var resolution: ControllerQueueResolution? = null
 
     /**
      * Session availability, not playback state.
@@ -44,15 +47,46 @@ class LivePlaybackSession @Inject constructor() {
     /** TV control may stay reachable for an existing session without exposing Media3 tokens to the app. */
     val available: Flow<Boolean> = token.map { it != null }.distinctUntilChanged()
 
-    /** Only the owning service can provide the in-process TV pause target. */
-    internal fun publish(current: MediaSession) = publish(current.token, current)
+    /** Only the service can publish a queue policy and a live, in-process player. */
+    internal fun publish(current: MediaSession, policy: ControllerQueueResolution? = null) =
+        publish(current.token, current, policy)
 
-    fun publish(sessionToken: SessionToken) = publish(sessionToken, null)
+    fun publish(sessionToken: SessionToken) = publish(sessionToken, null, null)
 
-    private fun publish(sessionToken: SessionToken, current: MediaSession?) = synchronized(lock) {
-        session = current
-        _token.value = sessionToken
+    private fun publish(sessionToken: SessionToken, current: MediaSession?, policy: ControllerQueueResolution?) =
+        synchronized(lock) {
+            session = current
+            resolution = policy
+            _token.value = sessionToken
+        }
+
+    /** Bind the request to this service and decoder. A replacement cannot inherit it. */
+    internal fun installation(
+        token: SessionToken?,
+        owner: PlaybackOpenOwner,
+        queue: MediaItems.Queue,
+    ): DirectBookInstallation? = synchronized(lock) {
+        val current = session?.takeIf { _token.value == token } ?: return null
+        val player = current.player as? ResumeFreshnessPlayer ?: return null
+        val policy = resolution ?: return null
+        DirectBookInstallation(player, queue, owner, policy) {
+            currentToken() == token && current.player === player
+        }
     }
+
+    private fun playerFor(token: SessionToken?): ResumeFreshnessPlayer? = synchronized(lock) {
+        session?.takeIf { _token.value == token }?.player as? ResumeFreshnessPlayer
+    }
+
+    /** A TV may request status or send a command before the controller receives the new timeline. */
+    internal fun installedPlayback(
+        token: SessionToken,
+        chapters: List<Chapter>,
+        positions: AudioOutputRouter.PositionAccess,
+    ): PlaybackUiState? = playerFor(token)?.installedPlayback(chapters, positions)
+
+    internal fun matchesBook(token: SessionToken?, expected: MediaItem): Boolean =
+        sameBook(playerFor(token)?.installedItem, expected)
 
     /**
      * PLAY-002. On the player thread, route even an already-paused transfer through the normal
@@ -60,11 +94,10 @@ class LivePlaybackSession @Inject constructor() {
      */
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     internal fun pauseForTv(token: SessionToken, expected: MediaItem): Boolean {
-        val current = synchronized(lock) { session?.takeIf { _token.value == token } } ?: return false
-        val player = current.player as? ResumeFreshnessPlayer ?: return false
-        if (!sameBook(player.currentMediaItem, expected)) return false
+        val player = playerFor(token) ?: return false
+        if (!sameBook(player.installedItem, expected)) return false
         player.pause()
-        return current.player === player && currentToken() == token
+        return playerFor(token) === player
     }
 
     private fun sameBook(item: MediaItem?, expected: MediaItem) =
@@ -84,6 +117,7 @@ class LivePlaybackSession @Inject constructor() {
     fun clear(sessionToken: SessionToken) = synchronized(lock) {
         if (_token.value == sessionToken) {
             session = null
+            resolution = null
             _token.value = null
         }
     }
