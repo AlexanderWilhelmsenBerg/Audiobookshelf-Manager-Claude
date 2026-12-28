@@ -439,6 +439,8 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 **Acceptance criteria**
 - Playback runs in a `MediaLibraryService`.
 - Closing the activity does not stop playback.
+- Only the latest explicit phone book request may take over the player. If it fails, keep the
+  original book or stay idle. Superseded requests cannot report an error or expand the player.
 - Lock screen, notification, Bluetooth, wired headset, Android Auto, and system media controls can play, pause, seek, skip, and stop as supported.
 - Media notification shows cover, title, author, progress, play/pause, backward, and forward controls.
 - The service declares the media-playback foreground-service type and required permissions.
@@ -460,7 +462,8 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
   a fresh local playback QR, matching unlocked accounts and explicit TV consent to remember a phone.
   Store only Keystore-wrapped pairing material and allow each side to forget its peer. The TV checks
   its own grants and opens its own session before the phone pauses and sends a checkpoint. Never
-  automatically restart the sender if confirmation is lost.
+  automatically restart the sender if confirmation is lost. If the saved TV reports Idle or a
+  different book after the handoff, keep the phone book paused and ask the listener to check the TV.
 - **Listen on** stays reachable from the phone library after transfer. Prefer direct local control.
   Allow an encrypted relay only by explicit opt-in at pairing. Remote status, play, pause, stop,
   skip and handoff must target only the authorized TV profile, leaving Companion untouched.
@@ -496,6 +499,8 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
   verified headset transfers the media focus request to BookWave without pausing Companion. A listener
   Pause on either player leaves the other player and the focus request alone while the paired session is active.
   Both players yield to a call when Android reports call mode. Android chooses the call endpoint.
+  Verified projected playback on Automatic also enables independent controls and, with an eligible
+  headset, the green headset action. Leave Automatic selected.
 - The default **Lock headset while playing** setting protects a verified automatic headset output on supported
   Android versions. Connection alone cannot select a replacement. Turn the setting off to release that automatic
   protection. Explicit output choices, explicit locks and route-loss safety remain available.
@@ -659,12 +664,15 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - A finished threshold defaults to 95% and is configurable from 90–99%.
 - Marking finished is explicit when the duration or server data is unreliable.
 - Rewinding intentionally is preserved; conflict resolution never blindly chooses the maximum position.
+  An older journal write must not overwrite a later backwards seek.
 
 ### PLAY-005 Offline session synchronization
 
 **Acceptance criteria**
 - Every offline listening session has a UUIDv4 identifier.
 - Retrying a session sync is idempotent.
+- A prepared book rejected before acceptance cannot upload listening history. The still-loaded
+  book retains its synchronization owner when a replacement fails.
 - Synced outbox records are retained for seven days for diagnostics, then compacted.
 - If two devices update the same book, the event with the latest trustworthy server timestamp wins unless the local device has a newer unsynced event.
 - Clock-skew greater than five minutes is detected and shown in diagnostics.
@@ -791,7 +799,10 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - Recognized headset Play, Pause and toggles target BookWave while Companion plays through Android Auto.
   Verified dashboard controls target Companion. If a virtual toggle cannot be attributed, keep the car
   playing. **Play in headset** in the linked Companion settings starts BookWave through the same guarded
-  route, including when its player has no book loaded.
+  route, including when its player has no book loaded and the profile is unlocked.
+- After BookWave's PIN relocks, verified paired headset controls may pause and resume the
+  already loaded book for that same profile. The app stays locked. An empty player, idle
+  resume holder or different book cannot start under this exception.
 - Playback resumption metadata is published for Android system media controls.
 - When a Media3 playback service is recreated with no current item, BookWave may publish the active profile's
   last resumable book as an idle current item without opening a server playback session or starting audio.
