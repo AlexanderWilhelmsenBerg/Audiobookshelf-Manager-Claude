@@ -1745,14 +1745,8 @@ class PlaybackService : MediaLibraryService() {
      */
     private fun flushProgress() {
         val snapshot = positionSnapshot() ?: return
-        applicationScope.launch {
-            playbackRepository.recordPosition(
-                bookId = snapshot.bookId,
-                position = snapshot.position,
-                duration = snapshot.duration,
-                owner = snapshot.owner,
-            )
-        }
+        // Enter the journal in the same order as player callbacks, even during teardown.
+        applicationScope.launch(mainDispatcher) { recordPosition(snapshot) }
     }
 
     /**

@@ -29,6 +29,8 @@ import com.example.shelfplayer.domain.repository.PlaybackRepository
 import com.example.shelfplayer.domain.repository.ProfileRepository
 import com.example.shelfplayer.domain.repository.playbackProfileChanged
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -60,6 +62,10 @@ class DefaultPlaybackRepository @Inject constructor(
     private val logger: Logger,
     @param:Dispatcher(ShelfDispatcher.Io) private val ioDispatcher: CoroutineDispatcher,
 ) : PlaybackRepository {
+
+    // PLAY-004. Queue local writes before dispatching IO. A delayed tick must not finish after a
+    // newer seek. Session opens, remote sync and smart downloads never hold this mutex.
+    private val journalWrites = Mutex()
 
     /**
      * PRODUCT_SPEC PLAY-001 / DL-001 — a session, from the server where it can be had and from the device
@@ -187,11 +193,42 @@ class DefaultPlaybackRepository @Inject constructor(
         position: Duration,
         duration: Duration,
         owner: ProfileId?,
-    ): AppResult<Unit> = withContext(ioDispatcher) {
+    ): AppResult<Unit> {
+        val (profileId, stored) = journalWrites.withLock {
+            withContext(ioDispatcher) { persistPosition(bookId, position, duration, owner) }
+        } ?: return AppResult.Failure(AppError.Authentication())
+
+        withContext(ioDispatcher) {
+            // PRODUCT_SPEC DL-005 / 6.5 — the halfway mark, considered on the position that just moved past it.
+            // It is the journal rather than the player that knows both the old position and the new one, and the
+            // use case reads one boolean and returns when the feature is off, which is the usual case.
+            //
+            // Skipped for a write that belongs to an account the app has switched away from. `SmartDownloadUseCase`
+            // resolves the *active* profile to decide what to queue, so a late journal tick from the outgoing
+            // listener would otherwise start downloading the next book in a series onto the incoming listener's
+            // storage and cellular allowance — the outgoing account's listening spending the incoming one's data.
+            if (isStillActive(profileId)) {
+                downloads.smartDownload(
+                    bookId = bookId,
+                    previousPosition = stored?.positionMillis ?: 0,
+                    position = position.inWholeMilliseconds,
+                    duration = duration.inWholeMilliseconds.takeIf { it > 0 } ?: stored?.durationMillis ?: 0,
+                )
+            }
+        }
+        return AppResult.Success(Unit)
+    }
+
+    private suspend fun persistPosition(
+        bookId: LibraryItemId,
+        position: Duration,
+        duration: Duration,
+        owner: ProfileId?,
+    ): Pair<ProfileId, MediaProgressEntity?>? {
         val profileId = owner ?: profileRepository.activeProfileId()
-            ?: return@withContext AppResult.Failure(AppError.Authentication())
+            ?: return null
         val profile = profileDao.findProfile(profileId.value)
-            ?: return@withContext AppResult.Failure(AppError.Authentication())
+            ?: return null
         val bookKey = EntityKey.of(profile.serverId, bookId.value)
         val progressKey = EntityKey.scoped(profileId.value, bookKey)
         val stored = progressDao.findProgress(profileId.value, bookKey)
@@ -245,23 +282,7 @@ class DefaultPlaybackRepository @Inject constructor(
                 LogField.Millis("remaining", (duration - position).inWholeMilliseconds),
             )
         }
-        // PRODUCT_SPEC DL-005 / 6.5 — the halfway mark, considered on the position that just moved past it.
-        // It is the journal rather than the player that knows both the old position and the new one, and the
-        // use case reads one boolean and returns when the feature is off, which is the usual case.
-        //
-        // Skipped for a write that belongs to an account the app has switched away from. `SmartDownloadUseCase`
-        // resolves the *active* profile to decide what to queue, so a late journal tick from the outgoing
-        // listener would otherwise start downloading the next book in a series onto the incoming listener's
-        // storage and cellular allowance — the outgoing account's listening spending the incoming one's data.
-        if (isStillActive(profileId)) {
-            downloads.smartDownload(
-                bookId = bookId,
-                previousPosition = stored?.positionMillis ?: 0,
-                position = position.inWholeMilliseconds,
-                duration = duration.inWholeMilliseconds.takeIf { it > 0 } ?: stored?.durationMillis ?: 0,
-            )
-        }
-        AppResult.Success(Unit)
+        return profileId to stored
     }
 
     /**

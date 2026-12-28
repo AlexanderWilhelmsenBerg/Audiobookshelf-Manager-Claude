@@ -141,31 +141,31 @@ class DefaultPlaybackRepositoryTest {
     }
 
     private fun journalRepository(profileDao: ProfileDao) = DefaultPlaybackRepository(
-            profileRepository = profiles,
-            profileDao = profileDao,
-            progressDao = database.progressDao(),
-            libraryDao = database.libraryDao(),
-            gateway = serverProgress,
-            downloads = DownloadSupport(
-                sessions = OfflineSessionBuilder(
-                    libraryDao = database.libraryDao(),
-                    progressDao = database.progressDao(),
-                    downloads = object : DownloadRepository by NoDownloads {
-                        override fun observe(serverId: ServerId, itemId: LibraryItemId): Flow<OfflineBook?> =
-                            downloadManifest
-                    },
-                    locations = InternalDownloadLocations,
-                ),
-                // PRODUCT_SPEC DL-005 — recorded rather than performed. These cases are about the journal,
-                // and a trigger that fetched a book would make every one of them depend on a catalogue; but
-                // 6.5 needs to assert that a write for a departed account produces *no* trigger, and
-                // `SmartDownload.Disabled` cannot tell "not called" from "called and did nothing".
-                smartDownload = SmartDownload { bookId, _, _, _ -> smartDownloads += bookId },
+        profileRepository = profiles,
+        profileDao = profileDao,
+        progressDao = database.progressDao(),
+        libraryDao = database.libraryDao(),
+        gateway = serverProgress,
+        downloads = DownloadSupport(
+            sessions = OfflineSessionBuilder(
+                libraryDao = database.libraryDao(),
+                progressDao = database.progressDao(),
+                downloads = object : DownloadRepository by NoDownloads {
+                    override fun observe(serverId: ServerId, itemId: LibraryItemId): Flow<OfflineBook?> =
+                        downloadManifest
+                },
+                locations = InternalDownloadLocations,
             ),
-            clock = TestAppClock(),
-            logger = RedactingLogger(sink, DefaultRedactor(RedactionPolicy.Default)),
-            ioDispatcher = UnconfinedTestDispatcher(),
-        )
+            // PRODUCT_SPEC DL-005 — recorded rather than performed. These cases are about the journal,
+            // and a trigger that fetched a book would make every one of them depend on a catalogue; but
+            // 6.5 needs to assert that a write for a departed account produces *no* trigger, and
+            // `SmartDownload.Disabled` cannot tell "not called" from "called and did nothing".
+            smartDownload = SmartDownload { bookId, _, _, _ -> smartDownloads += bookId },
+        ),
+        clock = TestAppClock(),
+        logger = RedactingLogger(sink, DefaultRedactor(RedactionPolicy.Default)),
+        ioDispatcher = UnconfinedTestDispatcher(),
+    )
 
     /**
      * A profile row, and the server it belongs to.
@@ -972,33 +972,6 @@ class DefaultPlaybackRepositoryTest {
             "no progress row was written"
         }
 
-    /**
-     * PRODUCT_SPEC SYNC-002 — the fixture gateway, with `serverProgress` scripted and counted.
-     *
-     * Delegation rather than a hand-written stub: every other call goes to [FakeAudiobookshelfGateway], so
-     * this file's other twenty-odd cases are unaffected and cannot start passing for a new reason.
-     * [requests] exists because the defect being fixed was a cost, not a wrong answer — a version that
-     * returned the right outcome after four round trips would pass every assertion above it.
-     */
-    private class ScriptedProgressGateway(private val delegate: AudiobookshelfGateway) :
-        AudiobookshelfGateway by delegate,
-        PlaybackApi by delegate.playback {
-        var answer: AppResult<ServerProgress> = AppResult.Failure(AppError.Network(summary = "not scripted"))
-        var requests: Int = 0
-            private set
-        var openSessionOverride: (suspend (ProfileId, LibraryItemId) -> AppResult<PlaybackSession>)? = null
-
-        override val playback: PlaybackApi get() = this
-
-        override suspend fun openSession(profileId: ProfileId, bookId: LibraryItemId): AppResult<PlaybackSession> =
-            openSessionOverride?.invoke(profileId, bookId) ?: delegate.playback.openSession(profileId, bookId)
-
-        override suspend fun serverProgress(profileId: ProfileId, bookId: LibraryItemId): AppResult<ServerProgress> {
-            requests += 1
-            return answer
-        }
-    }
-
     /* The active profile, without a database of profiles behind it. */
     // ------------------------------------------- PRODUCT_SPEC 6.5, whose row a write lands on
 
@@ -1067,21 +1040,6 @@ class DefaultPlaybackRepositoryTest {
         assertEquals(listOf(BOOK), smartDownloads)
     }
 
-    private class StubProfileRepository(private var active: ProfileId?) : ProfileRepository {
-        override fun observeProfiles(): Flow<List<Profile>> = flowOf(emptyList())
-
-        override fun observeServers(): Flow<List<Server>> = flowOf(emptyList())
-
-        override fun observeActiveProfile(): Flow<Profile?> = flowOf(null)
-
-        override suspend fun activeProfileId(): ProfileId? = active
-
-        override suspend fun setActiveProfile(profileId: ProfileId): AppResult<Unit> {
-            active = profileId
-            return AppResult.Success(Unit)
-        }
-    }
-
     private companion object {
         const val SERVER = "fixture-server"
 
@@ -1107,5 +1065,47 @@ class DefaultPlaybackRepositoryTest {
 
         /** How long the web player listened for in the reported case, in milliseconds after our own write. */
         const val WEB_LISTENED_FOR = 300_000L
+    }
+}
+
+/**
+ * PRODUCT_SPEC SYNC-002 — the fixture gateway, with `serverProgress` scripted and counted.
+ *
+ * Delegation rather than a hand-written stub: every other call goes to [FakeAudiobookshelfGateway], so
+ * this file's other twenty-odd cases are unaffected and cannot start passing for a new reason.
+ * [requests] exists because the defect being fixed was a cost, not a wrong answer — a version that
+ * returned the right outcome after four round trips would pass every assertion above it.
+ */
+private class ScriptedProgressGateway(private val delegate: AudiobookshelfGateway) :
+    AudiobookshelfGateway by delegate,
+    PlaybackApi by delegate.playback {
+    var answer: AppResult<ServerProgress> = AppResult.Failure(AppError.Network(summary = "not scripted"))
+    var requests: Int = 0
+        private set
+    var openSessionOverride: (suspend (ProfileId, LibraryItemId) -> AppResult<PlaybackSession>)? = null
+
+    override val playback: PlaybackApi get() = this
+
+    override suspend fun openSession(profileId: ProfileId, bookId: LibraryItemId): AppResult<PlaybackSession> =
+        openSessionOverride?.invoke(profileId, bookId) ?: delegate.playback.openSession(profileId, bookId)
+
+    override suspend fun serverProgress(profileId: ProfileId, bookId: LibraryItemId): AppResult<ServerProgress> {
+        requests += 1
+        return answer
+    }
+}
+
+private class StubProfileRepository(private var active: ProfileId?) : ProfileRepository {
+    override fun observeProfiles(): Flow<List<Profile>> = flowOf(emptyList())
+
+    override fun observeServers(): Flow<List<Server>> = flowOf(emptyList())
+
+    override fun observeActiveProfile(): Flow<Profile?> = flowOf(null)
+
+    override suspend fun activeProfileId(): ProfileId? = active
+
+    override suspend fun setActiveProfile(profileId: ProfileId): AppResult<Unit> {
+        active = profileId
+        return AppResult.Success(Unit)
     }
 }
