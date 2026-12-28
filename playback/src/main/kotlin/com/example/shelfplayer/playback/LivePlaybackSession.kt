@@ -58,6 +58,7 @@ class LivePlaybackSession @Inject constructor() {
      * PLAY-002. On the player thread, route even an already-paused transfer through the normal
      * command path. Resolve the player now because decoder recovery can replace it in this session.
      */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     internal fun pauseForTv(token: SessionToken, expected: MediaItem): Boolean {
         val current = synchronized(lock) { session?.takeIf { _token.value == token } } ?: return false
         val player = current.player as? ResumeFreshnessPlayer ?: return false
