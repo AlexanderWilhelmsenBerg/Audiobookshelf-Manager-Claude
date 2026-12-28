@@ -91,6 +91,19 @@ Companion releases its focus request before BookWave requests focus and that in-
 request with BookWave. Repeat the start with no identifiable headset and verify that Companion keeps
 playing. Disconnect the headset during route verification and verify that BookWave stays silent.
 
+### Check Automatic and profile lock behavior
+
+1. Leave Companion on **Automatic** with headset button routing enabled. Connect the car without
+   playing a book. The main headset action should stay grey. Start a Companion book and verify
+   projected audio on the dashboard. With an eligible headset connected, the action turns green.
+   Use it to start the main book. Confirm both positions advance and Companion still says **Automatic**.
+2. Relock the main BookWave profile with its PIN while both books are playing. Use the physical
+   headset to pause and resume the same loaded main book. The app must stay locked and the
+   dashboard book must continue. Repeat with no playable main book loaded, including a resume
+   card. The key must leave the main player silent. Repeat after changing profiles.
+3. Stop the car book or end projection. Verify the green action clears. Repeat the start while
+   choosing Car or Automatic during a delayed headset request. The latest choice must survive.
+
 ### Test a call with both outputs playing
 
 With BookWave set to **Pause on this output** in the headset and Companion set to **Pause** in the car,

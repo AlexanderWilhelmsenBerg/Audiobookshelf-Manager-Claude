@@ -8,6 +8,7 @@ import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaSession
 import com.example.shelfplayer.core.model.playback.PlaybackSettings
 import com.example.shelfplayer.domain.lock.ProfileLockGuard
 import kotlinx.coroutines.CompletableDeferred
@@ -23,6 +24,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.AudioDeviceInfoBuilder
+import org.robolectric.util.ReflectionHelpers
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -164,6 +166,65 @@ class PairedPlaybackIntentTest {
             assertEquals("successor", fixture.player.currentMediaItem?.mediaId)
             assertEquals(0L, fixture.explicitSelectionSequence())
             assertEquals(0, fixture.rawPlayCalls)
+        }
+    }
+
+    @Test
+    fun `Automatic needs a live measured projection before it can redirect a headset key`() = runTest {
+        withPlayer(companion = true) { fixture, _ ->
+            fixture.service.audioOutputs.select(null)
+            runCurrent()
+            fixture.project()
+            fixture.startAudible()
+            val track = fixture.observeTrack(fixture.device)
+            assertFalse(fixture.dispatch(this, BLUETOOTH, KeyEvent.KEYCODE_MEDIA_PAUSE))
+            assertFalse(fixture.dispatch(this, "unknown", KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+            track.route = remoteSubmix()
+            fixture.reportedIsPlaying = false
+            assertFalse(fixture.dispatch(this, BLUETOOTH, KeyEvent.KEYCODE_MEDIA_PLAY))
+        }
+    }
+
+    @Test
+    fun `a call can resume the verified Automatic car lease while its track is paused`() = runTest {
+        withPlayer(companion = true) { fixture, identity ->
+            val service = fixture.service
+            service.audioOutputs.select(null)
+            runCurrent()
+            fixture.project()
+            fixture.startAudible()
+            val track = fixture.observeTrack(remoteSubmix())
+            val pairing = service.playbackCall("getPairedPlayback") as PairedPlayback
+            val peer = identity.peer()
+            val hints = Bundle().apply { putString(PairedPlayback.INSTALLATION, peer.installation) }
+            val controller = MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+                peer.packageName, 0, 0, 1, 1, false, hints, true,
+            )
+            pairing.authorizeCarLease(controller)
+            service.playbackCall("syncExplicitOutputIntent")
+            val resume = ReflectionHelpers.callInstanceMethod<() -> Boolean>(service, "pausePairedCarForCall")
+            assertFalse(fixture.player.playWhenReady)
+            fixture.reportedIsPlaying = false
+            track.route = null
+            assertTrue(resume())
+            pairing.retireCarLease(controller)
+            assertFalse(resume())
+        }
+    }
+
+    @Test
+    fun `a locked profile rejects a headset pause after the car stops during verification`() = runTest {
+        withPlayer(companion = false) { fixture, identity ->
+            fixture.loadBook()
+            fixture.startAudible()
+            fixture.observeTrack(fixture.device)
+            fixture.service.lock = ProfileLockGuard {
+                identity.carPlaying.value = false
+                true
+            }
+            assertTrue(fixture.dispatch(this, BLUETOOTH, KeyEvent.KEYCODE_MEDIA_PAUSE))
+            assertTrue(fixture.player.playWhenReady)
+            assertEquals(0L, fixture.explicitSelectionSequence())
         }
     }
 

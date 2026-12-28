@@ -50,7 +50,6 @@ import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.library.Bookmark
 import com.example.shelfplayer.core.model.playback.AudioOutput
 import com.example.shelfplayer.core.model.playback.AudioOutputPresentation
-import com.example.shelfplayer.core.model.playback.OutputDestination
 import com.example.shelfplayer.core.model.playback.OutputTransferStatus
 import com.example.shelfplayer.core.model.playback.PlaybackEvent
 import com.example.shelfplayer.core.model.playback.SkipIntervals
@@ -617,6 +616,7 @@ class PlaybackService : MediaLibraryService() {
         audioTrackRouteMonitor.onRouteChanged = {
             pauseLostCarOutput(projectionDeparted = false)
             audioOutputs.onActualTrackRouteChanged()
+            reportCarPlayback()
             headsetTakeBack.onEarlyTrackRouteChanged()
             autoCapture?.trackRoute(audioTrackRouteMonitor::currentRouteDiagnostic)
         }
@@ -1123,8 +1123,9 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    private fun pairedCarSelected(): Boolean =
-        carLifecycle.projectionOwnsCarLifecycle && audioOutputs.presentation.value.requested == OutputDestination.Car
+    // PD-011. Unselected and Automatic can both be projected. Neither alone proves car playback.
+    private fun projectionAllowsCar(): Boolean = carLifecycle.projectionOwnsCarLifecycle &&
+        audioOutputs.explicitSelection.value?.destination != OutputIntentOwner.Destination.Output
 
     private suspend fun yieldCarFocus(controller: MediaSession.ControllerInfo, authorized: () -> Boolean): Boolean {
         val current = player ?: return false
@@ -1142,7 +1143,7 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    private fun isAudibleOnProjectedCar(current: Player): Boolean = pairedCarSelected() &&
+    private fun isAudibleOnProjectedCar(current: Player): Boolean = projectionAllowsCar() &&
         routeObservationEffects.isAudible(current) &&
         audioTrackRouteMonitor.currentRouteObservation()?.path == AudioTrackPath.RemoteSubmix
 
@@ -1169,19 +1170,29 @@ class PlaybackService : MediaLibraryService() {
         return {
             val currentIntent =
                 authority == positionEffects.authority() && selection == currentExplicitSelectionSequence()
-            player === current && currentIntent && pairedCarSelected() && stillLinked()
+            // The verified lease predates this pause. A paused track cannot provide fresh route evidence.
+            player === current && currentIntent && projectionAllowsCar() && stillLinked()
         }
     }
 
     private fun pairedMediaKey(controller: MediaSession.ControllerInfo, event: KeyEvent?): Boolean {
-        val command = event?.let { pairedHeadsetKey(controller, it) } ?: return false
-        val pairing = pairedPlayback?.takeIf {
-            currentPlayerSettings.headsetButtonRouting && pairedProjectionAvailable()
-        } ?: return false
+        if (event == null || !currentPlayerSettings.headsetButtonRouting) return false
+        val command = pairedHeadsetKey(controller, event) ?: return consumeUnknownCarToggle(controller, event)
+        val pairing = pairedPlayback?.takeIf { pairedProjectionAvailable() } ?: return false
         val headset = audioOutputs.headsetTarget(acceptSelection = false)
-        if (headset == null && !pairing.carYielded && !companionPlaying()) return false
-        buttonRouting.clear()
+        val consume = headset != null || pairing.carYielded || companionPlaying()
+        if (consume) buttonRouting.clear()
         if (headset != null) dispatchPairedKey(pairing, event, headset, command)
+        return consume
+    }
+
+    /** ROUTE-001. Passing an unattributed toggle back to Media3 would pause the car book. */
+    private fun consumeUnknownCarToggle(controller: MediaSession.ControllerInfo, key: KeyEvent): Boolean {
+        if (!::pairedPlaybackIdentity.isInitialized || !pairedPlaybackIdentity.isCompanion) return false
+        val dashboard = controller.isPackageNameVerified && controller.packageName in CAR_PACKAGES
+        if (dashboard || !key.isVirtualToggle()) return false
+        if (pairedPlaybackIdentity.peer() == null || player?.let(::isAudibleOnProjectedCar) != true) return false
+        buttonRouting.clear()
         return true
     }
 
@@ -1189,23 +1200,29 @@ class PlaybackService : MediaLibraryService() {
         pairedPlaybackIdentity.companionPlaying?.value == true
 
     private fun pairedProjectionAvailable(): Boolean {
-        val projected = if (pairedPlaybackIdentity.isCompanion) pairedCarSelected() else companionPlaying()
+        val projected = when {
+            !pairedPlaybackIdentity.isCompanion -> companionPlaying()
+            audioOutputs.explicitSelection.value?.destination == OutputIntentOwner.Destination.Car ->
+                carLifecycle.projectionOwnsCarLifecycle
+            else -> player?.let(::isAudibleOnProjectedCar) == true
+        }
         return projected && pairedPlaybackIdentity.peer() != null
     }
 
     private fun dispatchPairedKey(pairing: PairedPlayback, key: KeyEvent, headset: String, command: HeadsetTransport) {
         if (key.action != KeyEvent.ACTION_DOWN || key.repeatCount != 0 || key.isCanceled) return
-        val generation = controllerCommandGeneration
+        val claim = deferredWork.capture() ?: return
+        val peer = pairedPlaybackIdentity.peer() ?: return
         val authorized = {
             val sameHeadset = audioOutputs.headsetTarget(acceptSelection = false) == headset
-            generation == controllerCommandGeneration && sameHeadset &&
+            deferredWork.isMutationCurrent(claim) && sameHeadset &&
                 currentPlayerSettings.headsetButtonRouting && pairedProjectionAvailable()
         }
         scope.launch {
             if (pairedPlaybackIdentity.isCompanion) {
                 pairing.sendHeadset(command, authorized)
             } else if (authorized()) {
-                playPairedHeadset(command, remote = true)
+                playPairedHeadset(command, remote = true) { pairedPlaybackIdentity.peer() == peer }
             }
         }
     }
@@ -1213,7 +1230,7 @@ class PlaybackService : MediaLibraryService() {
     private suspend fun playPairedHeadset(
         transport: HeadsetTransport,
         remote: Boolean,
-        peerAuthorized: () -> Boolean = { true },
+        peerAuthorized: () -> Boolean,
     ): Boolean {
         val request = headsetRequest(remote, peerAuthorized) ?: return false
         val (current, target) = request
@@ -1223,22 +1240,39 @@ class PlaybackService : MediaLibraryService() {
             pause -> pausePairedHeadset(target)
             !companionPlaying() -> false
             current.playWhenReady -> playingFocusOutput()?.endpointId == target
-            else -> joinPairedHeadset(request, remote, peerAuthorized)
+            else -> joinPairedHeadset(request, remote)
         }
     }
 
-    private data class HeadsetRequest(val player: ExoPlayer, val target: String, val profile: Long)
+    private data class HeadsetRequest(val player: ExoPlayer, val target: String, val authorized: () -> Boolean)
 
     private suspend fun headsetRequest(remote: Boolean, peerAuthorized: () -> Boolean): HeadsetRequest? {
-        val current = player ?: return null
         val target = audioOutputs.headsetTarget(acceptSelection = !remote) ?: return null
-        val profile = activeProfileGeneration()
-        val command = controllerCommandGeneration
-        val headsetControlAllowed = !remote || currentPlayerSettings.headsetButtonRouting
-        val allowed = headsetControlAllowed && peerAuthorized() && !lock.isActiveProfileLocked()
-        val unchanged =
-            player === current && profile == activeProfileGeneration() && command == controllerCommandGeneration
-        return HeadsetRequest(current, target, profile).takeIf { allowed && unchanged && peerAuthorized() }
+        val claim = deferredWork.capture()?.takeIf {
+            peerAuthorized() && (!remote || currentPlayerSettings.headsetButtonRouting)
+        } ?: return null
+        val bookAuthorized = headsetBookAuthorization(claim, remote) ?: return null
+        val authorized = {
+            val enabled = !remote || currentPlayerSettings.headsetButtonRouting
+            val sameHeadset = audioOutputs.headsetTarget(acceptSelection = !remote) == target
+            enabled && sameHeadset && peerAuthorized() && bookAuthorized()
+        }
+        // The claim includes the selection sequence, even if the listener picked the same output again.
+        return player?.takeIf { deferredWork.isMutationCurrent(claim) && authorized() }
+            ?.let { HeadsetRequest(it, target, authorized) }
+    }
+
+    /** PD-011. A verified headset key can control only the already loaded book behind the PIN. */
+    private suspend fun headsetBookAuthorization(claim: DeferredPlaybackWork.Claim, remote: Boolean): (() -> Boolean)? {
+        if (!lock.isActiveProfileLocked()) return { activeProfileGeneration() == claim.profile }
+        val owner = claim.item?.takeIf(MediaItems::isReadyToPlay)?.let(MediaItems::ownerOf) ?: return null
+        if (!remote || pairedPlaybackIdentity.isCompanion || !auto.isActiveProfile(owner)) return null
+        return {
+            val loaded = player?.currentMediaItem
+            val sameItem = loaded != null && loaded == claim.item && MediaItems.ownerOf(loaded) == owner
+            val sameQueue = player === claim.player && mediaItemGeneration == claim.itemVersion
+            sameItem && sameQueue && companionPlaying() && auto.stableActiveProfileGeneration() == claim.profile
+        }
     }
 
     private fun pausePairedHeadset(target: String): Boolean {
@@ -1247,26 +1281,23 @@ class PlaybackService : MediaLibraryService() {
         return PairedHeadsetPause.apply(controlled, HeadsetTransport.Pause.name, target, heard)
     }
 
-    private suspend fun joinPairedHeadset(
-        request: HeadsetRequest,
-        remote: Boolean,
-        peerAuthorized: () -> Boolean,
-    ): Boolean {
+    private suspend fun joinPairedHeadset(request: HeadsetRequest, remote: Boolean): Boolean {
         val pairing = pairedPlayback ?: return false
-        val (current, target, profile) = request
+        val (current, target) = request
         if (!selectPairedHeadset(current, target)) return false
         val command = controllerCommandGeneration
         val selection = currentExplicitSelectionSequence()
         val authorized = {
             val sameIntent = command == controllerCommandGeneration && selection == currentExplicitSelectionSequence()
-            val sameHeadset = audioOutputs.headsetTarget(acceptSelection = !remote) == target
-            val available = sameHeadset && profile == activeProfileGeneration()
-            val active = peerAuthorized() && governor.acceptingCommands && companionPlaying()
-            active && sameIntent && available
+            sameIntent && governor.acceptingCommands && companionPlaying() && request.authorized()
         }
         if (!installPairedResumeHolder(current, authorized)) return false
         val alreadyPaired = pairing.mainOwnsFocus
-        val acquired = pairing.acquireHeadsetLease(target, authorized)
+        // A holder may have just been installed. Pin that queue across the remote focus handshake.
+        val pending = deferredWork.capture()
+        val acquired = pending != null && pairing.acquireHeadsetLease(target) {
+            authorized() && deferredWork.isMutationCurrent(pending)
+        }
         if (acquired) {
             applyTransportFocus(current)
             authorizeManualFocusPlay(command)
@@ -2771,7 +2802,7 @@ class PlaybackService : MediaLibraryService() {
     private fun syncExplicitOutputIntent() {
         val selection = audioOutputs.explicitSelection.value ?: return
         pairedPlayback?.outputSelected(selection.outputId)
-        if (selection.destination != OutputIntentOwner.Destination.Car) endCarLease()
+        if (selection.destination == OutputIntentOwner.Destination.Output) endCarLease()
         val changed = routeOwnership.onExplicitSelection(
             selection = selection,
             outputs = audioOutputs.outputs.value,

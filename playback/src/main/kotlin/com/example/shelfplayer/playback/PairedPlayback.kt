@@ -38,6 +38,11 @@ internal fun pairedHeadsetKey(controller: MediaSession.ControllerInfo, key: KeyE
     }
 }
 
+internal fun KeyEvent.isVirtualToggle(): Boolean {
+    val toggle = keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || keyCode == KeyEvent.KEYCODE_HEADSETHOOK
+    return toggle && (deviceId <= 0 || device?.isVirtual == true)
+}
+
 private val pairedHeadsetDispatchers = setOf("com.android.bluetooth", "com.google.android.googlequicksearchbox")
 
 internal fun AudioOutputRouter.headsetTarget(acceptSelection: Boolean): String? {
