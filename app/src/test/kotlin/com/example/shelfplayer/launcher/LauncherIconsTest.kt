@@ -144,7 +144,9 @@ class LauncherIconsTest {
         )
         assertEquals(context.applicationInfo.icon, service.iconResource)
         listOf(service.iconResource, R.mipmap.ic_launcher, R.mipmap.ic_launcher_round).forEach { resource ->
-            val icon = assertIs<AdaptiveIconDrawable>(context.getDrawable(resource))
+            val icon = assertIs<AdaptiveIconDrawable>(
+                context.packageManager.getDrawable(context.packageName, resource, context.applicationInfo),
+            )
             listOf(icon.foreground, icon.monochrome).forEach { layer ->
                 if (BuildConfig.DEBUG) {
                     assertEquals(2, assertIs<LayerDrawable>(layer).numberOfLayers)
