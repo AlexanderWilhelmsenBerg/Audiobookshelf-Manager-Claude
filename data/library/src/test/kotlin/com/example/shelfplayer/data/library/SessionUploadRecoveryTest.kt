@@ -1,0 +1,143 @@
+package com.example.shelfplayer.data.library
+import androidx.room.Room
+import com.example.shelfplayer.core.database.entity.SessionOutboxState
+import com.example.shelfplayer.core.model.AppError
+import com.example.shelfplayer.core.model.AppResult
+import com.example.shelfplayer.core.model.library.PlaybackSession
+import com.example.shelfplayer.core.model.playback.OfflineSessionResult
+import com.example.shelfplayer.core.model.playback.ServerProgress
+import com.example.shelfplayer.core.model.playback.SessionProgress
+import com.example.shelfplayer.core.model.playback.SyncTrigger
+import com.example.shelfplayer.domain.repository.PlaybackOpenOwner
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.Instant
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+/** PLAY-004 / PLAY-005. Use the actual Room queue across interrupted sends and restarts. */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+internal class SessionUploadRecoveryTest : DelayedCloseFixture() {
+    @Test
+    fun `a new seek preserves deferred live listening`() = checkDeferredListening(0.seconds)
+
+    @Test
+    fun `another interval preserves deferred live listening`() = checkDeferredListening(7.seconds)
+
+    private fun checkDeferredListening(more: Duration) = runTest {
+        val switch = switchAndRewind(this)
+        val stamp = Instant.ofEpochMilli(assertNotNull(database.sessionOutboxDao().find(switch.id)).updatedAt)
+        release.complete(Unit)
+        switch.closing.join()
+        gateway.syncedProgress.clear()
+        val pause = SessionProgress(5.minutes, session.duration, 4.seconds)
+        assertIs<AppResult.Success<*>>(repository.syncOpenSession(switch.id, pause, stamp, SyncTrigger.Paused))
+        assertEquals(4000L, assertNotNull(database.sessionOutboxDao().find(switch.id)).timeListenedMillis)
+        assertTrue(gateway.syncedProgress.isEmpty())
+        gateway.reportedProgress = server
+        clock.advanceBy(more + 1.seconds)
+        val moved = pause.copy(position = 3.minutes, timeListened = more)
+        val result = repository.syncOpenSession(switch.id, moved, clock.now(), SyncTrigger.SeekCompleted)
+        assertIs<AppResult.Success<*>>(result)
+        applyUploadsOnServer()
+        assertIs<AppResult.Success<*>>(repository.drainOutbox(profileId))
+        val accepted = gateway.syncedProgress.map { it.timeListened } +
+            gateway.uploaded.flatten().filter { it.id == switch.id }.map { it.progress.timeListened }
+        assertEquals(4.seconds + more, accepted.fold(Duration.ZERO) { total, t -> total + t })
+    }
+
+    @Test
+    fun `a partial reply cannot reverse the rewind when old history retries`() = runTest {
+        queueHistory(50)
+        val prior = openId(remoteSessionId = null)
+        val earlier = SessionProgress(20.minutes, session.duration, 3.seconds)
+        val observed = clock.now().plusSeconds(1)
+        assertIs<AppResult.Success<*>>(repository.closeSession(prior, earlier, observed, SyncTrigger.BookChanged))
+        val rewind = queueRewind()
+        applyUploadsOnServer()
+        val accept = gateway.offlineResults
+        gateway.offlineResults = { rows ->
+            accept(rows.filterNot { it.id == prior }) + OfflineSessionResult(prior, false, false)
+        }
+        val owner = PlaybackOpenOwner(profileId, StubProfileRepository(profileId).activeProfileGeneration())
+        val opened = assertIs<AppResult.Success<PlaybackSession>>(playback().openSession(owner, book)).value
+        assertEquals(5.minutes, opened.startAt)
+        assertTrue(gateway.uploaded.last().any { it.id == rewind })
+        restart()
+        gateway.offlineResults = accept
+        assertIs<AppResult.Success<*>>(repository.drainOutbox(profileId))
+        assertEquals(true, database.sessionOutboxDao().find(prior)?.wasProgressApplied)
+        assertEquals(5.minutes, server.position)
+    }
+
+    @Test
+    fun `an untouched session after a failed upload cannot replace a pending rewind`() = runTest {
+        queueHistory(51)
+        val rewind = queueRewind()
+        gateway.offlineResponses += AppResult.Failure(AppError.Network())
+        applyUploadsOnServer()
+        val owner = PlaybackOpenOwner(profileId, StubProfileRepository(profileId).activeProfileGeneration())
+        val stale = assertIs<AppResult.Success<PlaybackSession>>(playback().openSession(owner, book)).value
+        assertEquals(10.minutes, stale.startAt)
+        clock.advanceBy(1.seconds)
+        val id = assertIs<AppResult.Success<String>>(repository.prepareSession(stale, clock.now())).value
+        repository.resolvePreparation(id, installed = true)
+        assertEquals(SessionOutboxState.PENDING, database.sessionOutboxDao().find(rewind)?.state)
+        restart()
+        assertEquals(5.minutes, storedProgress().positionMillis.milliseconds)
+        clock.advanceBy(1.seconds)
+        val reopened = assertIs<AppResult.Success<PlaybackSession>>(playback().openSession(owner, book)).value
+        repeat(2) { assertIs<AppResult.Success<*>>(repository.drainOutbox(profileId)) }
+        assertEquals(SessionOutboxState.SYNCED, database.sessionOutboxDao().find(rewind)?.state)
+        assertEquals(5.minutes to 5.minutes, reopened.startAt to server.position)
+    }
+
+    @Test
+    fun `an open waits for a live pause before asking for progress`() = runTest {
+        seedBook()
+        val id = assertIs<AppResult.Success<String>>(repository.openSession(session, clock.now())).value
+        clock.advanceBy(1.seconds)
+        val entered = CompletableDeferred<Unit>()
+        auth.onRenew = {
+            entered.complete(Unit)
+            release.await()
+        }
+        gateway.syncResponses += AppResult.Failure(AppError.Authentication())
+        gateway.onLiveWrite = { _, progress -> server = ServerProgress(progress.position, clock.now(), false) }
+        val pause = async {
+            val progress = SessionProgress(5.minutes, session.duration, 4.seconds)
+            repository.syncOpenSession(id, progress, clock.now(), SyncTrigger.Paused)
+        }
+        entered.await()
+        val owner = PlaybackOpenOwner(profileId, StubProfileRepository(profileId).activeProfileGeneration())
+        val opening = async { playback().openSession(owner, book) }
+        try {
+            withContext(Dispatchers.Default) {
+                withTimeoutOrNull(1000) { opening.join() }
+            }
+        } finally {
+            release.complete(Unit)
+        }
+        assertIs<AppResult.Success<*>>(pause.await())
+        val ready = assertIs<AppResult.Success<PlaybackSession>>(opening.await()).value
+        assertEquals(5.minutes, server.position)
+        assertEquals(server.position, ready.startAt)
+    }
+}
