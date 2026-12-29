@@ -59,6 +59,78 @@ import kotlin.time.Duration.Companion.seconds
 @LooperMode(LooperMode.Mode.PAUSED)
 class PhoneBookRelockTest {
     @Test
+    fun reviewImmediateSpeed() = runTest {
+        Phone(this).use { phone ->
+            phone.attachOriginal()
+            phone.changeSpeed(refresh = false)
+        }
+    }
+
+    @Test
+    fun reviewSettledSpeed() = runTest {
+        Phone(this).use { phone ->
+            phone.attachOriginal()
+            phone.changeSpeed(refresh = true)
+        }
+    }
+
+    @Test
+    fun reviewOpenPlayerAfterExplicitPause() = runTest {
+        Phone(this).use { phone ->
+            phone.attachOriginal()
+            phone.stopThenOpenPlayer(pauseFirst = true)
+        }
+    }
+
+    @Test
+    fun reviewSettledStopBeforeNewBook() = runTest {
+        Phone(this).use { phone ->
+            phone.attachOriginal()
+            phone.queuedStop(settled = true)
+        }
+    }
+
+    @Test
+    fun reviewReopenWhileClosePending() = runTest {
+        Phone(this).use { phone ->
+            phone.attachOriginal()
+            phone.repeatBookDuringClose()
+        }
+    }
+
+    @Test
+    fun reviewOpenPlayerAfterStop() = runTest {
+        Phone(this).use { phone ->
+            phone.attachOriginal()
+            phone.stopThenOpenPlayer()
+        }
+    }
+
+    @Test
+    fun reviewEarlierStopBeforeNewBook() = runTest {
+        Phone(this).use { phone ->
+            phone.attachOriginal()
+            phone.queuedStop()
+        }
+    }
+
+    @Test
+    fun reviewImmediateSkip() = runTest {
+        Phone(this, seekable = true).use { phone ->
+            phone.attachOriginal()
+            phone.immediateSkip(refresh = false)
+        }
+    }
+
+    @Test
+    fun reviewSettledSkip() = runTest {
+        Phone(this, seekable = true).use { phone ->
+            phone.attachOriginal()
+            phone.immediateSkip(refresh = true)
+        }
+    }
+
+    @Test
     fun `an unlocked start moves both the player and the next interval write to the new book`() = runTest {
         Phone(this).use { phone ->
             phone.attachOriginal()
@@ -117,15 +189,24 @@ class PhoneBookRelockTest {
 
     private enum class Relock { DuringLookup, AfterCheckpoint }
 
-    private class Phone(private val scope: TestScope, private val relock: Relock? = null) : AutoCloseable {
+    private class Phone(
+        private val scope: TestScope,
+        private val relock: Relock? = null,
+        seekable: Boolean = false,
+    ) : AutoCloseable {
         private val service = Robolectric.buildService(PlaybackService::class.java).get()
-        private val fixture = PlaybackServiceCommandContinuityFixture(scope, service = service)
+        private val fixture = PlaybackServiceCommandContinuityFixture(scope, service = service).apply {
+            seekableTestSource = seekable
+        }
         private val context = RuntimeEnvironment.getApplication()
         private val gate = ProfileLockGate(service.clock)
         private val live = LivePlaybackSession()
         private val mediaSession: MediaLibrarySession
         private val reached = CompletableDeferred<Unit>()
         private val resume = CompletableDeferred<Unit>()
+        private var holdFirstClose = false
+        private val releaseClose = CompletableDeferred<Unit>()
+        private var opens = 0
         private var checkpointStored = false
         private val sent = mutableListOf<Pair<String, Duration>>()
         val closed = mutableListOf<String>()
@@ -147,6 +228,13 @@ class PhoneBookRelockTest {
             override fun stableActiveProfileGeneration() = OWNER.generation
         }
         private val repository = object : PlaybackRepository by unusedPlaybackDependency<PlaybackRepository>() {
+            override suspend fun recordPosition(
+                bookId: LibraryItemId,
+                position: Duration,
+                duration: Duration,
+                owner: ProfileId?,
+            ) = AppResult.Success(Unit)
+
             override suspend fun openSession(
                 owner: PlaybackOpenOwner,
                 bookId: LibraryItemId,
@@ -154,7 +242,8 @@ class PhoneBookRelockTest {
                 assertEquals(OWNER, owner)
                 assertEquals(REPLACEMENT.bookId, bookId)
                 waitForRelock(Relock.DuringLookup)
-                return AppResult.Success(REPLACEMENT)
+                opens++
+                return AppResult.Success(if (opens == 1) REPLACEMENT else REPLACEMENT.copy(id = "reopened"))
             }
         }
         private val sessions = object : TestSessionSyncRepository() {
@@ -166,7 +255,7 @@ class PhoneBookRelockTest {
                 progress: SessionProgress,
                 updatedAt: Instant,
             ): AppResult<BookChangeClose> {
-                assertEquals(ORIGINAL.id, sessionId)
+                if (!holdFirstClose) assertEquals(ORIGINAL.id, sessionId)
                 val checkpoint = super.checkpointForChange(sessionId, progress, updatedAt)
                 checkpointStored = true
                 return checkpoint
@@ -183,6 +272,7 @@ class PhoneBookRelockTest {
                 trigger: SyncTrigger,
             ): AppResult<SyncOutcome> {
                 closed += sessionId
+                if (holdFirstClose && sessionId == ORIGINAL.id) releaseClose.await()
                 return AppResult.Success(SyncOutcome.Accepted)
             }
 
@@ -197,10 +287,15 @@ class PhoneBookRelockTest {
             }
         }
         private val library = playbackDependencyProxy<LibraryRepository> { flowOf(null) }
+        private var savedSpeedBook: LibraryItemId? = null
         private val unusedSettings = unusedPlaybackDependency<PlaybackSettingsRepository>()
         private val settings = object : PlaybackSettingsRepository by unusedSettings {
             override fun observeSettings() = flowOf(PlaybackSettings.Default)
             override suspend fun speedFor(bookId: LibraryItemId) = PlaybackSpeed.Normal
+            override suspend fun setSpeedFor(bookId: LibraryItemId, speed: PlaybackSpeed?): AppResult<Unit> {
+                savedSpeedBook = bookId
+                return AppResult.Success(Unit)
+            }
         }
         private val history = playbackDependencyProxy<PlaybackHistoryRepository> { method ->
             check(method.substringBefore('-') == "record")
@@ -294,6 +389,95 @@ class PhoneBookRelockTest {
             assertEquals(REPLACEMENT.bookId, status.bookId)
             assertEquals(REPLACEMENT.startAt, status.position)
             assertTrue(status.playWhenReady)
+        }
+
+        suspend fun changeSpeed(refresh: Boolean) {
+            assertIs<AppResult.Success<Unit>>(controller.play(REPLACEMENT.bookId))
+            if (refresh) pumpUntil { controller.state.value.bookId == REPLACEMENT.bookId }
+            controller.setSpeed(PlaybackSpeed.of(1.5f))
+            pumpUntil { fixture.player.playbackParameters.speed == 1.5f }
+            assertEquals(REPLACEMENT.bookId.value, fixture.player.currentMediaItem?.mediaId)
+            assertEquals(REPLACEMENT.bookId, savedSpeedBook)
+        }
+
+        suspend fun immediateSkip(refresh: Boolean) {
+            assertIs<AppResult.Success<Unit>>(controller.play(REPLACEMENT.bookId))
+            if (refresh) pumpUntil { controller.state.value.bookId == REPLACEMENT.bookId }
+            assertEquals(REPLACEMENT.bookId.value, fixture.player.currentMediaItem?.mediaId)
+            assertEquals(30.seconds, fixture.player.bookPosition())
+            val media = controller.playbackField<androidx.media3.session.MediaController>("controller")
+            assertTrue(media.isCommandAvailable(androidx.media3.common.Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM))
+            val before = controller.state.value.position
+            val generation = fixture.commandGeneration()
+            controller.skipBy(10.seconds)
+            pumpUntil { fixture.commandGeneration() != generation }
+            assertEquals(REPLACEMENT.bookId.value, fixture.player.currentMediaItem?.mediaId)
+            assertEquals(40.seconds, fixture.player.bookPosition(), "controller started at $before")
+        }
+
+        suspend fun stopThenOpenPlayer(pauseFirst: Boolean = false) {
+            service.metrics = PlaybackMetricsRecorder(service.clock)
+            fixture.installServiceContinuityCallbacks()
+            fixture.player.playWhenReady = true
+            pumpUntil { controller.state.value.playWhenReady }
+            if (pauseFirst) {
+                fixture.player.pause()
+                pumpUntil { !controller.state.value.playWhenReady }
+            }
+            controller.stop()
+            pumpUntil { controller.state.value.bookId == null && fixture.player.currentMediaItem == null }
+            assertEquals(null, controller.system.existingPlayback().bookId)
+            val prepares = fixture.rawPrepareCalls
+            val result = controller.system.open(REPLACEMENT.bookId, OWNER, startPlaying = false) { true }
+            assertIs<AppResult.Success<Unit>>(result)
+            pumpUntil { controller.state.value.bookId == REPLACEMENT.bookId }
+            assertEquals(REPLACEMENT.bookId.value, fixture.player.currentMediaItem?.mediaId)
+            assertTrue(fixture.rawPrepareCalls > prepares)
+            assertFalse(fixture.player.playWhenReady, "Open Player prepared a book with Play still requested")
+        }
+
+        suspend fun queuedStop(settled: Boolean = false) {
+            val stopped = controller.system.controlExistingBook(OWNER, ORIGINAL.bookId, ExistingPlaybackAction.Stop) {
+                true
+            }
+            assertTrue(stopped)
+            if (settled) pumpUntil { controller.state.value.bookId == null && fixture.player.currentMediaItem == null }
+            // The TV UI opens the next book through SystemAccess. Authorization succeeds in this fixture.
+            val result = controller.system.open(REPLACEMENT.bookId, OWNER, startPlaying = true) { true }
+            assertIs<AppResult.Success<Unit>>(result)
+            assertEquals(REPLACEMENT.bookId.value, fixture.player.currentMediaItem?.mediaId)
+            val generation = fixture.commandGeneration()
+            if (settled) {
+                pumpUntil { controller.state.value.bookId == REPLACEMENT.bookId }
+            } else {
+                pumpUntil { fixture.commandGeneration() != generation }
+            }
+            repeat(20) {
+                scope.runCurrent()
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+            assertEquals(REPLACEMENT.bookId.value, fixture.player.currentMediaItem?.mediaId)
+        }
+
+        suspend fun repeatBookDuringClose() {
+            holdFirstClose = true
+            assertIs<AppResult.Success<Unit>>(selectReplacement())
+            pumpUntil { closed.contains(ORIGINAL.id) && controller.state.value.bookId == REPLACEMENT.bookId }
+            fixture.player.pause()
+            fixture.player.seekTo(15_000L)
+            pumpUntil { controller.state.value.position == 15.seconds }
+            val pause = scope.backgroundScope.async { sync.sync(SyncTrigger.Paused) }
+            scope.runCurrent()
+            val reopen = scope.backgroundScope.async { controller.play(REPLACEMENT.bookId) }
+            scope.runCurrent()
+            assertEquals(2, opens)
+            assertFalse(reopen.isCompleted)
+            releaseClose.complete(Unit)
+            pumpUntil { pause.isCompleted && reopen.isCompleted }
+            assertTrue(pause.await())
+            assertTrue(sent.contains(REPLACEMENT.id to 15.seconds))
+            assertIs<AppResult.Success<Unit>>(reopen.await())
+            assertEquals(15.seconds, fixture.player.bookPosition())
         }
 
         suspend fun rejectStaleStop() {

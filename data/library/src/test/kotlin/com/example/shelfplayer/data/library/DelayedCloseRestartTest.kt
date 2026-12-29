@@ -119,13 +119,46 @@ internal class DelayedCloseRestartTest : SessionSyncRepositoryFixture() {
         assertTrue(storedProgress().hasUnsyncedChanges)
     }
 
+    @Test
+    fun reviewDelayedOfflinePause() = delayedPause(useEventTime = false)
+
+    @Test
+    fun reviewOfflinePauseWithObservationTime() = delayedPause(useEventTime = true)
+
+    private fun delayedPause(useEventTime: Boolean) = runTest {
+        val switch = switchAndRewind(this, offline = true)
+        val observed = clock.now()
+        clock.advanceBy(10.seconds)
+        server = ServerProgress(4.minutes, clock.now(), isFinished = false)
+        clock.advanceBy(10.seconds)
+        release.complete(Unit)
+        switch.closing.join()
+        val pause = SessionProgress(5.minutes, session.duration, 4.seconds)
+        val stamp = if (useEventTime) observed else clock.now()
+        assertIs<AppResult.Success<*>>(repository.syncOpenSession(switch.id, pause, stamp, SyncTrigger.Paused))
+        assertRestartAt(4.minutes)
+    }
+
+    @Test
+    fun reviewReopenReservedSession() = runTest {
+        val switch = switchAndRewind(this)
+        try {
+            val owner = PlaybackOpenOwner(profileId, StubProfileRepository(profileId).activeProfileGeneration())
+            val reopened = assertIs<AppResult.Success<PlaybackSession>>(playback().openSession(owner, book)).value
+            assertEquals(5.minutes, reopened.startAt)
+        } finally {
+            switch.closing.cancelAndJoin()
+        }
+    }
+
     private data class Switch(val id: String, val closing: Job)
 
-    private suspend fun switchAndRewind(scope: TestScope): Switch {
+    private suspend fun switchAndRewind(scope: TestScope, offline: Boolean = false): Switch {
         seedBook()
         val previous = session.copy(id = "previous", bookId = LibraryItemId("previous"))
         val old = assertIs<AppResult.Success<String>>(repository.openSession(previous, clock.now())).value
-        val id = assertIs<AppResult.Success<String>>(repository.prepareSession(session, clock.now())).value
+        val next = if (offline) session.copy(id = "") else session
+        val id = assertIs<AppResult.Success<String>>(repository.prepareSession(next, clock.now())).value
         val close = assertIs<AppResult.Success<BookChangeClose>>(
             repository.checkpointForChange(old, SessionProgress(1.minutes, 6.hours, 1.seconds), clock.now()),
         ).value

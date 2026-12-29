@@ -128,6 +128,48 @@ class SessionSyncCoordinatorTest {
     }
 
     @Test
+    fun reviewPlaybackUntilSuccessfulSwitch() = runTest {
+        val current = LibraryItemId("current")
+        val records = RecordingSessionSyncRepository()
+        val reached = CompletableDeferred<SessionProgress>()
+        val store = CompletableDeferred<Unit>()
+        var committed = Duration.ZERO
+        val repository = object : SessionSyncRepository by records {
+            override suspend fun checkpointForChange(
+                sessionId: String,
+                progress: SessionProgress,
+                updatedAt: Instant,
+            ): AppResult<BookChangeClose> {
+                reached.complete(progress)
+                store.await()
+                committed += progress.timeListened
+                return records.checkpointForChange(sessionId, progress, updatedAt)
+            }
+        }
+        val clock = TestAppClock()
+        val coordinator = coordinator(repository, clock, PlaybackVolumeEffects(clock))
+        var position = 42.minutes
+        coordinator.attach(playerFor(current)) { position }
+        assertTrue(coordinator.acceptSession(session(current).copy(id = ""), { true }) {})
+        coordinator.onPlayingChanged(true)
+        clock.advanceBy(12.seconds)
+        val opening = async {
+            coordinator.acceptSession(session(LibraryItemId("next")), { true }) {
+                coordinator.attach(playerFor(LibraryItemId("next"))) { 10.minutes }
+            }
+        }
+        assertEquals(12.seconds, reached.await().timeListened)
+        position += 3.seconds
+        clock.advanceBy(3.seconds)
+        store.complete(Unit)
+        assertTrue(opening.await())
+        runCurrent()
+        coordinator.detach()
+        assertEquals(1, records.closeCalls)
+        assertEquals(15.seconds, committed, "position recorded at " + records.lastClosedProgress?.position)
+    }
+
+    @Test
     fun `cancellation during an offline checkpoint records the interval exactly once`() = runTest {
         val current = LibraryItemId("current")
         val records = RecordingSessionSyncRepository()

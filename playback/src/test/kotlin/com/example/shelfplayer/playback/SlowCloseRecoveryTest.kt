@@ -41,6 +41,18 @@ import kotlin.time.Duration.Companion.seconds
 @Config(sdk = [34])
 class SlowCloseRecoveryTest {
     @Test
+    fun reviewPauseTimestamp() = runTest {
+        exercise(this, Store(offline = true)) { store, fixture ->
+            val rewindAt = store.savedAt.last()
+            fixture.advanceElapsedClock(20.seconds)
+            store.release.complete(Unit)
+            runCurrent()
+            store.assertPauseSent()
+            assertEquals(rewindAt, store.sentAt.last())
+        }
+    }
+
+    @Test
     fun `the rewind is journaled and recoverable before an interrupted close returns`() = runTest {
         exercise(this, Store()) { store, _ ->
             assertEquals(5.minutes, store.published["b"])
@@ -181,7 +193,7 @@ class SlowCloseRecoveryTest {
             service.metrics = PlaybackMetricsRecorder(service.clock)
             service.playbackRepository = store.journal
             val old = session("a", 42.minutes)
-            val next = session("b", 10.minutes)
+            val next = session("b", 10.minutes).let { if (store.offline) it.copy(id = "") else it }
             player.setMediaItem(MediaItems.queueFor(old).item, old.startAt.inWholeMilliseconds)
             fixture.configureNoManualGuard()
             sync.attach(player, { fixture.commandGeneration() }) { it.bookPosition() }
@@ -232,8 +244,11 @@ class SlowCloseRecoveryTest {
         assertEquals(5.minutes, store.journalPositions.last())
     }
 
-    private class Store(private val holdFirstWrite: Boolean = false, var failWrites: Boolean = false) :
-        TestSessionSyncRepository() {
+    private class Store(
+        private val holdFirstWrite: Boolean = false,
+        var failWrites: Boolean = false,
+        val offline: Boolean = false,
+    ) : TestSessionSyncRepository() {
         val release = CompletableDeferred<Unit>()
         val releaseWrite = CompletableDeferred<Unit>()
         val checkpoints = mutableListOf<Duration>()
@@ -244,6 +259,7 @@ class SlowCloseRecoveryTest {
         var listened = Duration.ZERO
         val published = mutableMapOf<String, Duration>()
         val journalPositions = mutableListOf<Duration>()
+        val sentAt = mutableListOf<Instant>()
         val sends = mutableListOf<SyncTrigger>()
         private val prepared = mutableMapOf<String, Duration>()
         var closing = false
@@ -331,6 +347,7 @@ class SlowCloseRecoveryTest {
             assertFalse(reserved || closing)
             published[sessionId] = progress.position
             sends += trigger
+            sentAt += updatedAt
             listened += progress.timeListened
             return AppResult.Success(SyncOutcome.Accepted)
         }

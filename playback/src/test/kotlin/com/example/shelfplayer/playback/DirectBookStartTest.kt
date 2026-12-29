@@ -56,6 +56,50 @@ import kotlin.time.Duration.Companion.seconds
 @LooperMode(LooperMode.Mode.PAUSED)
 class DirectBookStartTest {
     @Test
+    fun reviewStartupAlone() = runTest {
+        Starts(this).use { s ->
+            s.bindEmptyService()
+            backgroundScope.launch { s.controller.system.resumeOnOpen(FIRST) }
+            runCurrent()
+            s.finish(FIRST)
+            s.flushSessionCommands()
+            assertEquals(FIRST, s.controller.state.value.bookId)
+        }
+    }
+
+    @Test
+    fun reviewStartupAfterManual() = runTest {
+        Starts(this).use { s ->
+            s.bindEmptyService()
+            backgroundScope.launch { s.controller.system.resumeOnOpen(FIRST) }
+            runCurrent()
+            assertEquals(listOf(FIRST), s.opened)
+            s.tap(SECOND)
+            s.finish(SECOND)
+            s.flushSessionCommands()
+            assertEquals(SECOND, s.controller.state.value.bookId)
+            s.finish(FIRST)
+            s.flushSessionCommands()
+            assertEquals(SECOND, s.controller.state.value.bookId)
+        }
+    }
+
+    @Test
+    fun reviewStartupBeforeManualCompletion() = runTest {
+        Starts(this).use { s ->
+            s.bindEmptyService()
+            backgroundScope.launch { s.controller.system.resumeOnOpen(FIRST) }
+            runCurrent()
+            s.tap(SECOND)
+            s.finish(FIRST)
+            s.flushSessionCommands()
+            s.finish(SECOND)
+            s.flushSessionCommands()
+            assertEquals(SECOND, s.controller.state.value.bookId)
+        }
+    }
+
+    @Test
     fun `a phone start can complete before TV confirmation`() = startWhileAwaitingTv(acknowledge = false)
 
     @Test
@@ -448,6 +492,15 @@ class DirectBookStartTest {
             fixture.player.setMediaItem(queue.item, 12_000L)
             sync.attach(fixture.player, fixture::commandGeneration) { it.bookPosition() }
             attach()
+        }
+
+        fun bindEmptyService() {
+            bindService()
+            fixture.player.clearMediaItems()
+            var attempts = MAX_PUMPS
+            while (controller.state.value.bookId != null && attempts-- > 0) flushSessionCommands()
+            assertNull(controller.state.value.bookId)
+            assertNull(fixture.player.currentMediaItem)
         }
 
         fun issueServiceCommand(command: ResumeFreshnessPlayer.() -> Unit) {
