@@ -797,92 +797,8 @@ class SessionSyncCoordinatorTest {
         assertEquals(null, remembered.valueFor(profile), "retired-player cleanup cannot claim a successor book")
     }
 
-    private fun kotlinx.coroutines.test.TestScope.coordinator(
-        repository: SessionSyncRepository,
-    ): SessionSyncCoordinator {
-        val clock = TestAppClock()
-        return coordinator(repository, clock, volumeEffectsForTest(UnconfinedTestDispatcher(testScheduler), clock))
-    }
-
-    private fun kotlinx.coroutines.test.TestScope.coordinator(
-        repository: SessionSyncRepository,
-        clock: AppClock,
-        volumeEffects: PlaybackVolumeEffects,
-        rememberedBookRecorder: RememberedBookRecorder = RememberedBookRecorder.None,
-    ): SessionSyncCoordinator {
-        val dispatcher = UnconfinedTestDispatcher(testScheduler)
-        return SessionSyncCoordinator(
-            repository = repository,
-            baseline = ResumeBaseline(),
-            clock = clock,
-            logger = NO_OP_LOGGER,
-            rememberedBookRecorder = rememberedBookRecorder,
-            volumeEffects = volumeEffects,
-            applicationScope = backgroundScope,
-            mainDispatcher = dispatcher,
-        )
-    }
-
-    private fun session(bookId: LibraryItemId) = PlaybackSession(
-        id = "remote-${bookId.value}",
-        profileId = ProfileId("profile-a"),
-        bookId = bookId,
-        title = "Test book",
-        author = "Test author",
-        coverUrl = null,
-        startAt = 10.seconds,
-        duration = 60.minutes,
-        tracks = emptyList(),
-        chapters = emptyList(),
-    )
-
-    private fun playerFor(
-        bookId: LibraryItemId,
-        position: Duration = 10.seconds,
-        resumePlaceholder: Boolean = false,
-        owner: String = "profile-a",
-        playing: () -> Boolean = { false },
-    ): Player {
-        val extras = Bundle().apply {
-            putString(MediaItems.KEY_OWNER_PROFILE_ID, owner)
-            putBoolean(MediaItems.KEY_RESUME_PLACEHOLDER, resumePlaceholder)
-        }
-        val item = MediaItem.Builder()
-            .setMediaId(bookId.value)
-            .setMediaMetadata(MediaMetadata.Builder().setExtras(extras).build())
-            .build()
-        return Proxy.newProxyInstance(
-            Player::class.java.classLoader,
-            arrayOf(Player::class.java),
-        ) { _, method, _ ->
-            when (method.name) {
-                "getCurrentMediaItem" -> item
-                "getCurrentPosition" -> position.inWholeMilliseconds
-                "getDuration" -> 60.minutes.inWholeMilliseconds
-                "isPlaying" -> playing()
-                else -> defaultValue(method.returnType)
-            }
-        } as Player
-    }
-
-    private fun defaultValue(type: Class<*>): Any? = when (type) {
-        java.lang.Boolean.TYPE -> false
-        java.lang.Byte.TYPE -> 0.toByte()
-        java.lang.Short.TYPE -> 0.toShort()
-        java.lang.Integer.TYPE -> 0
-        java.lang.Long.TYPE -> 0L
-        java.lang.Float.TYPE -> 0f
-        java.lang.Double.TYPE -> 0.0
-        java.lang.Character.TYPE -> '\u0000'
-        else -> null
-    }
-
     private companion object {
         val INTERVAL_BOOK = LibraryItemId("interval")
-
-        val NO_OP_LOGGER = object : Logger {
-            override fun log(event: LogEvent) = Unit
-        }
     }
 }
 
@@ -1030,4 +946,90 @@ private class RecordingSessionSyncRepository : TestSessionSyncRepository() {
     override suspend fun drainOutbox(profileId: ProfileId?): AppResult<Int> = AppResult.Success(0)
 
     override fun observeDiagnostics(): Flow<SessionSyncDiagnostics> = emptyFlow()
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private fun kotlinx.coroutines.test.TestScope.coordinator(
+    repository: SessionSyncRepository,
+): SessionSyncCoordinator {
+    val clock = TestAppClock()
+    return coordinator(repository, clock, volumeEffectsForTest(UnconfinedTestDispatcher(testScheduler), clock))
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private fun kotlinx.coroutines.test.TestScope.coordinator(
+    repository: SessionSyncRepository,
+    clock: AppClock,
+    volumeEffects: PlaybackVolumeEffects,
+    rememberedBookRecorder: RememberedBookRecorder = RememberedBookRecorder.None,
+): SessionSyncCoordinator {
+    val dispatcher = UnconfinedTestDispatcher(testScheduler)
+    return SessionSyncCoordinator(
+        repository = repository,
+        baseline = ResumeBaseline(),
+        clock = clock,
+        logger = NO_OP_LOGGER,
+        rememberedBookRecorder = rememberedBookRecorder,
+        volumeEffects = volumeEffects,
+        applicationScope = backgroundScope,
+        mainDispatcher = dispatcher,
+    )
+}
+
+private fun session(bookId: LibraryItemId) = PlaybackSession(
+    id = "remote-${bookId.value}",
+    profileId = ProfileId("profile-a"),
+    bookId = bookId,
+    title = "Test book",
+    author = "Test author",
+    coverUrl = null,
+    startAt = 10.seconds,
+    duration = 60.minutes,
+    tracks = emptyList(),
+    chapters = emptyList(),
+)
+
+private fun playerFor(
+    bookId: LibraryItemId,
+    position: Duration = 10.seconds,
+    resumePlaceholder: Boolean = false,
+    owner: String = "profile-a",
+    playing: () -> Boolean = { false },
+): Player {
+    val extras = Bundle().apply {
+        putString(MediaItems.KEY_OWNER_PROFILE_ID, owner)
+        putBoolean(MediaItems.KEY_RESUME_PLACEHOLDER, resumePlaceholder)
+    }
+    val item = MediaItem.Builder()
+        .setMediaId(bookId.value)
+        .setMediaMetadata(MediaMetadata.Builder().setExtras(extras).build())
+        .build()
+    return Proxy.newProxyInstance(
+        Player::class.java.classLoader,
+        arrayOf(Player::class.java),
+    ) { _, method, _ ->
+        when (method.name) {
+            "getCurrentMediaItem" -> item
+            "getCurrentPosition" -> position.inWholeMilliseconds
+            "getDuration" -> 60.minutes.inWholeMilliseconds
+            "isPlaying" -> playing()
+            else -> defaultValue(method.returnType)
+        }
+    } as Player
+}
+
+private fun defaultValue(type: Class<*>): Any? = when (type) {
+    java.lang.Boolean.TYPE -> false
+    java.lang.Byte.TYPE -> 0.toByte()
+    java.lang.Short.TYPE -> 0.toShort()
+    java.lang.Integer.TYPE -> 0
+    java.lang.Long.TYPE -> 0L
+    java.lang.Float.TYPE -> 0f
+    java.lang.Double.TYPE -> 0.0
+    java.lang.Character.TYPE -> '\u0000'
+    else -> null
+}
+
+private val NO_OP_LOGGER = object : Logger {
+    override fun log(event: LogEvent) = Unit
 }

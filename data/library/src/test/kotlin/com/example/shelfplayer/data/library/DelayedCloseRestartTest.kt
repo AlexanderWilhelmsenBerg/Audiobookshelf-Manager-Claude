@@ -38,6 +38,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -162,6 +163,60 @@ internal class DelayedCloseRestartTest : SessionSyncRepositoryFixture() {
         val session = assertIs<AppResult.Success<PlaybackSession>>(reopened.await()).value
         assertEquals(if (newerRemote) 4.minutes else 5.minutes, session.startAt)
         assertEquals(1, gateway.uploaded.flatten().count { it.bookId == book })
+    }
+
+    @Test
+    fun `a delayed live pause and same book close preserve a newer web rewind`() = delayedLivePause(localSeek = false)
+
+    @Test
+    fun `a later local seek still wins through a delayed live pause and same book close`() =
+        delayedLivePause(localSeek = true)
+
+    private fun delayedLivePause(localSeek: Boolean) = runTest {
+        val switch = switchAndRewind(this)
+        applyUploadsOnServer()
+        clock.advanceBy(10.seconds)
+        server = ServerProgress(4.minutes, clock.now(), isFinished = false)
+        gateway.reportedProgress = server
+        // Unlike a batch, a successful live sync or close sets currentTime without an observation time.
+        gateway.onLiveWrite = { id, progress ->
+            if (id == session.id) {
+                server = ServerProgress(progress.position, clock.now(), isFinished = false)
+                gateway.reportedProgress = server
+            }
+        }
+        clock.advanceBy(10.seconds)
+        if (localSeek) {
+            assertIs<AppResult.Success<*>>(playback().recordPosition(book, 3.minutes, session.duration, profileId))
+            val saved = repository.checkpointPosition(switch.id, profileId, book, 3.minutes, clock.now())
+            assertIs<AppResult.Success<*>>(saved)
+        }
+        val row = assertNotNull(database.sessionOutboxDao().find(switch.id))
+        val observedAt = Instant.ofEpochMilli(row.updatedAt)
+        val pause = SessionProgress(row.positionMillis.milliseconds, session.duration, 4.seconds)
+        val queued = async {
+            switch.closing.join()
+            repository.syncOpenSession(switch.id, pause, observedAt, SyncTrigger.Paused)
+        }
+        runCurrent()
+        clock.advanceBy(10.seconds)
+        release.complete(Unit)
+        assertIs<AppResult.Success<*>>(queued.await())
+
+        val owner = PlaybackOpenOwner(profileId, StubProfileRepository(profileId).activeProfileGeneration())
+        val reopened = assertIs<AppResult.Success<PlaybackSession>>(playback().openSession(owner, book)).value
+        val close = assertIs<AppResult.Success<BookChangeClose>>(
+            repository.checkpointForChange(switch.id, pause.copy(timeListened = Duration.ZERO), observedAt),
+        ).value
+        try {
+            assertIs<AppResult.Success<*>>(close.send())
+        } finally {
+            close.release()
+        }
+        val expected = if (localSeek) 3.minutes else 4.minutes
+        assertEquals(expected, reopened.startAt, "the queued live pause changed the start position")
+        assertIs<AppResult.Success<*>>(repository.drainOutbox(profileId))
+        assertEquals(expected, server.position, "closing the old session changed the new session's position")
     }
 
     private data class Switch(val id: String, val closing: Job)

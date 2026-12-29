@@ -35,6 +35,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
@@ -98,6 +99,14 @@ class PhoneBookRelockTest {
         Phone(this).use { phone ->
             phone.attachOriginal()
             phone.repeatBookDuringClose()
+        }
+    }
+
+    @Test
+    fun `Open Player immediately after Stop restores a paused book before controller refresh`() = runTest {
+        Phone(this).use { phone ->
+            phone.attachOriginal()
+            phone.stopThenOpenPlayer(refresh = false)
         }
     }
 
@@ -207,20 +216,21 @@ class PhoneBookRelockTest {
     }
 
     @Test
-    fun `a named Pause targets the installed book before the controller receives its new timeline`() = runTest {
+    fun `named Pause and local toggle pause the installed book before controller refresh`() = runTest {
         Phone(this).use { phone ->
             phone.attachOriginal()
             phone.pauseInstalled()
+        }
+        Phone(this).use { phone ->
+            phone.attachOriginal()
+            phone.toggleInstalled()
         }
     }
 
     private enum class Relock { DuringLookup, AfterCheckpoint }
 
-    private class Phone(
-        private val scope: TestScope,
-        private val relock: Relock? = null,
-        seekable: Boolean = false,
-    ) : AutoCloseable {
+    private class Phone(private val scope: TestScope, private val relock: Relock? = null, seekable: Boolean = false) :
+        AutoCloseable {
         private val service = Robolectric.buildService(PlaybackService::class.java).get()
         private val fixture = PlaybackServiceCommandContinuityFixture(scope, service = service).apply {
             seekableTestSource = seekable
@@ -247,7 +257,9 @@ class PhoneBookRelockTest {
 
         private val profiles = object : ProfileRepository by unusedPlaybackDependency<ProfileRepository>() {
             override suspend fun activeProfileId(): ProfileId {
-                if (checkpointStored) waitForRelock(Relock.AfterCheckpoint)
+                if (checkpointStored) {
+                    waitForRelock(Relock.AfterCheckpoint)
+                }
                 return OWNER.profileId
             }
 
@@ -270,7 +282,9 @@ class PhoneBookRelockTest {
                 assertEquals(REPLACEMENT.bookId, bookId)
                 waitForRelock(Relock.DuringLookup)
                 opens++
-                if (opens == 1) return AppResult.Success(REPLACEMENT)
+                if (opens == 1) {
+                    return AppResult.Success(REPLACEMENT)
+                }
                 val latest = sent.lastOrNull { it.first == REPLACEMENT.id }?.second ?: REPLACEMENT.startAt
                 return AppResult.Success(REPLACEMENT.copy(id = "reopened", startAt = latest))
             }
@@ -284,7 +298,9 @@ class PhoneBookRelockTest {
                 progress: SessionProgress,
                 updatedAt: Instant,
             ): AppResult<BookChangeClose> {
-                if (!holdFirstClose) assertEquals(ORIGINAL.id, sessionId)
+                if (!holdFirstClose) {
+                    assertEquals(ORIGINAL.id, sessionId)
+                }
                 val checkpoint = super.checkpointForChange(sessionId, progress, updatedAt)
                 checkpointStored = true
                 return checkpoint
@@ -491,7 +507,7 @@ class PhoneBookRelockTest {
             assertEquals(listOf(expected), jumps)
         }
 
-        suspend fun stopThenOpenPlayer(pauseFirst: Boolean = false) {
+        suspend fun stopThenOpenPlayer(pauseFirst: Boolean = false, refresh: Boolean = true) {
             service.metrics = PlaybackMetricsRecorder(service.clock)
             fixture.installServiceContinuityCallbacks()
             fixture.player.playWhenReady = true
@@ -501,23 +517,55 @@ class PhoneBookRelockTest {
                 pumpUntil { !controller.state.value.playWhenReady }
             }
             controller.stop()
-            pumpUntil { controller.state.value.bookId == null && fixture.player.currentMediaItem == null }
+            if (refresh) {
+                pumpUntil { controller.state.value.bookId == null && fixture.player.currentMediaItem == null }
+            } else {
+                scope.runCurrent()
+                val media = controller.playbackField<androidx.media3.session.MediaController>("controller")
+                assertEquals(ORIGINAL.bookId.value, media.currentMediaItem?.mediaId)
+                assertEquals(null, fixture.player.currentMediaItem)
+            }
             assertEquals(null, controller.system.existingPlayback().bookId)
             val prepares = fixture.rawPrepareCalls
             fixture.queueMutationIntents.clear()
             val result = controller.system.open(REPLACEMENT.bookId, OWNER, startPlaying = false) { true }
             assertIs<AppResult.Success<Unit>>(result)
-            pumpUntil { controller.state.value.bookId == REPLACEMENT.bookId }
             assertEquals(REPLACEMENT.bookId.value, fixture.player.currentMediaItem?.mediaId)
+            pumpUntil { controller.state.value.bookId == REPLACEMENT.bookId }
             assertEquals(listOf(false), fixture.queueMutationIntents, "Pause must precede the raw queue write")
             assertTrue(fixture.rawPrepareCalls > prepares)
             assertFalse(fixture.player.playWhenReady, "Open Player prepared a book with Play still requested")
         }
 
+        suspend fun toggleInstalled() {
+            assertIs<AppResult.Success<Unit>>(controller.play(REPLACEMENT.bookId))
+            assertTrue(fixture.player.playWhenReady)
+            // The fixture has no audio file. Report READY while the real controller still shows paused A.
+            fixture.reportedIsPlaying = true
+            scope.advanceTimeBy(1.seconds)
+            val media = controller.playbackField<androidx.media3.session.MediaController>("controller")
+            assertEquals(ORIGINAL.bookId.value, media.currentMediaItem?.mediaId)
+            assertFalse(media.isPlaying)
+            assertEquals(REPLACEMENT.bookId, controller.state.value.bookId)
+            assertTrue(controller.state.value.isPlaying)
+            assertFalse(controller.state.value.isLoading)
+
+            controller.togglePlayPause()
+            scope.runCurrent()
+            shadowOf(Looper.getMainLooper()).idle()
+            scope.runCurrent()
+            assertFalse(fixture.player.playWhenReady, "Tapping the visible Pause button must pause the new book")
+            assertEquals(REPLACEMENT.bookId.value, fixture.player.currentMediaItem?.mediaId)
+        }
+
         suspend fun pauseInstalled() {
             assertIs<AppResult.Success<Unit>>(controller.play(REPLACEMENT.bookId))
             assertTrue(fixture.player.playWhenReady)
-            val paused = controller.system.controlExistingBook(OWNER, REPLACEMENT.bookId, ExistingPlaybackAction.Pause) {
+            val paused = controller.system.controlExistingBook(
+                OWNER,
+                REPLACEMENT.bookId,
+                ExistingPlaybackAction.Pause,
+            ) {
                 true
             }
             assertTrue(paused)

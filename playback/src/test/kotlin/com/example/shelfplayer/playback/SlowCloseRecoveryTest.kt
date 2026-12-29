@@ -14,6 +14,7 @@ import com.example.shelfplayer.domain.repository.BookChangeClose
 import com.example.shelfplayer.domain.repository.PlaybackRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -66,6 +67,23 @@ class SlowCloseRecoveryTest {
             assertEquals(listOf(SyncTrigger.ServiceShutdown), store.sends)
             assertEquals(listOf(rewindAt), store.sentAt)
             assertEquals(2.seconds, store.listened)
+        }
+    }
+
+    @Test
+    fun `reopening the outgoing book also waits for its final position but unrelated lookups proceed`() = runTest {
+        exercise(this, Store()) { store, fixture ->
+            val sync = fixture.service.sessionSync
+            val owner = ProfileId("profile-a")
+            val previous = backgroundScope.async { sync.awaitPendingSync(owner, LibraryItemId("a")) }
+            val other = backgroundScope.async { sync.awaitPendingSync(owner, LibraryItemId("c")) }
+            val separate = backgroundScope.async { sync.awaitPendingSync(ProfileId("other"), LibraryItemId("a")) }
+            runCurrent()
+            assertTrue(other.isCompleted && separate.isCompleted)
+            assertFalse(previous.isCompleted)
+            store.release.complete(Unit)
+            runCurrent()
+            assertTrue(previous.isCompleted)
         }
     }
 

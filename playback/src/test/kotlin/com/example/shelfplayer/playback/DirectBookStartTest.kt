@@ -66,6 +66,38 @@ class DirectBookStartTest {
     }
 
     @Test
+    fun `Open Player keeps a slower paused lookup silent when automatic startup finishes first`() = runTest {
+        Starts(this).use { starts ->
+            starts.beginStartup()
+            val paused = async { starts.controller.system.open(SECOND, OWNER, startPlaying = false) { true } }
+            runCurrent()
+            assertEquals(listOf(FIRST, SECOND), starts.opened)
+            starts.finish(FIRST)
+            starts.flushSessionCommands()
+            assertNull(starts.controller.state.value.bookId)
+            starts.finish(SECOND)
+            assertEquals(AppResult.Success(Unit), paused.await())
+            starts.flushSessionCommands()
+            assertEquals(listOf(SECOND), starts.accepted)
+            assertEquals(SECOND, starts.controller.state.value.bookId)
+            assertFalse(starts.media.playWhenReady)
+        }
+    }
+
+    @Test
+    fun `an unauthorized Open Player action cannot withdraw automatic startup`() = runTest {
+        Starts(this).use { starts ->
+            starts.beginStartup()
+            assertEquals(AppResult.Success(Unit), starts.controller.system.open(SECOND, OWNER, false) { false })
+            assertEquals(listOf(FIRST), starts.opened)
+            starts.finish(FIRST)
+            starts.flushSessionCommands()
+            assertEquals(listOf(FIRST), starts.accepted)
+            assertEquals(FIRST, starts.controller.state.value.bookId)
+        }
+    }
+
+    @Test
     fun `a late startup response cannot replace the book the listener chose`() = runTest {
         Starts(this).use { starts ->
             starts.beginStartup()
