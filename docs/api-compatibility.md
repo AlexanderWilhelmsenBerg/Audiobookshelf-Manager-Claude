@@ -853,7 +853,10 @@ win. The normal authenticated retry and first-insert repair rules still apply.
 `DelayedCloseRestartTest` exercises a file-backed Room restart, more than 50 earlier
 sessions for one book or different books, equal timestamps, a failed upload without
 an intervening installation, and subsequent background uploads. These are simulated
-server responses. The API and Room schema are unchanged.
+server responses. `SessionUploadRecoveryTest` covers a failed upload followed by
+an installed but untouched online session, deferred listening, a live pause in flight,
+and a partial reply that splits a tied pair. Only a settled group starts normal
+retention for its retried suffix. No new endpoint or Room schema is required.
 
 ### What wave 3 built on this, and the one thing it had to leave unsettled
 
@@ -865,8 +868,9 @@ two assumptions for device verification.
 implementation confirms that the live route adds `timeListened` to the server session, and
 `local-all` replaces `timeListening` for an existing UUID. BookWave sends a delta to the live route,
 accumulates deltas in sessions opened locally, and sends the total in each snapshot for that local
-UUID. Deferred uploads for sessions that already have a live server ID carry the last delta separately
-from time already credited to that server ID.
+UUID. If the progress check defers a live write before transmission, its unsent
+interval and subsequent listening accumulate under the local UUID. Previously
+credited live time stays separate. A lost live response is still ambiguous.
 [Audiobookshelf 2.36.0 playback session manager](https://github.com/advplyr/audiobookshelf/blob/v2.36.0/server/managers/PlaybackSessionManager.js)
 
 Android 16 reproduced the resulting duration loss after consecutive failed live writes. A later

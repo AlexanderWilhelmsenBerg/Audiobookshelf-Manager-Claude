@@ -39,7 +39,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
-internal abstract class DelayedCloseFixture : SessionSyncRepositoryFixture() {
+internal open class DelayedCloseFixture : SessionSyncRepositoryFixture() {
     @get:Rule
     val files = TemporaryFolder()
 

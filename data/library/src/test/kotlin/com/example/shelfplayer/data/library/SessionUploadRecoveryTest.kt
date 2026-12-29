@@ -25,8 +25,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -105,10 +107,37 @@ internal class SessionUploadRecoveryTest : DelayedCloseFixture() {
         val opened = assertIs<AppResult.Success<PlaybackSession>>(playback().openSession(owner, book)).value
         assertEquals(5.minutes, opened.startAt)
         assertTrue(gateway.uploaded.last().any { it.id == rewind })
+        // A tied successor is still needed for replay even after normal retention expires.
+        clock.advanceBy(8.days)
+        assertIs<AppResult.Success<*>>(repository.drainOutbox(profileId))
         restart()
         gateway.offlineResults = accept
         assertIs<AppResult.Success<*>>(repository.drainOutbox(profileId))
+        val retried = gateway.uploaded.last().filter { it.bookId == book }
+        assertEquals(listOf(prior, rewind), retried.map { it.id })
+        assertEquals(listOf(3.seconds, 4.seconds), retried.map { it.progress.timeListened })
         assertEquals(true, database.sessionOutboxDao().find(prior)?.wasProgressApplied)
+        assertEquals(SessionOutboxState.SYNCED, database.sessionOutboxDao().find(rewind)?.state)
+        assertEquals(AppResult.Success(0), repository.drainOutbox(profileId))
+        assertEquals(5.minutes, server.position)
+        clock.advanceBy(8.days)
+        repository.drainOutbox(profileId)
+        assertNull(database.sessionOutboxDao().find(prior))
+        assertNull(database.sessionOutboxDao().find(rewind))
+    }
+
+    @Test
+    fun `a background batch leaves a pair of tied observations together across the limit`() = runTest {
+        queueHistory(49)
+        val prior = openId(remoteSessionId = null)
+        val earlier = SessionProgress(20.minutes, session.duration, 3.seconds)
+        val observed = clock.now().plusSeconds(1)
+        assertIs<AppResult.Success<*>>(repository.closeSession(prior, earlier, observed, SyncTrigger.BookChanged))
+        val rewind = queueRewind()
+        applyUploadsOnServer()
+        assertEquals(AppResult.Success(49), repository.drainOutbox(profileId))
+        assertEquals(AppResult.Success(2), repository.drainOutbox(profileId))
+        assertEquals(listOf(prior, rewind), gateway.uploaded.last().map { it.id })
         assertEquals(5.minutes, server.position)
     }
 

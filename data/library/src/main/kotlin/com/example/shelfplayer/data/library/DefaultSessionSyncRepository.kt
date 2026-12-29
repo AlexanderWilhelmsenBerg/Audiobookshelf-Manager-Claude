@@ -412,23 +412,20 @@ constructor(
     ): AppResult<SyncOutcome> {
         val sessionId = stored.sessionId
         lastTrigger.value = trigger
-        // A session that never reached the server has no id to sync against, so the offline route is the only
-        // one open to it. Success here is honest — the position is durably queued and the drain is what sends
-        // it — but it is emphatically **not** an acknowledgement, and a caller that treated it as one would
-        // build a freshness baseline the server has never seen. See `SyncOutcome`.
-        // PLAY-004. An untouched server reply cannot replace the rewind whose upload failed.
-        if (stored.state == SessionOutboxState.UNOBSERVED) return AppResult.Success(SyncOutcome.Queued)
-        val remoteId = stored.remoteSessionId ?: return AppResult.Success(SyncOutcome.Queued)
+        // PLAY-004. Neither a local session nor an untouched server reply can claim a live acknowledgement.
+        val remoteId = stored.remoteSessionId
+        if (remoteId == null || stored.state == SessionOutboxState.UNOBSERVED) {
+            return AppResult.Success(SyncOutcome.Queued)
+        }
         // A recovered connection must not acknowledge a retained interval by sending a zero delta.
         val settled = stored.state == SessionOutboxState.SYNCED
         val retained = !settled && progress.timeListened == Duration.ZERO && stored.timeListenedMillis > 0
         if (retained) return AppResult.Success(SyncOutcome.Queued)
         if (requiresBatch(previous, stored)) {
-            if (settled) return AppResult.Success(SyncOutcome.Unacknowledged)
             // No live request went out. Future deltas must extend this same offline UUID, including
             // after a drain or process interruption. Never infer this from a missing live reply.
-            outbox.useBatchDelivery(sessionId)
-            return AppResult.Success(SyncOutcome.Queued)
+            if (!settled) outbox.useBatchDelivery(sessionId)
+            return AppResult.Success(if (settled) SyncOutcome.Unacknowledged else SyncOutcome.Queued)
         }
         val profileId = ProfileId(stored.profileId)
         val result = if (closing) {
@@ -486,14 +483,17 @@ constructor(
     private suspend fun nextBatch(profileId: ProfileId, opening: LibraryItemId?) = transaction {
         val reserved = liveCheckpoints.keys.toMutableList()
         outbox.closeOpen(profileId.value, SessionOutboxState.OPEN, SessionOutboxState.PENDING, reserved)
-        val recent = opening?.let { outbox.recentPendingForBook(profileId.value, it.value, reserved, BATCH_SIZE) }
-        val newest = recent?.firstOrNull()
-        if (newest == null) {
-            outbox.pending(profileId.value, BATCH_SIZE, reserved)
-        } else {
-            val priority = recent.takeWhile { it.updatedAt == newest.updatedAt }.asReversed()
-            priority + outbox.pending(profileId.value, BATCH_SIZE - priority.size, reserved, newest.remoteBookId)
-        }
+        val recent = opening?.let {
+            outbox.recentPendingForBook(profileId.value, it.value, reserved, BATCH_SIZE + 1)
+        }.orEmpty()
+        val newest = recent.firstOrNull()
+        val tied = recent.takeWhile { it.updatedAt == newest?.updatedAt }
+        // An oversized group must make progress oldest first, never retry older positions last.
+        val priority = if (tied.size > BATCH_SIZE) emptyList() else tied.asReversed()
+        val slots = BATCH_SIZE - priority.size
+        val excluded = priority.firstOrNull()?.remoteBookId
+        val window = outbox.pending(profileId.value, slots + 1, reserved, excluded)
+        priority + window.completeObservations(slots, allowSplit = priority.isEmpty())
     }
 
     private suspend fun drainProfile(profileId: ProfileId, opening: LibraryItemId?): AppResult<Int> {
@@ -515,8 +515,8 @@ constructor(
                 val results = uploaded.value.filter { it.wasAccepted }.associateBy { it.id }
                 val completedAt = clock.now()
                 val bookCounts = queued.groupingBy { it.bookKey }.eachCount()
-                val settled = queued.count { row ->
-                    val response = results[row.sessionId] ?: return@count false
+                val settled = queued.orderedAcknowledgements(results).count { row ->
+                    val response = results.getValue(row.sessionId)
                     settleUploaded(row, response, completedAt.toEpochMilli()) ||
                         (
                             response.wasProgressApplied && bookCounts[row.bookKey] == 1 &&

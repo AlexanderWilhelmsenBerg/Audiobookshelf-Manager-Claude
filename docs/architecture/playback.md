@@ -113,11 +113,14 @@ the process restarts. These position updates never consume a listening interval.
 
 The session keeps the last movement time after the previous close finishes. Pause, retry
 and shutdown use that time for an unchanged position. An intentional short seek still
-updates it. For a new shelf tap on the same book, the phone waits for any queued pause
-before looking up its start. Selecting the departing book again waits for its close.
-The repository also waits for the matching reserved position before draining and
-opening. It holds no database transaction or upload lock during this wait. Other books
-can still drain.
+updates it. A shelf tap or a controller browse request for the same book waits for
+the queued pause before looking up its start. Selecting the departing book again
+waits for its close. The controller rechecks the request and profile after waiting.
+An explicit chapter position remains authoritative.
+
+The repository waits for matching live sends and reserved successor positions before
+draining and opening. Staged changes that still need player acceptance cannot block
+the lookup. No transaction or upload lock is held while waiting. Other books can drain.
 
 Before asking the server where to resume, `RefreshingPlaybackRepository` requests one
 batch of at most 50 sessions for the captured profile. The requested book gets priority
@@ -129,12 +132,27 @@ one transaction and the same exclusions for prepared and reserved sessions.
 
 Older sessions for the requested title stay queued. The periodic and background
 uploads still work oldest first. A failed upload leaves the rows available for retry
-and allows the normal online open or downloaded fallback to proceed.
+and allows the normal online open or downloaded fallback to proceed. When an online
+session starts with a failed upload for the same profile and book, Room marks it
+`Unobserved`. Its starting position cannot supersede a pending rewind during a
+stationary pause or restart. Listening or moving the cursor makes the row eligible.
+Abandoned untouched rows follow the cleanup period for unused preparations.
+
+The queue reads one extra row to avoid splitting observations for a book in the same
+millisecond. A partial reply settles only the accepted sessions before the first
+missing or refused one in that group. Later tied sessions stay queued with their
+original UUIDs, timestamps and totals. Retrying them in order prevents the older
+position from winning when timestamps compare equal. Other groups settle independently.
+If one group exceeds the 50-session limit it must progress in oldest-first batches.
 
 Live sync and close do not transmit the observation time. When replaying a previously
 recorded position after a delay, the repository checks the server version first.
 A newer conflicting position or a failed check leaves the local session for the
-timestamped batch upload. An unchanged close retains any pending listening interval.
+timestamped batch upload. When a live write was withheld before transmission,
+the session keeps its local UUID and uses cumulative batch totals from that point on.
+The outgoing checkpoint tells the coordinator when it has stored an interval so a
+second checkpoint adds only newly heard audio. A lost response to a transmitted
+request is a separate case. An unchanged close retains any pending listening interval.
 If the upload already settled, the same close leaves that session settled. Sending an
 empty replacement under its UUID could erase the listening time already on the server.
 A new local movement can sync normally. A separate server write between a version

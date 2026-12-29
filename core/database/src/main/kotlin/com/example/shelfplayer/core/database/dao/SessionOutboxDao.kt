@@ -122,7 +122,7 @@ interface SessionOutboxDao {
         WHERE profileId = :profileId AND state IN ('${SessionOutboxState.OPEN}', '${SessionOutboxState.PENDING}')
             AND sessionId NOT IN (:reserved)
             AND (:excludingBook IS NULL OR remoteBookId != :excludingBook)
-        ORDER BY updatedAt ASC
+        ORDER BY updatedAt ASC, bookKey ASC, startedAt ASC, rowid ASC
         LIMIT :limit
         """,
     )
