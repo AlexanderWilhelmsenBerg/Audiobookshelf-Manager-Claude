@@ -862,98 +862,6 @@ class SessionSyncCoordinatorTest {
         else -> null
     }
 
-    private class BlockingSessionSyncRepository : TestSessionSyncRepository() {
-        val started = Channel<LibraryItemId>(Channel.UNLIMITED)
-        val opened = mutableListOf<LibraryItemId>()
-        private val permits = Channel<Unit>(Channel.UNLIMITED)
-        var lastSyncedSession: String? = null
-        var closeCalls = 0
-
-        fun allowNextOpen() {
-            permits.trySend(Unit).getOrThrow()
-        }
-
-        override suspend fun openSession(session: PlaybackSession, startedAt: Instant): AppResult<String> {
-            started.send(session.bookId)
-            permits.receive()
-            opened += session.bookId
-            return AppResult.Success("local-${session.bookId.value}")
-        }
-
-        override suspend fun syncOpenSession(
-            sessionId: String,
-            progress: SessionProgress,
-            updatedAt: Instant,
-            trigger: SyncTrigger,
-        ): AppResult<SyncOutcome> {
-            lastSyncedSession = sessionId
-            return AppResult.Success(SyncOutcome.Accepted)
-        }
-
-        override suspend fun closeSession(
-            sessionId: String,
-            progress: SessionProgress,
-            updatedAt: Instant,
-            trigger: SyncTrigger,
-        ): AppResult<SyncOutcome> {
-            closeCalls += 1
-            return AppResult.Success(SyncOutcome.Accepted)
-        }
-
-        override suspend fun drainOutbox(profileId: ProfileId?): AppResult<Int> = AppResult.Success(0)
-
-        override fun observeDiagnostics(): Flow<SessionSyncDiagnostics> = emptyFlow()
-    }
-
-    private class RecordingSessionSyncRepository : TestSessionSyncRepository() {
-        var openCalls = 0
-        var lastSyncedSession: String? = null
-            private set
-        var lastSyncedProgress: SessionProgress? = null
-            private set
-        var syncCalls: Int = 0
-            private set
-        var closeCalls: Int = 0
-            private set
-        var lastClosedProgress: SessionProgress? = null
-            private set
-        var lastCloseTrigger: SyncTrigger? = null
-            private set
-
-        override suspend fun openSession(session: PlaybackSession, startedAt: Instant): AppResult<String> {
-            openCalls += 1
-            return AppResult.Success("local-${session.bookId.value}")
-        }
-
-        override suspend fun syncOpenSession(
-            sessionId: String,
-            progress: SessionProgress,
-            updatedAt: Instant,
-            trigger: SyncTrigger,
-        ): AppResult<SyncOutcome> {
-            syncCalls += 1
-            lastSyncedSession = sessionId
-            lastSyncedProgress = progress
-            return AppResult.Success(SyncOutcome.Accepted)
-        }
-
-        override suspend fun closeSession(
-            sessionId: String,
-            progress: SessionProgress,
-            updatedAt: Instant,
-            trigger: SyncTrigger,
-        ): AppResult<SyncOutcome> {
-            closeCalls += 1
-            lastClosedProgress = progress
-            lastCloseTrigger = trigger
-            return AppResult.Success(SyncOutcome.Accepted)
-        }
-
-        override suspend fun drainOutbox(profileId: ProfileId?): AppResult<Int> = AppResult.Success(0)
-
-        override fun observeDiagnostics(): Flow<SessionSyncDiagnostics> = emptyFlow()
-    }
-
     private companion object {
         val INTERVAL_BOOK = LibraryItemId("interval")
 
@@ -961,4 +869,96 @@ class SessionSyncCoordinatorTest {
             override fun log(event: LogEvent) = Unit
         }
     }
+}
+
+private class BlockingSessionSyncRepository : TestSessionSyncRepository() {
+    val started = Channel<LibraryItemId>(Channel.UNLIMITED)
+    val opened = mutableListOf<LibraryItemId>()
+    private val permits = Channel<Unit>(Channel.UNLIMITED)
+    var lastSyncedSession: String? = null
+    var closeCalls = 0
+
+    fun allowNextOpen() {
+        permits.trySend(Unit).getOrThrow()
+    }
+
+    override suspend fun openSession(session: PlaybackSession, startedAt: Instant): AppResult<String> {
+        started.send(session.bookId)
+        permits.receive()
+        opened += session.bookId
+        return AppResult.Success("local-${session.bookId.value}")
+    }
+
+    override suspend fun syncOpenSession(
+        sessionId: String,
+        progress: SessionProgress,
+        updatedAt: Instant,
+        trigger: SyncTrigger,
+    ): AppResult<SyncOutcome> {
+        lastSyncedSession = sessionId
+        return AppResult.Success(SyncOutcome.Accepted)
+    }
+
+    override suspend fun closeSession(
+        sessionId: String,
+        progress: SessionProgress,
+        updatedAt: Instant,
+        trigger: SyncTrigger,
+    ): AppResult<SyncOutcome> {
+        closeCalls += 1
+        return AppResult.Success(SyncOutcome.Accepted)
+    }
+
+    override suspend fun drainOutbox(profileId: ProfileId?): AppResult<Int> = AppResult.Success(0)
+
+    override fun observeDiagnostics(): Flow<SessionSyncDiagnostics> = emptyFlow()
+}
+
+private class RecordingSessionSyncRepository : TestSessionSyncRepository() {
+    var openCalls = 0
+    var lastSyncedSession: String? = null
+        private set
+    var lastSyncedProgress: SessionProgress? = null
+        private set
+    var syncCalls: Int = 0
+        private set
+    var closeCalls: Int = 0
+        private set
+    var lastClosedProgress: SessionProgress? = null
+        private set
+    var lastCloseTrigger: SyncTrigger? = null
+        private set
+
+    override suspend fun openSession(session: PlaybackSession, startedAt: Instant): AppResult<String> {
+        openCalls += 1
+        return AppResult.Success("local-${session.bookId.value}")
+    }
+
+    override suspend fun syncOpenSession(
+        sessionId: String,
+        progress: SessionProgress,
+        updatedAt: Instant,
+        trigger: SyncTrigger,
+    ): AppResult<SyncOutcome> {
+        syncCalls += 1
+        lastSyncedSession = sessionId
+        lastSyncedProgress = progress
+        return AppResult.Success(SyncOutcome.Accepted)
+    }
+
+    override suspend fun closeSession(
+        sessionId: String,
+        progress: SessionProgress,
+        updatedAt: Instant,
+        trigger: SyncTrigger,
+    ): AppResult<SyncOutcome> {
+        closeCalls += 1
+        lastClosedProgress = progress
+        lastCloseTrigger = trigger
+        return AppResult.Success(SyncOutcome.Accepted)
+    }
+
+    override suspend fun drainOutbox(profileId: ProfileId?): AppResult<Int> = AppResult.Success(0)
+
+    override fun observeDiagnostics(): Flow<SessionSyncDiagnostics> = emptyFlow()
 }

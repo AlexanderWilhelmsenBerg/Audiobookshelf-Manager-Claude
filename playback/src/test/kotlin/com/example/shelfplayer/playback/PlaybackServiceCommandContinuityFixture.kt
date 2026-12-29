@@ -41,6 +41,17 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
+private val queueMutations = setOf(
+    "setMediaItem",
+    "setMediaItems",
+    "addMediaItem",
+    "addMediaItems",
+    "replaceMediaItem",
+    "replaceMediaItems",
+    "removeMediaItem",
+    "removeMediaItems",
+)
+
 internal fun playbackFixtureItem(id: String): MediaItem =
     MediaItem.Builder().setMediaId(id).setUri("file:///fixture").build()
 
@@ -128,19 +139,7 @@ internal class PlaybackServiceCommandContinuityFixture(
         ExoPlayer::class.java.classLoader,
         arrayOf(ExoPlayer::class.java),
     ) { _, method, args ->
-        if (method.name in setOf(
-                "setMediaItem",
-                "setMediaItems",
-                "addMediaItem",
-                "addMediaItems",
-                "replaceMediaItem",
-                "replaceMediaItems",
-                "removeMediaItem",
-                "removeMediaItems",
-            )
-        ) {
-            queueMutationIntents += realPlayer.playWhenReady
-        }
+        if (method.name in queueMutations) queueMutationIntents += realPlayer.playWhenReady
         // Synthetic source does not render. Advertise real seek support for the two skip tests.
         if (seekableTestSource && method.name == "getAvailableCommands") {
             return@newProxyInstance realPlayer.availableCommands.buildUpon()
