@@ -69,6 +69,24 @@ interface SessionOutboxDao {
     @Query("DELETE FROM playback_sessions WHERE state = '${SessionOutboxState.PREPARED}' AND startedAt < :before")
     suspend fun discardAbandonedPreparations(before: Long): Int
 
+    /** PLAY-005. Read a bounded window for one book, including sessions with equal observation times. */
+    @Query(
+        """
+        SELECT * FROM playback_sessions
+        WHERE profileId = :profileId AND remoteBookId = :remoteBookId
+            AND state IN ('${SessionOutboxState.OPEN}', '${SessionOutboxState.PENDING}')
+            AND sessionId NOT IN (:reserved)
+        ORDER BY updatedAt DESC, startedAt DESC, rowid DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun recentPendingForBook(
+        profileId: String,
+        remoteBookId: String,
+        reserved: List<String>,
+        limit: Int,
+    ): List<PlaybackSessionEntity>
+
     /**
      * The queue, oldest first.
      *
@@ -84,6 +102,7 @@ interface SessionOutboxDao {
         SELECT * FROM playback_sessions
         WHERE profileId = :profileId AND state IN ('${SessionOutboxState.OPEN}', '${SessionOutboxState.PENDING}')
             AND sessionId NOT IN (:reserved)
+            AND (:excludingBook IS NULL OR remoteBookId != :excludingBook)
         ORDER BY updatedAt ASC
         LIMIT :limit
         """,
@@ -92,6 +111,7 @@ interface SessionOutboxDao {
         profileId: String,
         limit: Int,
         reserved: List<String> = emptyList(),
+        excludingBook: String? = null,
     ): List<PlaybackSessionEntity>
 
     /**

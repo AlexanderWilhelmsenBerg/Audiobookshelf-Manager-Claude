@@ -1,8 +1,8 @@
 # Audiobookshelf API compatibility
 
 PLAY-004 and PLAY-005 use the existing session timestamps for delayed pauses and
-shutdowns. A same-book reopen waits for its pending position before the normal drain
-and playback request. `DelayedCloseRestartTest` covers both a local rewind and a newer
+shutdowns. A same-book reopen waits for its pending position before the pre-play
+upload and playback request. `DelayedCloseRestartTest` covers both a local rewind and a newer
 remote seek with file-backed Room and a simulated server. `SessionPreparationTest`
 checks that extra listening during a switch extends the same offline session after an
 intervening upload. A live close includes the unsent interval once. Live writes cannot
@@ -843,12 +843,23 @@ BookWave reads back the original position and its version. It tries the newer sn
 exact version if the version falls inside the upload window. The server accepted that equality
 case on the fixture and rejected the same version after a newer position had been written.
 
+### Opening a book with a large offline queue
+
+For PLAY-004 and PLAY-005 the pre-play `local-all` batch reserves space for the selected
+book's latest eligible observation. The batch stays within 50 rows, preserving each
+session UUID, listening time and observation timestamp. A newer server seek can still
+win. The normal authenticated retry and first-insert repair rules still apply.
+
+`DelayedCloseRestartTest` exercises a file-backed Room restart, more than 50 earlier
+sessions for one book or different books, equal timestamps, a failed upload without
+an intervening installation, and subsequent background uploads. These are simulated
+server responses. The API and Room schema are unchanged.
+
 ### What wave 3 built on this, and the one thing it had to leave unsettled
 
-Everything above is captured and is now load-bearing in `AbsPlaybackApi` and
-`DefaultSessionSyncRepository`. Two things went in as *stated assumptions* rather than as observed
-behaviour, and both are listed on the app's own Settings → About → Testing screen so a device run settles
-them rather than a code review guessing:
+The captured offline endpoint responses inform `AbsPlaybackApi` and
+`DefaultSessionSyncRepository`. The app's Settings > About > Testing screen lists
+two assumptions for device verification.
 
 **1. Listening time.** The original capture sent identical values twice. The Audiobookshelf 2.36.0
 implementation confirms that the live route adds `timeListened` to the server session, and
@@ -1448,10 +1459,10 @@ completion the response can report. They need different treatment, and neither r
 
 ## What the official project's own source settles, 2026-08-15
 
-Everything above this line was **captured**: a real request, a real response, a fixture on disk. This
-section is different, and the difference is the point. It was **read from the Audiobookshelf project's
-own source** at `advplyr/audiobookshelf` v2.36.0 — the same version the captures ran against — because
-four questions the captures left open cannot be answered by any capture this project can run.
+The endpoint captures above pair real requests with responses kept as fixtures. The
+backlog tests use simulated responses. For four questions the captures left open, we
+read the Audiobookshelf source at `advplyr/audiobookshelf` v2.36.0, the version used
+for the captures.
 
 ADR-0012 records the licensing posture and it applies unchanged here: *read it for API facts, do not copy
 code.* Nothing below is source. It is a description of observable HTTP behaviour, in this project's own

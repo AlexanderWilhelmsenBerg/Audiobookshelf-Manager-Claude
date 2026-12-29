@@ -119,6 +119,18 @@ The repository also waits for the matching reserved position before draining and
 opening. It holds no database transaction or upload lock during this wait. Other books
 can still drain.
 
+Before asking the server where to resume, `RefreshingPlaybackRepository` requests one
+batch of at most 50 sessions for the captured profile. The requested book gets priority
+even when its rewind lies beyond 50 older sessions. Room selects the newest eligible
+observation for that book. Sessions tied at that millisecond travel together up to
+the batch limit, in start order, with insertion order breaking any remaining tie.
+The other slots go to the oldest eligible sessions for other books. Both reads share
+one transaction and the same exclusions for prepared and reserved sessions.
+
+Older sessions for the requested title stay queued. The periodic and background
+uploads still work oldest first. A failed upload leaves the rows available for retry
+and allows the normal online open or downloaded fallback to proceed.
+
 Live sync and close do not transmit the observation time. When replaying a previously
 recorded position after a delay, the repository checks the server version first.
 A newer conflicting position or a failed check leaves the local session for the

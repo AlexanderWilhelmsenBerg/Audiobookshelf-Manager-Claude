@@ -77,6 +77,24 @@ class SessionOutboxDaoTest {
         assertEquals(listOf("early", "middle", "late"), queued.map { it.sessionId })
     }
 
+    @Test
+    fun `opening a book selects the latest eligible observation within the captured profile`() = runTest {
+        outbox.upsert(row("earlier", updatedAt = 1_500))
+        outbox.upsert(row("rewind", updatedAt = 2_000).copy(positionMillis = 5_000))
+        outbox.upsert(row("another", updatedAt = 3_000).copy(remoteBookId = "book-2"))
+        outbox.upsert(row("theirs", profileId = OTHER_PROFILE_ID, updatedAt = 4_000))
+        outbox.upsert(row("prepared", state = SessionOutboxState.PREPARED, updatedAt = 5_000))
+        outbox.upsert(row("settled", state = SessionOutboxState.SYNCED, updatedAt = 6_000))
+        outbox.upsert(row("held", updatedAt = 7_000))
+
+        val reserved = listOf("held")
+        val latest = outbox.recentPendingForBook(PROFILE_ID, "book-1", reserved, limit = 1)
+        assertEquals("rewind", latest.single().sessionId)
+        assertEquals(emptyList(), outbox.recentPendingForBook(PROFILE_ID, "missing", reserved, limit = 1))
+        val others = outbox.pending(PROFILE_ID, limit = 49, reserved = reserved, excludingBook = "book-1")
+        assertEquals(listOf("another"), others.map { it.sessionId })
+    }
+
     /**
      * An open session is in the queue.
      *

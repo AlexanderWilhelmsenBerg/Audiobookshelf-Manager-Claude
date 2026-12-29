@@ -453,21 +453,40 @@ constructor(
         }
     }
 
-    override suspend fun drainOutbox(profileId: ProfileId?): AppResult<Int> = withContext(ioDispatcher) {
-        drainGate.withLock {
-            val owner = profileId ?: activeProfile()?.profileId?.let(::ProfileId)
-            if (owner == null) AppResult.Failure(AppError.Authentication()) else drainProfile(owner)
+    override suspend fun drainOutbox(profileId: ProfileId?): AppResult<Int> = drain(profileId, opening = null)
+
+    internal suspend fun drainBeforeOpen(profileId: ProfileId, bookId: LibraryItemId): AppResult<Int> =
+        drain(profileId, opening = bookId)
+
+    private suspend fun drain(profileId: ProfileId?, opening: LibraryItemId?): AppResult<Int> =
+        withContext(ioDispatcher) {
+            drainGate.withLock {
+                val owner = profileId ?: activeProfile()?.profileId?.let(::ProfileId)
+                if (owner == null) AppResult.Failure(AppError.Authentication()) else drainProfile(owner, opening)
+            }
+        }
+
+    /**
+     * PLAY-004 / PLAY-005. Read both parts of the batch under the same reservation snapshot.
+     * Give the opening book's newest observation priority over the normal oldest-first queue.
+     * ABS can apply equal timestamps. Send ties in start order within the batch so an earlier
+     * position is not left for the next drain when both sessions settle.
+     */
+    private suspend fun nextBatch(profileId: ProfileId, opening: LibraryItemId?) = transaction {
+        val reserved = liveCheckpoints.keys.toMutableList()
+        outbox.closeOpen(profileId.value, SessionOutboxState.OPEN, SessionOutboxState.PENDING, reserved)
+        val recent = opening?.let { outbox.recentPendingForBook(profileId.value, it.value, reserved, BATCH_SIZE) }
+        val newest = recent?.firstOrNull()
+        if (newest == null) {
+            outbox.pending(profileId.value, BATCH_SIZE, reserved)
+        } else {
+            val priority = recent.takeWhile { it.updatedAt == newest.updatedAt }.asReversed()
+            priority + outbox.pending(profileId.value, BATCH_SIZE - priority.size, reserved, newest.remoteBookId)
         }
     }
 
-    private suspend fun drainProfile(profileId: ProfileId): AppResult<Int> {
-        // Read ownership and the queue in the same transaction as each other. A concurrently
-        // staged row cannot appear between choosing the exclusion list and taking the snapshot.
-        val queued = transaction {
-            val reserved = liveCheckpoints.keys.toMutableList()
-            outbox.closeOpen(profileId.value, SessionOutboxState.OPEN, SessionOutboxState.PENDING, reserved)
-            outbox.pending(profileId.value, BATCH_SIZE, reserved)
-        }
+    private suspend fun drainProfile(profileId: ProfileId, opening: LibraryItemId?): AppResult<Int> {
+        val queued = nextBatch(profileId, opening)
         if (queued.isEmpty()) {
             compact()
             return AppResult.Success(0)
