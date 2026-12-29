@@ -87,12 +87,10 @@ class SessionSyncCoordinator @Inject constructor(
         startTicker()
     }
 
-    /** PLAY-004. Join the queue behind an already pending pause before looking up this book again. */
+    /** PLAY-004. Wait for a pause on the loaded book or the last close of the requested book. */
     internal suspend fun awaitPendingSync(profileId: ProfileId, bookId: LibraryItemId) = withContext(mainDispatcher) {
-        val active = current
-        if (active?.profileId == profileId && active.bookId == bookId && gate.isLocked) {
-            gate.withLock { Unit }
-        }
+        fun matches(active: Active?) = active?.profileId == profileId && active.bookId == bookId
+        if (matches(current) || matches(successor?.departing)) gate.withLock { Unit }
     }
 
     fun detach() {
@@ -213,7 +211,7 @@ class SessionSyncCoordinator @Inject constructor(
     ) {
         if (close == null) previous?.retire()
         current = next
-        if (close != null) successor = Successor(next, outgoing, finalProgress)
+        if (close != null) successor = Successor(next, requireNotNull(previous), outgoing, finalProgress)
         listened.reset(clock.elapsed())
     }
 
@@ -570,7 +568,12 @@ class SessionSyncCoordinator @Inject constructor(
     private fun belongsToActiveSession(snapshot: Snapshot, active: Active): Boolean =
         snapshot.bookId == active.bookId && (snapshot.owner == null || snapshot.owner == active.profileId)
 
-    private class Successor(val active: Active, val outgoing: MediaItem?, val finalProgress: PreparedClose?) {
+    private class Successor(
+        val active: Active,
+        val departing: Active,
+        val outgoing: MediaItem?,
+        val finalProgress: PreparedClose?,
+    ) {
         val positions = Channel<Cursor>(Channel.CONFLATED)
     }
 

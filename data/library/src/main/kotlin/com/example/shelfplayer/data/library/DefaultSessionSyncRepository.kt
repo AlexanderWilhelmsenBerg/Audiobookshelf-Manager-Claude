@@ -231,7 +231,7 @@ constructor(
                     if (successor == null && liveCheckpoints.putIfAbsent(sessionId, next) == null) successor = next
                 }
 
-                override suspend fun send() = closeCheckpoint(row, progress, reservation)
+                override suspend fun send() = closeCheckpoint(stored, row, progress, reservation)
 
                 override fun release() {
                     releaseReservation(row.sessionId, reservation)
@@ -269,19 +269,20 @@ constructor(
 
     /** Seal exactly this snapshot. A newer seek, an intervening drain or a duplicate close wins. */
     private suspend fun closeCheckpoint(
+        previous: PlaybackSessionEntity,
         row: PlaybackSessionEntity,
         progress: SessionProgress,
         reservation: Any?,
     ): AppResult<SyncOutcome> = deliver(row, reservation) { delivery ->
         withContext(ioDispatcher) {
             val claimed = transaction {
-                val matches = liveCheckpoints[row.sessionId] === reservation &&
-                    outbox.find(row.sessionId) == row && outbox.finishOpen(row.sessionId) == 1
+                val owned = liveCheckpoints[row.sessionId] === reservation && outbox.find(row.sessionId) == row
+                val matches = owned && (row.state == SessionOutboxState.SYNCED || outbox.finishOpen(row.sessionId) == 1)
                 if (matches && delivery != null) liveCheckpoints[row.sessionId] = delivery
                 matches
             }
             if (!claimed) return@withContext AppResult.Success(SyncOutcome.Unacknowledged)
-            sendRecorded(row, progress, SyncTrigger.BookChanged, closing = true)
+            sendRecorded(previous, row, progress, SyncTrigger.BookChanged, closing = true)
         }
     }
 
@@ -363,20 +364,43 @@ constructor(
         val row = stored.withProgress(progress, updatedAt, closing)
         deliver(row, liveCheckpoints[sessionId]) { delivery ->
             record(row, delivery)
-            sendRecorded(row, progress, trigger, closing)
+            sendRecorded(stored, row, progress, trigger, closing)
         }
     }
 
-    private fun PlaybackSessionEntity.withProgress(progress: SessionProgress, updatedAt: Instant, closing: Boolean) =
-        copy(
+    private fun PlaybackSessionEntity.withProgress(
+        progress: SessionProgress,
+        updatedAt: Instant,
+        closing: Boolean,
+    ): PlaybackSessionEntity {
+        // A previous batch may already have credited this UUID. Keep it settled even if the process
+        // dies before a live zero-delta close. Reopening it with 0 would replace the uploaded history.
+        val unchanged = remoteSessionId != null && repeatsObservation(progress, updatedAt)
+        if (unchanged && state == SessionOutboxState.SYNCED) return this
+        return copy(
             positionMillis = progress.position.inWholeMilliseconds.coerceAtLeast(0),
             durationMillis = progress.duration.inWholeMilliseconds.takeIf { it > 0 } ?: durationMillis,
-            timeListenedMillis = listeningTimeForOutbox(progress.timeListened),
+            timeListenedMillis = listeningTimeForOutbox(progress.timeListened, unchanged),
             updatedAt = updatedAt.toEpochMilli(),
             state = if (closing) SessionOutboxState.PENDING else SessionOutboxState.OPEN,
         )
+    }
+
+    /**
+     * Live sync and close overwrite progress without transmitting the observation time.
+     * Before replaying a previously journaled position, leave a competing or unverifiable
+     * version to the timestamp-aware batch route. A fresh local move can still sync live.
+     */
+    private suspend fun requiresBatch(previous: PlaybackSessionEntity, row: PlaybackSessionEntity): Boolean {
+        if (row.updatedAt != previous.updatedAt || clock.now().toEpochMilli() <= row.updatedAt) return false
+        val server = requests.serverProgress(ProfileId(row.profileId), LibraryItemId(row.remoteBookId))
+            .getOrNull() ?: return true
+        return server.updatedAt.toEpochMilli() > row.updatedAt &&
+            (server.isFinished || server.position.inWholeMilliseconds != row.positionMillis)
+    }
 
     private suspend fun sendRecorded(
+        previous: PlaybackSessionEntity,
         stored: PlaybackSessionEntity,
         progress: SessionProgress,
         trigger: SyncTrigger,
@@ -389,6 +413,12 @@ constructor(
         // it — but it is emphatically **not** an acknowledgement, and a caller that treated it as one would
         // build a freshness baseline the server has never seen. See `SyncOutcome`.
         val remoteId = stored.remoteSessionId ?: return AppResult.Success(SyncOutcome.Queued)
+        // A recovered connection must not acknowledge a retained interval by sending a zero delta.
+        val settled = stored.state == SessionOutboxState.SYNCED
+        val retained = !settled && progress.timeListened == Duration.ZERO && stored.timeListenedMillis > 0
+        if (retained || requiresBatch(previous, stored)) {
+            return AppResult.Success(if (settled) SyncOutcome.Unacknowledged else SyncOutcome.Queued)
+        }
         val profileId = ProfileId(stored.profileId)
         val result = if (closing) {
             requests.close(profileId, remoteId, progress)
@@ -703,11 +733,18 @@ internal fun PlaybackSessionEntity.isRedundant(progress: SessionProgress, trigge
     return !positionMoved && !listenedGrew
 }
 
-private fun PlaybackSessionEntity.listeningTimeForOutbox(delta: Duration): Long {
+private fun PlaybackSessionEntity.repeatsObservation(progress: SessionProgress, observedAt: Instant): Boolean {
+    val samePosition = (positionMillis - progress.position.inWholeMilliseconds).absoluteValue <
+        REDUNDANT_POSITION_TOLERANCE_MS
+    return samePosition && updatedAt == observedAt.toEpochMilli() && progress.timeListened == Duration.ZERO
+}
+
+private fun PlaybackSessionEntity.listeningTimeForOutbox(delta: Duration, unchanged: Boolean): Long {
     val listened = delta.coerceAtLeast(Duration.ZERO)
-    if (remoteSessionId != null) return listened.inWholeMilliseconds
     // Offline batch updates replace the history for the UUID with the whole session total.
-    return (timeListenedMillis.milliseconds + listened).inWholeMilliseconds
+    if (remoteSessionId == null) return (timeListenedMillis.milliseconds + listened).inWholeMilliseconds
+    // A zero-delta close of a deferred pause must preserve the history under this UUID.
+    return if (unchanged && wasProgressApplied != true) timeListenedMillis else listened.inWholeMilliseconds
 }
 
 /**
