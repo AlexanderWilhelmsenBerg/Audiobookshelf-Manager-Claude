@@ -276,6 +276,114 @@ internal class DelayedCloseRestartTest : SessionSyncRepositoryFixture() {
         assertEquals(4.minutes, server.position)
     }
 
+    @Test
+    fun `online Play after restart includes the rewind behind fifty older sessions in one bounded upload`() = runTest {
+        val history = queueHistory(50)
+        val rewind = queueRewind()
+        assertRestartAt(5.minutes)
+
+        val first = gateway.uploaded.single()
+        assertEquals(50, first.size)
+        assertEquals(listOf(rewind), first.filter { it.bookId == book }.map { it.id })
+        assertEquals(history.take(49), first.filterNot { it.bookId == book }.map { it.id })
+        assertEquals(false, storedProgress().hasUnsyncedChanges)
+        assertEquals(AppResult.Success(1), repository.drainOutbox(profileId))
+        assertEquals(listOf(history.last()), gateway.uploaded.last().map { it.id })
+        assertEquals(5.minutes, server.position)
+    }
+
+    @Test
+    fun `the latest rewind wins even when more than a batch belongs to this book`() = runTest {
+        val history = queueHistory(52, sameBook = true)
+        val rewind = queueRewind()
+        assertRestartAt(5.minutes)
+        val first = gateway.uploaded.single()
+        assertTrue(first.size <= 50)
+        assertEquals(rewind, first.single { it.bookId == book }.id)
+        repeat(2) { assertIs<AppResult.Success<*>>(repository.drainOutbox(profileId)) }
+        val sent = gateway.uploaded.flatten().map { it.id }
+        assertEquals((history + rewind).sorted(), sent.sorted())
+        assertEquals(5.minutes, server.position)
+    }
+
+    @Test
+    fun `a newer web seek still wins when the selected rewind is beyond a full batch`() = runTest {
+        queueHistory(51)
+        val rewind = queueRewind()
+        clock.advanceBy(1.seconds)
+        server = ServerProgress(4.minutes, clock.now(), isFinished = false)
+        assertRestartAt(4.minutes)
+
+        val sent = gateway.uploaded.single().single { it.id == rewind }
+        assertEquals(5.minutes, sent.progress.position)
+        assertTrue(sent.updatedAt < server.updatedAt)
+        assertTrue(storedProgress().hasUnsyncedChanges)
+        assertEquals(false, database.sessionOutboxDao().find(rewind)?.wasProgressApplied)
+    }
+
+    @Test
+    fun `failed upload allows Play and retries the same rewind without an intervening installation`() = runTest {
+        queueHistory(55)
+        val rewind = queueRewind()
+        gateway.offlineResponses += AppResult.Failure(AppError.Network())
+        val owner = PlaybackOpenOwner(profileId, StubProfileRepository(profileId).activeProfileGeneration())
+        assertIs<AppResult.Success<*>>(playback().openSession(owner, book))
+        assertEquals(SessionOutboxState.PENDING, database.sessionOutboxDao().find(rewind)?.state)
+        assertTrue(gateway.uploaded.single().any { it.id == rewind })
+        assertRestartAt(5.minutes)
+        assertEquals(rewind, gateway.uploaded.last().single { it.bookId == book }.id)
+    }
+
+    @Test
+    fun `two sessions observed in the same millisecond preserve the rewind through the next drain`() = runTest {
+        queueHistory(50)
+        val prior = openId(remoteSessionId = null)
+        val earlier = SessionProgress(20.minutes, session.duration, 3.seconds)
+        val observed = clock.now().plusSeconds(1)
+        assertIs<AppResult.Success<*>>(repository.closeSession(prior, earlier, observed, SyncTrigger.BookChanged))
+        val rewind = queueRewind()
+        assertEquals(observed, clock.now())
+
+        assertRestartAt(5.minutes)
+        val first = gateway.uploaded.single()
+        assertEquals(50, first.size)
+        val tied = first.filter { it.bookId == book }
+        assertEquals(listOf(prior, rewind), tied.map { it.id })
+        assertEquals(listOf(3.seconds, 4.seconds), tied.map { it.progress.timeListened })
+        assertEquals(AppResult.Success(2), repository.drainOutbox(profileId))
+        assertEquals(5.minutes, server.position)
+    }
+
+    @Test
+    fun `a normal background drain still takes the oldest fifty before the new rewind`() = runTest {
+        val history = queueHistory(51)
+        val rewind = queueRewind()
+        applyUploadsOnServer()
+        assertEquals(AppResult.Success(50), repository.drainOutbox())
+        assertEquals(history.take(50), gateway.uploaded.single().map { it.id })
+        assertEquals(AppResult.Success(2), repository.drainOutbox())
+        assertEquals(listOf(history.last(), rewind), gateway.uploaded.last().map { it.id })
+    }
+
+    private suspend fun queueHistory(count: Int, sameBook: Boolean = false): List<String> {
+        seedBook()
+        return List(count) { index ->
+            clock.advanceBy(1.seconds)
+            val item = if (sameBook) book else LibraryItemId("earlier-$index")
+            val prior = session.copy(id = "", bookId = item, startAt = 20.minutes)
+            assertIs<AppResult.Success<String>>(repository.openSession(prior, clock.now())).value
+        }
+    }
+
+    private suspend fun queueRewind(): String {
+        clock.advanceBy(1.seconds)
+        val id = openId(remoteSessionId = null)
+        val progress = SessionProgress(5.minutes, session.duration, 4.seconds)
+        assertIs<AppResult.Success<*>>(playback().recordPosition(book, progress.position, session.duration, profileId))
+        assertIs<AppResult.Success<*>>(repository.syncOpenSession(id, progress, clock.now(), SyncTrigger.Paused))
+        return id
+    }
+
     private data class Switch(val id: String, val closing: Job)
 
     private suspend fun switchAndRewind(scope: TestScope, offline: Boolean = false): Switch {
@@ -339,7 +447,7 @@ internal class DelayedCloseRestartTest : SessionSyncRepositoryFixture() {
         // ABS compares each session's observation time with the stored progress version.
         gateway.offlineResults = { rows ->
             rows.map { row ->
-                val apply = row.bookId != book || row.updatedAt > server.updatedAt
+                val apply = row.bookId != book || row.updatedAt >= server.updatedAt
                 if (apply && row.bookId == book) {
                     server = ServerProgress(row.progress.position, row.updatedAt, isFinished = false)
                 }
