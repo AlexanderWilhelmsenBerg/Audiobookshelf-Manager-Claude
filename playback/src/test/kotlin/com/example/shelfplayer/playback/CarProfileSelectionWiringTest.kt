@@ -105,11 +105,13 @@ class CarProfileSelectionWiringTest {
             .substringAfter("private suspend fun start(")
             .substringBefore("private fun MediaItem?.isRealBook")
 
-        val guard = start.indexOf("if (!startPlaying && media.currentMediaItem.isRealBook())")
+        val guard = start.indexOf("if (!startPlaying && installedBook() != null)")
         assertTrue(guard >= 0, "start must guard an arm against a loaded real book")
         assertTrue(guard < start.indexOf("bookChanges.acceptBook("), "the guard precedes any book-change claim")
         assertTrue(guard < start.indexOf("liveSession.installation("), "guard before binding the service player")
-        assertTrue("!media.currentMediaItem.isRealBook() && direct.canArm()" in start, "recheck both timelines")
+        val commit = start.substringAfter("private suspend fun canInstall(")
+        assertTrue("direct.canArm()" in commit, "recheck the installed book after suspending work")
+        assertFalse("media.currentMediaItem.isRealBook()" in start, "a stale controller can still show a stopped book")
     }
 
     /** AUTH-002 — the switch's restore must keep its generation into the guarded Media3 commit. */
@@ -121,7 +123,7 @@ class CarProfileSelectionWiringTest {
             .substringBefore("private suspend fun playbackOpenResult(")
         val binding = File("../app/src/main/kotlin/com/example/shelfplayer/di/AppModule.kt").readText()
 
-        assertTrue("startPlaying = false, claim = PlaybackOpenOwner(profileId, generation)" in arm)
+        assertTrue("startPlaying = false, owner = PlaybackOpenOwner(profileId, generation)" in arm)
         assertTrue("openPlaybackSession(owner, bookId)" in arm)
         assertTrue("bookChanges.acceptBook(" in start)
         assertTrue("owner.isCurrent(profileRepository)" in start.substringAfter("stillAuthorized = {"))

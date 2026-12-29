@@ -210,15 +210,16 @@ class PlaybackController @Inject constructor(
     suspend fun play(bookId: LibraryItemId): AppResult<Unit> =
         openPhoneBook(bookId, startPlaying = true, startup = false)
 
+    private fun canStartAutomatically(): Boolean =
+        startupAvailable && serviceCommand() == 0L && liveSession.installedBook(liveSession.currentToken()) == null
+
     /** ROUTE-003. A cold-launch request can yield to a listener command, never the reverse. */
     private suspend fun openPhoneBook(
         bookId: LibraryItemId,
         startPlaying: Boolean,
         startup: Boolean,
     ): AppResult<Unit> = withContext(mainDispatcher) {
-        if (startup && (!startupAvailable || serviceCommand() != 0L || controller?.currentMediaItem.isRealBook())) {
-            return@withContext AppResult.Success(Unit)
-        }
+        if (startup && !canStartAutomatically()) return@withContext AppResult.Success(Unit)
         startupAvailable = false
         if (!startup) pendingTvClaim = Any()
         val request = PhoneRequest(startup)
@@ -378,7 +379,7 @@ class PlaybackController @Inject constructor(
             owner: PlaybackOpenOwner,
             startPlaying: Boolean,
             stillAuthorized: suspend () -> Boolean,
-        ): AppResult<Unit> = this@PlaybackController.open(bookId, startPlaying, owner, stillAuthorized)
+        ): AppResult<Unit> = this@PlaybackController.open(bookId, startPlaying, owner, stillAuthorized, explicit = true)
 
         /** Attaching to a live session never starts the service on an idle phone. */
         suspend fun existingPlayback(): PlaybackUiState = withContext(mainDispatcher) {
@@ -419,19 +420,22 @@ class PlaybackController @Inject constructor(
 
     /** AUTH-002 — the profile switch's courtesy arm; the claim survives the async /play request. */
     suspend fun armForProfile(bookId: LibraryItemId, profileId: ProfileId, generation: Long): AppResult<Unit> =
-        open(bookId, startPlaying = false, claim = PlaybackOpenOwner(profileId, generation))
+        open(bookId, startPlaying = false, owner = PlaybackOpenOwner(profileId, generation))
 
     private suspend fun open(
         bookId: LibraryItemId,
         startPlaying: Boolean,
-        claim: PlaybackOpenOwner? = null,
+        owner: PlaybackOpenOwner,
         stillAuthorized: suspend () -> Boolean = { true },
+        explicit: Boolean = false,
     ): AppResult<Unit> {
-        val captured = claim?.let { AppResult.Success(it) } ?: profileRepository.capturePlaybackOpenOwner()
-        if (captured is AppResult.Failure) return captured
-        val owner = (captured as AppResult.Success).value
-        if (!stillAuthorized() || (claim != null && !owner.isCurrent(profileRepository))) {
+        if (!stillAuthorized() || !owner.isCurrent(profileRepository)) {
             return if (startPlaying) playbackProfileChanged() else AppResult.Success(Unit)
+        }
+        if (explicit) {
+            // A validated shortcut or TV request vetoes startup even if its lookup fails.
+            // A pending shelf tap and a profile switch's courtesy restore keep their own authority.
+            withContext(mainDispatcher) { retirePhoneOpen(phoneOpen?.takeIf { it.startup }) }
         }
 
         _state.value = _state.value.copy(isLoading = true)
@@ -443,8 +447,7 @@ class PlaybackController @Inject constructor(
         } finally {
             _state.value = _state.value.copy(isLoading = _state.value.openingBookId != null)
         }
-        val courtesyArm = !startPlaying && claim != null
-        return if (courtesyArm && result is AppResult.Failure && result.error is AppError.Conflict) {
+        return if (!startPlaying && result is AppResult.Failure && result.error is AppError.Conflict) {
             AppResult.Success(Unit)
         } else {
             result
@@ -467,7 +470,8 @@ class PlaybackController @Inject constructor(
         if (!sameOwner || !currentPhoneRequest(phoneRequest)) {
             return@withContext playbackProfileChanged()
         }
-        if (!startPlaying && media.currentMediaItem.isRealBook()) return@withContext AppResult.Success(Unit)
+        // Immediately after Stop the controller can still present the book that the service cleared.
+        if (!startPlaying && installedBook() != null) return@withContext AppResult.Success(Unit)
 
         val speed = playbackSettings.speedFor(session.bookId).value
         val queue = MediaItems.queueFor(session, openProfileGeneration = owner.generation)
@@ -500,8 +504,7 @@ class PlaybackController @Inject constructor(
         if (!currentPhoneRequest(phoneRequest) || !stillAuthorized()) return false
         if (!owner.isCurrent(profileRepository) || !direct.authorized()) return false
         val controllerMatches = controller === media && media.isConnected
-        val canReplace = (startPlaying && phoneRequest?.startup != true) ||
-            (!media.currentMediaItem.isRealBook() && direct.canArm())
+        val canReplace = (startPlaying && phoneRequest?.startup != true) || direct.canArm()
         return currentPhoneRequest(phoneRequest) && controllerMatches && canReplace
     }
 
@@ -546,7 +549,8 @@ class PlaybackController @Inject constructor(
         applicationScope.launch(mainDispatcher) {
             retirePhoneOpen()
             val media = connect() ?: return@launch
-            if (media.isPlaying) media.pause() else media.playOrResume()
+            val book = installedBook()
+            if (book != null) book.toggleAudible() else media.playOrResume()
         }
     }
 

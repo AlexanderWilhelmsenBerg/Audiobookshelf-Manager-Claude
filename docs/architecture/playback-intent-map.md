@@ -33,7 +33,8 @@ withdraw a pending phone request. The service command at the time of the tap cov
 headset and notification controls, even before a screen attaches. A progress refresh must keep the pending book visible as
 loading without disabling Play on another title.
 
-Automatic startup has one opportunity in a process. A manual choice takes priority even
+Automatic startup has one opportunity in a process. An authorized Open Player or
+Open History request can withdraw it. A manual choice takes priority even
 if it fails while the app is still retrieving the remembered book. An earlier lookup
 cannot install a queue after an explicit tap or transport command. Restore Paused and
 Resume on Open both require an empty player or a resume placeholder. A later profile
@@ -67,8 +68,10 @@ Use two short books at recognizable positions and an account reserved for testin
 - Repeat the same rewind without killing the process. Select the book again from its
   shelf before releasing the previous close. Expect five minutes, or the newer position
   if a second device moved the book while the phone was paused.
-- With Automatic selected, stop a playing book and immediately use Open Player or Open
-  History. The book should load silently. Repeat after explicitly pausing before Stop.
+- With an empty queue, use Open Player or Open History while Resume on Open is still
+  loading. The explicit paused request should win. `PhoneBookRelockTest` also exercises
+  the controller's Stop followed by a paused Open before and after Media3 refreshes.
+  There is no dedicated phone Stop button for this test.
 - With the profile set to relock immediately, background the app while a replacement
   loads. After unlocking, verify that the original book can still sync. Compare a
   normal unlocked change and verify that the new book starts. See `PhoneBookRelockTest`.

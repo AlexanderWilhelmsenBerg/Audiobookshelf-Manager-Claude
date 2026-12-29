@@ -196,6 +196,7 @@ internal class ResumeFreshnessPlayer(
         }
     }
 
+    internal val installedPlaying: Boolean get() = delegate.isPlaying
     internal val installedPlayIntent: Boolean get() = delegate.hasPlayIntent()
 
     /** Keep the usual guarded Play and Pause effects, without queuing a command against a later book. */

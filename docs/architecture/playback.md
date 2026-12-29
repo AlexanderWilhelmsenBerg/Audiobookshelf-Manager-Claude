@@ -114,10 +114,19 @@ the process restarts. These position updates never consume a listening interval.
 The session keeps the last movement time after the previous close finishes. Pause, retry
 and shutdown use that time for an unchanged position. An intentional short seek still
 updates it. For a new shelf tap on the same book, the phone waits for any queued pause
-before looking up its start. The repository also waits for the matching reserved position
-before draining and opening. It holds no database transaction or upload lock during this
-wait. Other books can still drain. The server resolves competing updates by timestamp,
-including a newer rewind from another device.
+before looking up its start. Selecting the departing book again waits for its close.
+The repository also waits for the matching reserved position before draining and
+opening. It holds no database transaction or upload lock during this wait. Other books
+can still drain.
+
+Live sync and close do not transmit the observation time. When replaying a previously
+recorded position after a delay, the repository checks the server version first.
+A newer conflicting position or a failed check leaves the local session for the
+timestamped batch upload. An unchanged close retains any pending listening interval.
+If the upload already settled, the same close leaves that session settled. Sending an
+empty replacement under its UUID could erase the listening time already on the server.
+A new local movement can sync normally. A separate server write between a version
+check and a live request cannot be excluded by this protocol.
 
 ### Accepting a book opened in this process
 
@@ -134,6 +143,8 @@ Play, a paused startup request, TV status and commands for a named book check th
 installed item during that interval. A pending Play for the old book cannot block the
 new one's initial Play.
 
+Phone Play and Pause follow the installed player's playing state shown on screen.
+A named remote toggle follows Play intent, including during buffering.
 Phone skips take the installed book's effective cursor. Chapter commands reject a
 timeline from another book. The same item identifies seek history and the book's speed
 preference. A delayed speed reset yields to a newer speed request or installation.

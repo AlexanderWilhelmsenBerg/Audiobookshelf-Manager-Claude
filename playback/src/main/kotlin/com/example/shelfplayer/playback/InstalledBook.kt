@@ -21,6 +21,9 @@ internal class InstalledBook(
 
     fun toggle(): Boolean = if (player.installedPlayIntent) pause() else play()
 
+    /** Phone UI displays actual playback. Named remote toggle follows Play intent even during buffering. */
+    fun toggleAudible(): Boolean = if (player.installedPlaying) pause() else play()
+
     fun stop(command: () -> Long): Boolean = current() && player.stopInstalled(command, current)
 
     fun seek(position: Duration): Boolean = current() && player.seekInstalled(position.inWholeMilliseconds)
