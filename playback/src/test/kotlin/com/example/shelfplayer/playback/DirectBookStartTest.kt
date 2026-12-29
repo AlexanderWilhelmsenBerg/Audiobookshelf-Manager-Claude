@@ -410,14 +410,21 @@ class DirectBookStartTest {
     }
 
     @Test
-    fun `resuming the loaded book supersedes a slower shelf request`() = runTest {
+    fun `resuming the loaded book supersedes a slower shelf request`() = resumeWhileOpening(guarded = false)
+
+    @Test
+    fun `a missing locked headset still prevents resume and withdraws the pending book`() =
+        resumeWhileOpening(guarded = true)
+
+    private fun resumeWhileOpening(guarded: Boolean) = runTest {
         Starts(this).use { starts ->
+            if (!guarded) starts.useAutomaticOutput()
             starts.attach()
             starts.tap(FIRST)
             assertFalse(starts.media.isPlaying)
             starts.controller.togglePlayPause()
-            runCurrent()
-            assertTrue(starts.media.playWhenReady)
+            starts.flushSessionCommands()
+            starts.assertResume(expected = !guarded)
             starts.finish(FIRST)
             assertTrue(starts.accepted.isEmpty())
             assertEquals(ORIGINAL.value, starts.media.currentMediaItem?.mediaId)
@@ -435,7 +442,7 @@ class DirectBookStartTest {
             assertEquals(listOf(FIRST), starts.accepted)
             assertTrue(starts.media.isPlaying)
             starts.controller.togglePlayPause()
-            runCurrent()
+            starts.flushSessionCommands()
             assertFalse(starts.media.playWhenReady)
             assertNull(starts.controller.state.value.openingBookId)
             assertFalse(starts.controller.state.value.isLoading)
@@ -662,6 +669,13 @@ class DirectBookStartTest {
         )
 
         val media: MediaController get() = controller.playbackField("controller")
+
+        fun useAutomaticOutput() = fixture.configureNoManualGuard()
+
+        fun assertResume(expected: Boolean) {
+            assertEquals(expected, fixture.player.playWhenReady)
+            assertEquals(expected, media.playWhenReady)
+        }
 
         fun assertNoOpenResult() {
             assertNull(controller.state.value.openingBookId)

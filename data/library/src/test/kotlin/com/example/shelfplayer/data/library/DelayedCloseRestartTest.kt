@@ -217,6 +217,63 @@ internal class DelayedCloseRestartTest : SessionSyncRepositoryFixture() {
         assertEquals(expected, reopened.startAt, "the queued live pause changed the start position")
         assertIs<AppResult.Success<*>>(repository.drainOutbox(profileId))
         assertEquals(expected, server.position, "closing the old session changed the new session's position")
+        if (!localSeek) {
+            val recovery = gateway.uploaded.flatten().last { it.id == switch.id }
+            assertEquals(4.seconds, recovery.progress.timeListened)
+        }
+    }
+
+    @Test
+    fun `an unavailable progress check cannot lose deferred listening on a later zero time close`() = runTest {
+        val switch = switchAndRewind(this)
+        val row = assertNotNull(database.sessionOutboxDao().find(switch.id))
+        val stamp = Instant.ofEpochMilli(row.updatedAt)
+        release.complete(Unit)
+        switch.closing.join()
+        val pause = SessionProgress(5.minutes, session.duration, 4.seconds)
+        assertIs<AppResult.Success<*>>(repository.syncOpenSession(switch.id, pause, stamp, SyncTrigger.Paused))
+        gateway.reportedProgress = server
+        val close = repository.closeSession(
+            switch.id,
+            pause.copy(timeListened = Duration.ZERO),
+            stamp,
+            SyncTrigger.ServiceShutdown,
+        )
+        assertIs<AppResult.Success<*>>(close)
+        applyUploadsOnServer()
+        assertEquals(AppResult.Success(1), repository.drainOutbox(profileId))
+        val uploaded = gateway.uploaded.flatten().single { it.id == switch.id }
+        assertEquals(4.seconds, uploaded.progress.timeListened)
+        assertEquals(pause.position, server.position)
+    }
+
+    @Test
+    fun `an already uploaded pause cannot be replaced by an empty close after another web seek`() = runTest {
+        val switch = switchAndRewind(this)
+        val row = assertNotNull(database.sessionOutboxDao().find(switch.id))
+        val stamp = Instant.ofEpochMilli(row.updatedAt)
+        release.complete(Unit)
+        switch.closing.join()
+        val pause = SessionProgress(5.minutes, session.duration, 4.seconds)
+        assertIs<AppResult.Success<*>>(repository.syncOpenSession(switch.id, pause, stamp, SyncTrigger.Paused))
+        applyUploadsOnServer()
+        assertEquals(AppResult.Success(1), repository.drainOutbox(profileId))
+        assertEquals(pause.position, server.position)
+        clock.advanceBy(1.seconds)
+        server = ServerProgress(4.minutes, clock.now(), isFinished = false)
+        gateway.reportedProgress = server
+        val close = assertIs<AppResult.Success<BookChangeClose>>(
+            repository.checkpointForChange(switch.id, pause.copy(timeListened = Duration.ZERO), stamp),
+        ).value
+        try {
+            assertIs<AppResult.Success<*>>(close.send())
+        } finally {
+            close.release()
+        }
+        assertIs<AppResult.Success<*>>(repository.drainOutbox(profileId))
+        val history = gateway.uploaded.flatten().filter { it.id == switch.id }
+        assertEquals(listOf(4.seconds), history.map { it.progress.timeListened })
+        assertEquals(4.minutes, server.position)
     }
 
     private data class Switch(val id: String, val closing: Job)

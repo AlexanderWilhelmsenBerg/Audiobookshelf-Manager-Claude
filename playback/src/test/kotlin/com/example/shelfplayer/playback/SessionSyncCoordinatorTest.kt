@@ -949,9 +949,7 @@ private class RecordingSessionSyncRepository : TestSessionSyncRepository() {
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
-private fun kotlinx.coroutines.test.TestScope.coordinator(
-    repository: SessionSyncRepository,
-): SessionSyncCoordinator {
+private fun kotlinx.coroutines.test.TestScope.coordinator(repository: SessionSyncRepository): SessionSyncCoordinator {
     val clock = TestAppClock()
     return coordinator(repository, clock, volumeEffectsForTest(UnconfinedTestDispatcher(testScheduler), clock))
 }
