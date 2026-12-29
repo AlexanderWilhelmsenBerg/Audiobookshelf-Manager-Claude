@@ -86,7 +86,7 @@ class PhoneBookRelockTest {
     }
 
     @Test
-    fun reviewSettledStopBeforeNewBook() = runTest {
+    fun `a replacement survives a settled Stop on the previous book`() = runTest {
         Phone(this).use { phone ->
             phone.attachOriginal()
             phone.queuedStop(settled = true)
@@ -110,7 +110,7 @@ class PhoneBookRelockTest {
     }
 
     @Test
-    fun reviewEarlierStopBeforeNewBook() = runTest {
+    fun `a named Stop finishes before a replacement can start on the same player`() = runTest {
         Phone(this).use { phone ->
             phone.attachOriginal()
             phone.queuedStop()
@@ -203,6 +203,14 @@ class PhoneBookRelockTest {
         Phone(this, seekable = true).use { phone ->
             phone.attachOriginal()
             phone.checkChapters()
+        }
+    }
+
+    @Test
+    fun `a named Pause targets the installed book before the controller receives its new timeline`() = runTest {
+        Phone(this).use { phone ->
+            phone.attachOriginal()
+            phone.pauseInstalled()
         }
     }
 
@@ -506,27 +514,34 @@ class PhoneBookRelockTest {
             assertFalse(fixture.player.playWhenReady, "Open Player prepared a book with Play still requested")
         }
 
+        suspend fun pauseInstalled() {
+            assertIs<AppResult.Success<Unit>>(controller.play(REPLACEMENT.bookId))
+            assertTrue(fixture.player.playWhenReady)
+            val paused = controller.system.controlExistingBook(OWNER, REPLACEMENT.bookId, ExistingPlaybackAction.Pause) {
+                true
+            }
+            assertTrue(paused)
+            assertFalse(fixture.player.playWhenReady)
+            assertEquals(REPLACEMENT.bookId.value, fixture.player.currentMediaItem?.mediaId)
+        }
+
         suspend fun queuedStop(settled: Boolean = false) {
             val stopped = controller.system.controlExistingBook(OWNER, ORIGINAL.bookId, ExistingPlaybackAction.Stop) {
                 true
             }
             assertTrue(stopped)
-            if (settled) pumpUntil { controller.state.value.bookId == null && fixture.player.currentMediaItem == null }
+            assertEquals(null, fixture.player.currentMediaItem, "The named Stop must clear its own queue immediately")
+            if (settled) pumpUntil { controller.state.value.bookId == null }
             // The TV UI opens the next book through SystemAccess. Authorization succeeds in this fixture.
             val result = controller.system.open(REPLACEMENT.bookId, OWNER, startPlaying = true) { true }
             assertIs<AppResult.Success<Unit>>(result)
             assertEquals(REPLACEMENT.bookId.value, fixture.player.currentMediaItem?.mediaId)
-            val generation = fixture.commandGeneration()
-            if (settled) {
-                pumpUntil { controller.state.value.bookId == REPLACEMENT.bookId }
-            } else {
-                pumpUntil { fixture.commandGeneration() != generation }
-            }
-            repeat(20) {
-                scope.runCurrent()
-                shadowOf(Looper.getMainLooper()).idle()
-            }
+            pumpUntil { controller.state.value.bookId == REPLACEMENT.bookId }
+            // Drain the earlier command callbacks after the new installation has become visible.
+            shadowOf(Looper.getMainLooper()).idle()
+            scope.runCurrent()
             assertEquals(REPLACEMENT.bookId.value, fixture.player.currentMediaItem?.mediaId)
+            assertTrue(fixture.player.playWhenReady)
         }
 
         suspend fun repeatBookDuringClose() {

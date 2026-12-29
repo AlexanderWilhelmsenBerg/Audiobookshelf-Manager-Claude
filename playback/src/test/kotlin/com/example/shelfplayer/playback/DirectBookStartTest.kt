@@ -438,6 +438,7 @@ class DirectBookStartTest {
             starts.controller.stop()
             runCurrent()
             starts.finish(FIRST)
+            starts.flushSessionCommands()
             assertTrue(starts.accepted.isEmpty())
             assertNull(starts.media.currentMediaItem)
             starts.assertNoOpenResult()

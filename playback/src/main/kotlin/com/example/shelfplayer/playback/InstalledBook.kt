@@ -15,6 +15,14 @@ internal class InstalledBook(
     val owner = MediaItems.ownerOf(item)
     val position: Duration get() = player.installedPositionMs.milliseconds
 
+    fun play(): Boolean = player.transportInstalled(play = true, current)
+
+    fun pause(): Boolean = player.transportInstalled(play = false, current)
+
+    fun toggle(): Boolean = if (player.installedPlayIntent) pause() else play()
+
+    fun stop(command: () -> Long): Boolean = current() && player.stopInstalled(command, current)
+
     fun seek(position: Duration): Boolean = current() && player.seekInstalled(position.inWholeMilliseconds)
 
     fun setSpeed(speed: PlaybackSpeed): Boolean = current() && player.setInstalledSpeed(speed.value)

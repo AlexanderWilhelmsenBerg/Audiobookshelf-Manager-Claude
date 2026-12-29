@@ -196,12 +196,40 @@ internal class ResumeFreshnessPlayer(
         }
     }
 
-    public override fun handleStop(): ListenableFuture<*> {
-        if (!allowEffects()) return Futures.immediateVoidFuture()
-        return movement(PlaybackMovement.Stop) {
-            if (!invalidate(ResumeInvalidation.Stop)) return@movement Futures.immediateFuture(false)
+    internal val installedPlayIntent: Boolean get() = delegate.hasPlayIntent()
+
+    /** Keep the usual guarded Play and Pause effects, without queuing a command against a later book. */
+    internal fun transportInstalled(play: Boolean, current: () -> Boolean): Boolean {
+        if (!current() || !allowEffects() || !delegate.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)) return false
+        if (play && (delegate.playerError != null || delegate.playbackState == Player.STATE_IDLE)) prepare()
+        if (play && current() && delegate.playbackState == Player.STATE_ENDED) seekToDefaultPosition()
+        if (!current()) return false
+        if (play) play() else pause()
+        return current()
+    }
+
+    public override fun handleStop(): ListenableFuture<*> = guardedStop { super.handleStop() }
+
+    private inline fun guardedStop(stop: () -> ListenableFuture<*>) = movement(PlaybackMovement.Stop) {
+        if (!invalidate(ResumeInvalidation.Stop)) return@movement Futures.immediateFuture(false)
+        stop()
+    }
+
+    /** Stop can synchronously notify listeners. Never clear a replacement or undo a newer transport command. */
+    internal fun stopInstalled(command: () -> Long, current: () -> Boolean): Boolean {
+        if (!delegate.isCommandAvailable(Player.COMMAND_STOP) ||
+            !delegate.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+        ) {
+            return false
+        }
+        var stoppedAt: Long? = null
+        guardedStop {
+            stoppedAt = command()
             super.handleStop()
         }
+        if (stoppedAt != command() || !current()) return false
+        if (delegate.mediaItemCount > 0) handleRemoveMediaItems(0, delegate.mediaItemCount)
+        return delegate.mediaItemCount == 0
     }
 
     private fun queueMutation(fromIndex: Int, toIndex: Int): PlaybackMovement =

@@ -335,8 +335,11 @@ class PlaybackController @Inject constructor(
             ) {
                 return@withContext
             }
-            checkpoint.media.stop()
-            checkpoint.media.clearMediaItems()
+            val book = installedBook() ?: return@withContext
+            val item = checkpoint.media.currentMediaItem ?: return@withContext
+            if (book.owner == checkpoint.owner.profileId && book.bookId == MediaItems.bookIdOf(item)) {
+                book.stop(::serviceCommand)
+            }
         }
 
         /** Open through the TV's own account. Read the final position only after the session is playable. */
@@ -392,31 +395,15 @@ class PlaybackController @Inject constructor(
             stillAuthorized: suspend () -> Boolean,
         ): Boolean = withContext(mainDispatcher) {
             if (!stillAuthorized() || !owner.isCurrent(profileRepository)) return@withContext false
-            val media = controller?.takeIf { it.isConnected } ?: return@withContext false
-            val item = media.currentMediaItem?.takeIf { it.isRealBook() } ?: return@withContext false
-            if (MediaItems.ownerOf(item) != owner.profileId ||
-                MediaItems.bookIdOf(item) != bookId || !liveSession.matchesBook(controllerToken, item)
-            ) {
-                return@withContext false
-            }
+            val book = installedBook() ?: return@withContext false
+            if (book.owner != owner.profileId || book.bookId != bookId) return@withContext false
             when (action) {
-                ExistingPlaybackAction.Play -> media.playOrResume()
-
-                ExistingPlaybackAction.Pause -> media.pause()
-
-                ExistingPlaybackAction.Stop -> {
-                    media.stop()
-                    media.clearMediaItems()
-                }
-
-                ExistingPlaybackAction.Toggle -> if (media.hasPlayIntent()) media.pause() else media.playOrResume()
-
-                is ExistingPlaybackAction.Skip -> {
-                    val book = installedBook() ?: return@withContext false
-                    return@withContext seek(book, book.position + action.delta, PlaybackEvent.Skip)
-                }
+                ExistingPlaybackAction.Play -> book.play()
+                ExistingPlaybackAction.Pause -> book.pause()
+                ExistingPlaybackAction.Stop -> book.stop(::serviceCommand)
+                ExistingPlaybackAction.Toggle -> book.toggle()
+                is ExistingPlaybackAction.Skip -> seek(book, book.position + action.delta, PlaybackEvent.Skip)
             }
-            true
         }
     }
 
@@ -677,8 +664,7 @@ class PlaybackController @Inject constructor(
     fun stop() {
         applicationScope.launch(mainDispatcher) {
             retirePhoneOpen()
-            controller?.stop()
-            controller?.clearMediaItems()
+            if (controller?.isConnected == true) liveSession.stop(controllerToken, ::serviceCommand)
         }
     }
 
@@ -974,7 +960,7 @@ private fun List<Chapter>.forBook(id: LibraryItemId): List<Chapter> =
 private const val TV_PAUSE_TIMEOUT_MS = 1_500L
 private const val TV_PAUSE_POLL_MS = 20L
 
-private fun Player.hasPlayIntent(): Boolean =
+internal fun Player.hasPlayIntent(): Boolean =
     playWhenReady && playerError == null && playbackState != Player.STATE_ENDED
 
 /**

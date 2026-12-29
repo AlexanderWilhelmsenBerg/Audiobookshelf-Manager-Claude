@@ -92,8 +92,12 @@ class LivePlaybackSession @Inject constructor() {
         positions: AudioOutputRouter.PositionAccess,
     ): PlaybackUiState? = playerFor(token)?.installedPlayback(chapters, positions)
 
-    internal fun matchesBook(token: SessionToken?, expected: MediaItem): Boolean =
-        sameBook(playerFor(token)?.installedItem, expected)
+    /** An ordinary Stop also revokes an empty session's pending Play or a display-only holder. */
+    internal fun stop(token: SessionToken?, command: () -> Long) {
+        val player = playerFor(token) ?: return
+        val item = player.installedItem
+        player.stopInstalled(command) { playerFor(token) === player && player.installedItem === item }
+    }
 
     /**
      * PLAY-002. On the player thread, route even an already-paused transfer through the normal
