@@ -82,15 +82,39 @@ internal class ResumeFreshnessPlayer(
     public override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
         if (!allowEffects()) return Futures.immediateVoidFuture()
         val target = relativeTarget(seekCommand)
-        return movement(PlaybackMovement.Seek) {
-            if (!invalidate(ResumeInvalidation.Seek)) return@movement Futures.immediateFuture(false)
-            onPositionWrite(PlaybackPositionWrite.SessionSeek, target ?: positionMs)
+        return guardedSeek(target ?: positionMs) {
             if (target == null) {
                 super.handleSeek(mediaItemIndex, positionMs, seekCommand)
             } else {
                 super.handleSeek(delegate.currentMediaItemIndex, target, Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
             }
         }
+    }
+
+    internal val installedPositionMs: Long get() = movementEffects.positionMs()
+
+    internal fun seekInstalled(positionMs: Long): Boolean {
+        if (!delegate.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) return false
+        var issued = false
+        guardedSeek(positionMs) {
+            delegate.seekTo(positionMs)
+            issued = true
+            Futures.immediateVoidFuture()
+        }
+        return issued
+    }
+
+    private inline fun guardedSeek(positionMs: Long, seek: () -> ListenableFuture<*>) =
+        movement(PlaybackMovement.Seek) {
+            if (!invalidate(ResumeInvalidation.Seek)) return@movement Futures.immediateFuture(false)
+            onPositionWrite(PlaybackPositionWrite.SessionSeek, positionMs)
+            seek()
+        }
+
+    internal fun setInstalledSpeed(speed: Float): Boolean {
+        if (!allowEffects() || !delegate.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH)) return false
+        delegate.setPlaybackSpeed(speed)
+        return true
     }
 
     /** #197 — a relative command becomes an absolute position in the single book window; null if not relative. */

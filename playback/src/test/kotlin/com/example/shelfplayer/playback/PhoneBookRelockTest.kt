@@ -5,8 +5,11 @@ import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import com.example.shelfplayer.core.model.AppResult
 import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ProfileId
+import com.example.shelfplayer.core.model.ServerId
+import com.example.shelfplayer.core.model.library.Chapter
 import com.example.shelfplayer.core.model.library.PlayableTrack
 import com.example.shelfplayer.core.model.library.PlaybackSession
+import com.example.shelfplayer.core.model.playback.PlaybackEvent
 import com.example.shelfplayer.core.model.playback.PlaybackSettings
 import com.example.shelfplayer.core.model.playback.PlaybackSpeed
 import com.example.shelfplayer.core.model.playback.SessionProgress
@@ -59,7 +62,7 @@ import kotlin.time.Duration.Companion.seconds
 @LooperMode(LooperMode.Mode.PAUSED)
 class PhoneBookRelockTest {
     @Test
-    fun reviewImmediateSpeed() = runTest {
+    fun `immediate speed selection is saved for the newly installed book`() = runTest {
         Phone(this).use { phone ->
             phone.attachOriginal()
             phone.changeSpeed(refresh = false)
@@ -67,7 +70,7 @@ class PhoneBookRelockTest {
     }
 
     @Test
-    fun reviewSettledSpeed() = runTest {
+    fun `speed selection after controller refresh still targets the installed book`() = runTest {
         Phone(this).use { phone ->
             phone.attachOriginal()
             phone.changeSpeed(refresh = true)
@@ -115,7 +118,7 @@ class PhoneBookRelockTest {
     }
 
     @Test
-    fun reviewImmediateSkip() = runTest {
+    fun `immediate skip starts at the new position and records history for the installed book`() = runTest {
         Phone(this, seekable = true).use { phone ->
             phone.attachOriginal()
             phone.immediateSkip(refresh = false)
@@ -123,7 +126,7 @@ class PhoneBookRelockTest {
     }
 
     @Test
-    fun reviewSettledSkip() = runTest {
+    fun `skip after controller refresh uses the same position and history owner`() = runTest {
         Phone(this, seekable = true).use { phone ->
             phone.attachOriginal()
             phone.immediateSkip(refresh = true)
@@ -184,6 +187,22 @@ class PhoneBookRelockTest {
         Phone(this).use { phone ->
             phone.attachOriginal()
             phone.armBeforeRefresh()
+        }
+    }
+
+    @Test
+    fun `an earlier speed reset cannot change the new book after the repository resumes`() = runTest {
+        Phone(this).use { phone ->
+            phone.attachOriginal()
+            phone.delayedSpeedReset()
+        }
+    }
+
+    @Test
+    fun `chapter commands use the installed book and ignore a selection from the old book`() = runTest {
+        Phone(this, seekable = true).use { phone ->
+            phone.attachOriginal()
+            phone.checkChapters()
         }
     }
 
@@ -290,18 +309,36 @@ class PhoneBookRelockTest {
         }
         private val library = playbackDependencyProxy<LibraryRepository> { flowOf(null) }
         private var savedSpeedBook: LibraryItemId? = null
+        private val resetting = CompletableDeferred<Unit>()
+        private val allowReset = CompletableDeferred<Unit>()
+        private val jumps = mutableListOf<Jump>()
         private val unusedSettings = unusedPlaybackDependency<PlaybackSettingsRepository>()
         private val settings = object : PlaybackSettingsRepository by unusedSettings {
             override fun observeSettings() = flowOf(PlaybackSettings.Default)
-            override suspend fun speedFor(bookId: LibraryItemId) = PlaybackSpeed.Normal
+            override suspend fun speedFor(bookId: LibraryItemId): PlaybackSpeed {
+                if (bookId != ORIGINAL.bookId) return PlaybackSpeed.Normal
+                resetting.complete(Unit)
+                allowReset.await()
+                return PlaybackSpeed.of(1.75f)
+            }
             override suspend fun setSpeedFor(bookId: LibraryItemId, speed: PlaybackSpeed?): AppResult<Unit> {
                 savedSpeedBook = bookId
                 return AppResult.Success(Unit)
             }
         }
-        private val history = playbackDependencyProxy<PlaybackHistoryRepository> { method ->
-            check(method.substringBefore('-') == "record")
-            Unit
+        private val unusedHistory = unusedPlaybackDependency<PlaybackHistoryRepository>()
+        private val history = object : PlaybackHistoryRepository by unusedHistory {
+            override suspend fun record(
+                bookId: LibraryItemId,
+                event: PlaybackEvent,
+                from: Duration?,
+                to: Duration,
+                detail: Duration?,
+                at: Instant?,
+                owner: ProfileId?,
+            ) {
+                if (from != null) jumps += Jump(bookId, owner, event, from, to)
+            }
         }
         private val opener = OpenPlaybackSessionUseCase(
             profiles,
@@ -402,6 +439,32 @@ class PhoneBookRelockTest {
             assertEquals(REPLACEMENT.bookId, savedSpeedBook)
         }
 
+        suspend fun delayedSpeedReset() {
+            controller.clearSpeedOverride()
+            pumpUntil { resetting.isCompleted }
+            assertEquals(ORIGINAL.bookId, savedSpeedBook)
+            assertIs<AppResult.Success<Unit>>(controller.play(REPLACEMENT.bookId))
+            pumpUntil { controller.state.value.bookId == REPLACEMENT.bookId }
+            allowReset.complete(Unit)
+            scope.runCurrent()
+            shadowOf(Looper.getMainLooper()).idle()
+            scope.runCurrent()
+            assertEquals(1f, fixture.player.playbackParameters.speed)
+            assertEquals(PlaybackSpeed.Normal, controller.state.value.speed)
+        }
+
+        suspend fun checkChapters() {
+            assertIs<AppResult.Success<Unit>>(controller.play(REPLACEMENT.bookId))
+            controller.skipToNextChapter()
+            scope.runCurrent()
+            assertEquals(60.seconds, fixture.player.bookPosition())
+            controller.seekToChapter(ORIGINAL.chapters.first())
+            scope.runCurrent()
+            assertEquals(60.seconds, fixture.player.bookPosition())
+            val expected = Jump(REPLACEMENT.bookId, OWNER.profileId, PlaybackEvent.Chapter, 30.seconds, 60.seconds)
+            assertEquals(listOf(expected), jumps)
+        }
+
         suspend fun immediateSkip(refresh: Boolean) {
             assertIs<AppResult.Success<Unit>>(controller.play(REPLACEMENT.bookId))
             if (refresh) pumpUntil { controller.state.value.bookId == REPLACEMENT.bookId }
@@ -415,6 +478,9 @@ class PhoneBookRelockTest {
             pumpUntil { fixture.commandGeneration() != generation }
             assertEquals(REPLACEMENT.bookId.value, fixture.player.currentMediaItem?.mediaId)
             assertEquals(40.seconds, fixture.player.bookPosition(), "controller started at $before")
+            pumpUntil { jumps.isNotEmpty() }
+            val expected = Jump(REPLACEMENT.bookId, OWNER.profileId, PlaybackEvent.Skip, 30.seconds, 40.seconds)
+            assertEquals(listOf(expected), jumps)
         }
 
         suspend fun stopThenOpenPlayer(pauseFirst: Boolean = false) {
@@ -573,6 +639,14 @@ class PhoneBookRelockTest {
         }
     }
 
+    private data class Jump(
+        val book: LibraryItemId,
+        val owner: ProfileId?,
+        val event: PlaybackEvent,
+        val from: Duration,
+        val to: Duration,
+    )
+
     private companion object {
         const val MAX_PUMPS = 10_000
         val OWNER = PlaybackOpenOwner(ProfileId("listener"), 0L)
@@ -589,7 +663,10 @@ class PhoneBookRelockTest {
             startAt = position,
             duration = 1.hours,
             tracks = listOf(PlayableTrack(0, "file:///fixture", Duration.ZERO, 1.hours, "audio/mp4", false)),
-            chapters = emptyList(),
+            chapters = listOf(
+                Chapter(ServerId("server"), LibraryItemId(book), 0, "One", Duration.ZERO, 60.seconds),
+                Chapter(ServerId("server"), LibraryItemId(book), 1, "Two", 60.seconds, 1.hours),
+            ),
         )
     }
 }

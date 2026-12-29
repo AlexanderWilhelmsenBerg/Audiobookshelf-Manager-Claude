@@ -411,8 +411,10 @@ class PlaybackController @Inject constructor(
 
                 ExistingPlaybackAction.Toggle -> if (media.hasPlayIntent()) media.pause() else media.playOrResume()
 
-                is ExistingPlaybackAction.Skip ->
-                    seek(media, audioOutputs.positions.effectivePosition(media) + action.delta, PlaybackEvent.Skip)
+                is ExistingPlaybackAction.Skip -> {
+                    val book = installedBook() ?: return@withContext false
+                    return@withContext seek(book, book.position + action.delta, PlaybackEvent.Skip)
+                }
             }
             true
         }
@@ -590,76 +592,46 @@ class PlaybackController @Inject constructor(
      */
     private fun MediaController.needsPreparing(): Boolean = playerError != null || playbackState == Player.STATE_IDLE
 
-    /**
-     * PRODUCT_SPEC PLAY-003 — seeks to a position on the **book's** timeline.
-     *
-     * The conversion goes through [GlobalTimeline], on a track list rebuilt from the playlist's own
-     * metadata. That is deliberate rather than convenient: the resume seek uses the same function, so a
-     * dragged seek bar and a resumed book cannot disagree about where a position is — which on a
-     * multi-file book is the difference between landing in the right chapter and the wrong file.
-     *
-     * Clamped by [GlobalTimeline] at both ends, so a bar dragged to its extreme lands on a real
-     * position rather than past the last track.
-     */
-    fun seekTo(position: Duration) = seekTo(position, PlaybackEvent.Seek)
+    /** PLAY-003. Reconnect first, then resolve the installed item and its cursor on the player thread. */
+    fun seekTo(position: Duration) = jump(PlaybackEvent.Seek) { position }
 
-    /**
-     * The seek every other jump goes through, carrying **why**.
-     *
-     * The reason is what makes the history pane readable — "chapter" and "back 30" are different events to a
-     * listener even though they are the same call — and it is recorded here rather than at each call site so
-     * that no route can move the position without leaving a trace.
-     */
-    private fun seekTo(position: Duration, event: PlaybackEvent) {
+    private fun installedBook(): InstalledBook? =
+        if (controller?.isConnected == true) liveSession.installedBook(controllerToken) else null
+
+    private fun jump(event: PlaybackEvent, target: (InstalledBook) -> Duration?) {
         applicationScope.launch(mainDispatcher) {
             retirePhoneOpen()
-            // `connect()`, not the cached field. Reading `controller` directly was R-87's mechanism: a seek
-            // arriving after the controller had been released returned here silently, and the caller had no
-            // way to tell a dropped seek from a completed one. Connecting costs nothing when one is already
-            // held — `connect` returns the cached instance — and the item-count guard below is what stops a
-            // seek with no session from doing anything.
-            val media = connect() ?: return@launch
-            if (media.mediaItemCount == 0) return@launch
-            seek(media, position, event)
+            connect() ?: return@launch
+            val book = installedBook() ?: return@launch
+            val to = target(book) ?: return@launch
+            seek(book, to, event)
         }
     }
 
-    private fun seek(media: MediaController, position: Duration, event: PlaybackEvent) {
-        val bookId = media.currentMediaItem?.let(MediaItems::bookIdOf)
-        val owner = media.currentMediaItem?.let(MediaItems::ownerOf)
-        val from = audioOutputs.positions.effectivePosition(media)
+    private fun seek(book: InstalledBook, position: Duration, event: PlaybackEvent): Boolean {
+        val from = book.position
         val to = position.coerceAtLeast(Duration.ZERO)
-        media.seekTo(to.inWholeMilliseconds)
-        publish(media)
-        if (bookId != null) applicationScope.launch { history.record(bookId, event, from, to, owner = owner) }
+        if (!book.seek(to)) return false
+        controller?.let(::publish)
+        applicationScope.launch { history.record(book.bookId, event, from, to, owner = book.owner) }
+        return true
     }
 
-    /**
-     * PRODUCT_SPEC PLAY-003 — chapter navigation, independent of file boundaries.
-     *
-     * Both go through [seekTo], so a chapter that begins mid-file lands mid-file. That is the whole point
-     * of PLAY-003: a chapter boundary and a track boundary are different things, and navigating by the
-     * former must not be limited to the latter.
-     *
-     * Doing nothing at either end of the book is deliberate. "Next" on the last chapter has nowhere to
-     * go, and wrapping to the start — or stopping playback — would be a surprise rather than a feature.
-     */
-    fun skipToNextChapter() {
-        applicationScope.launch(mainDispatcher) {
-            val target = GlobalTimeline.nextChapterStart(chapters, currentPosition() ?: return@launch)
-            target?.let { seekTo(it, PlaybackEvent.Chapter) }
-        }
+    /** A chapter list may still describe the previous controller timeline. */
+    fun skipToNextChapter() = jump(PlaybackEvent.Chapter) { book ->
+        GlobalTimeline.nextChapterStart(chapters.forBook(book.bookId), book.position)
     }
 
-    fun skipToPreviousChapter() {
-        applicationScope.launch(mainDispatcher) {
-            val target = GlobalTimeline.previousChapterStart(chapters, currentPosition() ?: return@launch)
-            target?.let { seekTo(it, PlaybackEvent.Chapter) }
-        }
+    fun skipToPreviousChapter() = jump(PlaybackEvent.Chapter) { book ->
+        GlobalTimeline.previousChapterStart(chapters.forBook(book.bookId), book.position)
     }
 
-    /** PRODUCT_SPEC PLAY-003 — jumps to a chapter chosen from a list. */
-    fun seekToChapter(chapter: Chapter) = seekTo(chapter.start, PlaybackEvent.Chapter)
+    fun seekToChapter(chapter: Chapter) = jump(PlaybackEvent.Chapter) { book ->
+        chapter.start.takeIf { chapter.bookId == book.bookId }
+    }
+
+    /** An asynchronous reset must yield to a more recent speed choice, even within one book. */
+    private var speedRevision = 0L
 
     /**
      * PRODUCT_SPEC PLAY-007 — sets the speed for the book playing now, and remembers it for that book.
@@ -673,52 +645,27 @@ class PlaybackController @Inject constructor(
      */
     fun setSpeed(speed: PlaybackSpeed) {
         applicationScope.launch(mainDispatcher) {
-            val media = controller ?: return@launch
-            val bookId = media.currentMediaItem?.let(MediaItems::bookIdOf) ?: return@launch
-            media.setPlaybackSpeed(speed.value)
-            _state.value = _state.value.copy(speed = speed)
-            playbackSettings.setSpeedFor(bookId, speed)
+            val book = installedBook() ?: return@launch
+            speedRevision++
+            if (!book.setSpeed(speed)) return@launch
+            controller?.let(::publish)
+            playbackSettings.setSpeedFor(book.bookId, speed)
         }
     }
 
-    /**
-     * Clears the book's override so it follows the profile default again, and applies that default now.
-     *
-     * Two different things — "no override" and "an override that happens to equal the default" — and this is
-     * the first (see `PlaybackSettingsRepository.setSpeedFor`).
-     */
+    /** Remove the override on the original book, even if the listener moves on during the write. */
     fun clearSpeedOverride() {
         applicationScope.launch(mainDispatcher) {
-            val media = controller ?: return@launch
-            val bookId = media.currentMediaItem?.let(MediaItems::bookIdOf) ?: return@launch
-            playbackSettings.setSpeedFor(bookId, null)
-            val fallback = playbackSettings.speedFor(bookId)
-            media.setPlaybackSpeed(fallback.value)
-            _state.value = _state.value.copy(speed = fallback)
+            val book = installedBook() ?: return@launch
+            val request = ++speedRevision
+            playbackSettings.setSpeedFor(book.bookId, null)
+            val fallback = playbackSettings.speedFor(book.bookId)
+            if (request == speedRevision && book.setSpeed(fallback)) controller?.let(::publish)
         }
     }
 
-    /** Where the book is now, or `null` when nothing is loaded. Main thread only. */
-    private fun currentPosition(): Duration? {
-        val media = controller ?: return null
-        media.currentMediaItem ?: return null
-        return audioOutputs.positions.effectivePosition(media)
-    }
-
-    /**
-     * PRODUCT_SPEC PLAY-007 — skips [delta] along the book, forwards or backwards.
-     *
-     * Still expressed as a seek rather than as `Player.seekForward`, even though ADR-0016 removed the
-     * reason it had to be: Media3's own skip uses its configured increment, and PLAY-007's is ours and is
-     * configurable per direction.
-     */
-    fun skipBy(delta: Duration) {
-        applicationScope.launch(mainDispatcher) {
-            val media = controller ?: return@launch
-            media.currentMediaItem ?: return@launch
-            seekTo(audioOutputs.positions.effectivePosition(media) + delta, PlaybackEvent.Skip)
-        }
-    }
+    /** PLAY-007. Resolve the skip from the effective position, including a protected headset cursor. */
+    fun skipBy(delta: Duration) = jump(PlaybackEvent.Skip) { it.position + delta }
 
     /**
      * PRODUCT_SPEC PLAY-004 — stops playback and lets the service go.
@@ -941,7 +888,8 @@ class PlaybackController @Inject constructor(
     }
 
     private fun publish(media: MediaController) {
-        val next = media.playbackUiState(chapters, audioOutputs.positions.effectivePosition(media))
+        val next = controllerToken?.let { liveSession.installedPlayback(it, chapters, audioOutputs.positions) }
+            ?: media.playbackUiState(chapters, audioOutputs.positions.effectivePosition(media))
         if (hasCrossedInto(next.currentChapter)) bookChanges.onChapterCrossed()
         lastChapter = next.currentChapter
         val opening = _state.value.openingBookId
@@ -993,7 +941,8 @@ internal fun Player.playbackUiState(
 ): PlaybackUiState {
     val item: MediaItem? = currentMediaItem
     val position = if (item == null) Duration.ZERO else effectivePosition
-    val chapter = if (item == null) null else GlobalTimeline.chapterAt(chapters, position)
+    val currentChapters = item?.let { chapters.forBook(MediaItems.bookIdOf(it)) }.orEmpty()
+    val chapter = GlobalTimeline.chapterAt(currentChapters, position)
     return PlaybackUiState(
         bookId = item?.let(MediaItems::bookIdOf),
         // PLAY-008 / PD-002: the countdown is shown by the Sleep action; the session title may carry the clock.
@@ -1004,7 +953,7 @@ internal fun Player.playbackUiState(
         isLoading = playbackState == Player.STATE_BUFFERING,
         position = position,
         duration = if (item == null) Duration.ZERO else bookDuration(),
-        chapters = if (item == null) emptyList() else GlobalTimeline.ordered(chapters),
+        chapters = GlobalTimeline.ordered(currentChapters),
         currentChapter = chapter,
         // Read from the player rather than from the settings, so the state always reports what is
         // actually happening — including a speed something else set through the media session.
@@ -1018,6 +967,9 @@ internal fun Player.playbackUiState(
         isResumePlaceholder = item?.let(MediaItems::isResumePlaceholder) == true,
     )
 }
+
+private fun List<Chapter>.forBook(id: LibraryItemId): List<Chapter> =
+    if (firstOrNull()?.bookId == id) this else emptyList()
 
 private const val TV_PAUSE_TIMEOUT_MS = 1_500L
 private const val TV_PAUSE_POLL_MS = 20L

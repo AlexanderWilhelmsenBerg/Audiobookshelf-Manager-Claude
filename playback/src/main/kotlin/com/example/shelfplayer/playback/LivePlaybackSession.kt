@@ -78,6 +78,13 @@ class LivePlaybackSession @Inject constructor() {
         session?.takeIf { _token.value == token }?.player as? ResumeFreshnessPlayer
     }
 
+    /** Take one player-thread snapshot for a command, even if the controller still presents the old book. */
+    internal fun installedBook(token: SessionToken?): InstalledBook? {
+        val player = playerFor(token) ?: return null
+        val item = player.installedItem?.takeUnless(MediaItems::isResumePlaceholder) ?: return null
+        return InstalledBook(player, item) { playerFor(token) === player && player.installedItem === item }
+    }
+
     /** A TV may request status or send a command before the controller receives the new timeline. */
     internal fun installedPlayback(
         token: SessionToken,
