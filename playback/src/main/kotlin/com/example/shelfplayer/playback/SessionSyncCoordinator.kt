@@ -599,7 +599,7 @@ class SessionSyncCoordinator @Inject constructor(
         fun checkpointStored(checkpoint: BookChangeClose) {
             // Offline Room rows already accumulated this interval. A live session still owes
             // the delta to its server if the proposed book change is rejected.
-            if (!live) unsent = Duration.ZERO
+            if (!live || checkpoint.listeningStored) unsent = Duration.ZERO
             // Shutdown can retire a cleared player while its checkpoint is still being written.
             if (retired) checkpoint.release() else held = checkpoint
         }

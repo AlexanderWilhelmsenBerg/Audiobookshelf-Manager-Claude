@@ -75,6 +75,10 @@ interface SessionOutboxDao {
         updatedAt: Long,
     ): Int
 
+    /** Keep future intervals on the same local UUID after a live write was deliberately withheld. */
+    @Query("UPDATE playback_sessions SET remoteSessionId = NULL WHERE sessionId = :sessionId")
+    suspend fun useBatchDelivery(sessionId: String)
+
     /** Retire abandoned preparations and untouched starts. Neither contains listening history. */
     @Query(
         """

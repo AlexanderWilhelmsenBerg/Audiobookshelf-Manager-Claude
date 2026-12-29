@@ -137,6 +137,9 @@ interface SessionSyncRepository {
 
 /** Send a previously persisted close once the replacement owns playback. */
 fun interface BookChangeClose {
+    /** A local batch snapshot already contains this interval, even after a live session changes route. */
+    val listeningStored: Boolean get() = false
+
     /** Protect the successor from drains before publication until [release] after local writes. */
     fun reserveSuccessor(sessionId: String) = Unit
 

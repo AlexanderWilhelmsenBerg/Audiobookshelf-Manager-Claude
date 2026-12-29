@@ -224,6 +224,7 @@ constructor(
             val reservation = row.remoteSessionId?.let { Any() }
             record(row, reservation)
             object : BookChangeClose {
+                override val listeningStored = row.remoteSessionId == null
                 private var successor: Successor? = null
 
                 override fun reserveSuccessor(sessionId: String) {
@@ -375,7 +376,7 @@ constructor(
     ): PlaybackSessionEntity {
         // A previous batch may already have credited this UUID. Keep it settled even if the process
         // dies before a live zero-delta close. Reopening it with 0 would replace the uploaded history.
-        val unchanged = remoteSessionId != null && repeatsObservation(progress, updatedAt)
+        val unchanged = repeatsObservation(progress, updatedAt)
         if (unchanged && (state == SessionOutboxState.SYNCED || state == SessionOutboxState.UNOBSERVED)) return this
         return copy(
             positionMillis = progress.position.inWholeMilliseconds.coerceAtLeast(0),
@@ -418,8 +419,13 @@ constructor(
         // A recovered connection must not acknowledge a retained interval by sending a zero delta.
         val settled = stored.state == SessionOutboxState.SYNCED
         val retained = !settled && progress.timeListened == Duration.ZERO && stored.timeListenedMillis > 0
-        if (retained || requiresBatch(previous, stored)) {
-            return AppResult.Success(if (settled) SyncOutcome.Unacknowledged else SyncOutcome.Queued)
+        if (retained) return AppResult.Success(SyncOutcome.Queued)
+        if (requiresBatch(previous, stored)) {
+            if (settled) return AppResult.Success(SyncOutcome.Unacknowledged)
+            // No live request went out. Future deltas must extend this same offline UUID, including
+            // after a drain or process interruption. Never infer this from a missing live reply.
+            outbox.useBatchDelivery(sessionId)
+            return AppResult.Success(SyncOutcome.Queued)
         }
         val profileId = ProfileId(stored.profileId)
         val result = if (closing) {

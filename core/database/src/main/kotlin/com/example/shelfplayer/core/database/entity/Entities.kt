@@ -561,7 +561,7 @@ data class PlaybackSessionEntity(
     val bookKey: String,
     /** The server's own item id, which is what the upload carries. `bookKey` is scoped and local. */
     val remoteBookId: String,
-    /** `null` for a session that was never opened against the server. */
+    /** Live delivery target. Null for local sessions and sessions committed to batch delivery. */
     val remoteSessionId: String?,
     val title: String,
     val author: String?,

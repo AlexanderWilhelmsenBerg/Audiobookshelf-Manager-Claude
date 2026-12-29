@@ -8,6 +8,7 @@ import com.example.shelfplayer.core.model.playback.OfflineSessionResult
 import com.example.shelfplayer.core.model.playback.ServerProgress
 import com.example.shelfplayer.core.model.playback.SessionProgress
 import com.example.shelfplayer.core.model.playback.SyncTrigger
+import com.example.shelfplayer.domain.repository.BookChangeClose
 import com.example.shelfplayer.domain.repository.PlaybackOpenOwner
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +62,30 @@ internal class SessionUploadRecoveryTest : DelayedCloseFixture() {
         val accepted = gateway.syncedProgress.map { it.timeListened } +
             gateway.uploaded.flatten().filter { it.id == switch.id }.map { it.progress.timeListened }
         assertEquals(4.seconds + more, accepted.fold(Duration.ZERO) { total, t -> total + t })
+    }
+
+    @Test
+    fun `a deferred interval stays under one offline UUID through a later checkpoint and drain`() = runTest {
+        val switch = switchAndRewind(this)
+        val row = assertNotNull(database.sessionOutboxDao().find(switch.id))
+        release.complete(Unit)
+        switch.closing.join()
+        gateway.syncedProgress.clear()
+        val pause = SessionProgress(5.minutes, session.duration, 4.seconds)
+        repository.syncOpenSession(switch.id, pause, Instant.ofEpochMilli(row.updatedAt), SyncTrigger.Paused)
+        applyUploadsOnServer()
+        assertEquals(AppResult.Success(1), repository.drainOutbox(profileId))
+        clock.advanceBy(7.seconds)
+        val extra = pause.copy(position = 307.seconds, timeListened = 7.seconds)
+        val check = repository.checkpointForChange(switch.id, extra, clock.now())
+        val checkpoint = assertIs<AppResult.Success<BookChangeClose>>(check).value
+        assertTrue(checkpoint.listeningStored)
+        checkpoint.send()
+        checkpoint.release()
+        assertEquals(AppResult.Success(1), repository.drainOutbox(profileId))
+        val history = gateway.uploaded.flatten().filter { it.id == switch.id }
+        assertEquals(listOf(4.seconds, 11.seconds), history.map { it.progress.timeListened })
+        assertTrue(gateway.syncedProgress.isEmpty())
     }
 
     @Test

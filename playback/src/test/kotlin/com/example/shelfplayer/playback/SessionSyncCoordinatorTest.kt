@@ -137,11 +137,15 @@ class SessionSyncCoordinatorTest {
     fun `a refused final checkpoint still delivers the durable outgoing interval`() =
         slowSwitch(offline = false, declineRefresh = true)
 
-    private fun slowSwitch(offline: Boolean, declineRefresh: Boolean = false) = runTest {
+    @Test
+    fun `a live session moved to batch delivery adds only audio since the checkpoint`() =
+        slowSwitch(offline = false, deferred = true)
+
+    private fun slowSwitch(offline: Boolean, declineRefresh: Boolean = false, deferred: Boolean = false) = runTest {
         val current = LibraryItemId("current")
         val next = LibraryItemId("next")
         val records = RecordingSessionSyncRepository()
-        val store = DelayedSwitchStore(records, declineRefresh)
+        val store = DelayedSwitchStore(records, declineRefresh, deferred)
         val clock = TestAppClock()
         val coordinator = coordinator(store, clock, PlaybackVolumeEffects(clock))
         var position = 42.minutes
@@ -168,12 +172,12 @@ class SessionSyncCoordinatorTest {
         assertEquals(2, store.attempts)
         val expected = when {
             declineRefresh -> 12.seconds
-            offline -> 3.seconds
+            offline || deferred -> 3.seconds
             else -> 15.seconds
         }
         assertEquals(expected, records.lastClosedProgress?.timeListened)
         assertEquals(if (declineRefresh) 42.minutes else position, records.lastClosedProgress?.position)
-        if (offline) assertEquals(15.seconds, store.committed)
+        if (offline || deferred) assertEquals(15.seconds, store.committed)
         assertEquals(0, store.held)
         assertFalse(store.reserved)
 
@@ -806,6 +810,7 @@ class SessionSyncCoordinatorTest {
 private class DelayedSwitchStore(
     private val records: RecordingSessionSyncRepository,
     private val declineRefresh: Boolean,
+    private val deferred: Boolean,
 ) : SessionSyncRepository by records {
     val entered = CompletableDeferred<SessionProgress>()
     val resume = CompletableDeferred<Unit>()
@@ -834,6 +839,7 @@ private class DelayedSwitchStore(
         committed += progress.timeListened
         held++
         return AppResult.Success(object : BookChangeClose {
+            override val listeningStored = deferred
             private var protectsNext = false
 
             override fun reserveSuccessor(sessionId: String) {
