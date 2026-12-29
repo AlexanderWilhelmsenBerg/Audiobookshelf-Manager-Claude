@@ -376,7 +376,7 @@ constructor(
         // A previous batch may already have credited this UUID. Keep it settled even if the process
         // dies before a live zero-delta close. Reopening it with 0 would replace the uploaded history.
         val unchanged = remoteSessionId != null && repeatsObservation(progress, updatedAt)
-        if (unchanged && state == SessionOutboxState.SYNCED) return this
+        if (unchanged && (state == SessionOutboxState.SYNCED || state == SessionOutboxState.UNOBSERVED)) return this
         return copy(
             positionMillis = progress.position.inWholeMilliseconds.coerceAtLeast(0),
             durationMillis = progress.duration.inWholeMilliseconds.takeIf { it > 0 } ?: durationMillis,
@@ -412,6 +412,8 @@ constructor(
         // one open to it. Success here is honest — the position is durably queued and the drain is what sends
         // it — but it is emphatically **not** an acknowledgement, and a caller that treated it as one would
         // build a freshness baseline the server has never seen. See `SyncOutcome`.
+        // PLAY-004. An untouched server reply cannot replace the rewind whose upload failed.
+        if (stored.state == SessionOutboxState.UNOBSERVED) return AppResult.Success(SyncOutcome.Queued)
         val remoteId = stored.remoteSessionId ?: return AppResult.Success(SyncOutcome.Queued)
         // A recovered connection must not acknowledge a retained interval by sending a zero delta.
         val settled = stored.state == SessionOutboxState.SYNCED

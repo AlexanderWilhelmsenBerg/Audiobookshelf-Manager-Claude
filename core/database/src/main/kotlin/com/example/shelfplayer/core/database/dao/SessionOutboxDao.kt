@@ -32,7 +32,14 @@ interface SessionOutboxDao {
 
     @Query(
         """
-        UPDATE playback_sessions SET state = '${SessionOutboxState.OPEN}'
+        UPDATE playback_sessions SET state = CASE
+            WHEN remoteSessionId IS NOT NULL AND EXISTS (
+                SELECT 1 FROM playback_sessions AS earlier
+                WHERE earlier.profileId = playback_sessions.profileId
+                    AND earlier.bookKey = playback_sessions.bookKey
+                    AND earlier.state = '${SessionOutboxState.PENDING}' AND earlier.attempts > 0
+            ) THEN '${SessionOutboxState.UNOBSERVED}'
+            ELSE '${SessionOutboxState.OPEN}' END
         WHERE sessionId = :sessionId AND state = '${SessionOutboxState.PREPARED}'
         """,
     )
@@ -49,12 +56,15 @@ interface SessionOutboxDao {
     )
     suspend fun finishOpen(sessionId: String): Int
 
-    /** Only move the current recovery cursor. Leave session state, verdict and listening time intact. */
+    /** A genuine move promotes a server starting position to a local observation. */
     @Query(
         """
-        UPDATE playback_sessions SET positionMillis = :positionMillis, updatedAt = :updatedAt
+        UPDATE playback_sessions
+        SET positionMillis = :positionMillis, updatedAt = :updatedAt, state = '${SessionOutboxState.OPEN}'
         WHERE sessionId = :sessionId AND profileId = :profileId AND remoteBookId = :bookId
-            AND state = '${SessionOutboxState.OPEN}' AND updatedAt <= :updatedAt
+            AND updatedAt <= :updatedAt
+            AND (state = '${SessionOutboxState.OPEN}' OR
+                (state = '${SessionOutboxState.UNOBSERVED}' AND updatedAt < :updatedAt))
         """,
     )
     suspend fun checkpointPosition(
@@ -65,8 +75,13 @@ interface SessionOutboxDao {
         updatedAt: Long,
     ): Int
 
-    /** Retire abandoned preparations from a previous process, never committed listening sessions. */
-    @Query("DELETE FROM playback_sessions WHERE state = '${SessionOutboxState.PREPARED}' AND startedAt < :before")
+    /** Retire abandoned preparations and untouched starts. Neither contains listening history. */
+    @Query(
+        """
+        DELETE FROM playback_sessions
+        WHERE state IN ('${SessionOutboxState.PREPARED}', '${SessionOutboxState.UNOBSERVED}') AND startedAt < :before
+        """,
+    )
     suspend fun discardAbandonedPreparations(before: Long): Int
 
     /** PLAY-005. Read a bounded window for one book, including sessions with equal observation times. */
@@ -188,7 +203,8 @@ interface SessionOutboxDao {
     @Query(
         """
         SELECT COUNT(*) AS total,
-            COUNT(CASE WHEN state = '${SessionOutboxState.OPEN}' THEN 1 END) AS openCount,
+            COUNT(CASE WHEN state IN ('${SessionOutboxState.OPEN}', '${SessionOutboxState.UNOBSERVED}')
+                THEN 1 END) AS openCount,
             COUNT(CASE WHEN state = '${SessionOutboxState.PENDING}' THEN 1 END) AS pendingCount,
             COUNT(CASE WHEN state = '${SessionOutboxState.SYNCED}' THEN 1 END) AS syncedCount,
             COUNT(CASE WHEN wasProgressApplied = 0 THEN 1 END) AS declinedCount

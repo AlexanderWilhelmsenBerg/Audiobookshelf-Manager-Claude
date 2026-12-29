@@ -11,6 +11,9 @@ object SessionOutboxState {
     /** Awaiting player acceptance. Never upload this row as listening history. */
     const val PREPARED: String = "Prepared"
 
+    /** Installed from a server reply while a local position still awaits retry. No listening yet. */
+    const val UNOBSERVED: String = "Unobserved"
+
     /** Being listened to now. Still uploaded on a drain — see `SessionOutboxDao.pending`. */
     const val OPEN: String = "Open"
 

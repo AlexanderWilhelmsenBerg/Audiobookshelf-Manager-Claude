@@ -110,6 +110,26 @@ internal class SessionUploadRecoveryTest : DelayedCloseFixture() {
     }
 
     @Test
+    fun `an untouched pause stays private but an actual seek on the same session wins`() = runTest {
+        queueHistory(1)
+        queueRewind()
+        gateway.offlineResponses += AppResult.Failure(AppError.Network())
+        applyUploadsOnServer()
+        val owner = PlaybackOpenOwner(profileId, StubProfileRepository(profileId).activeProfileGeneration())
+        val stale = assertIs<AppResult.Success<PlaybackSession>>(playback().openSession(owner, book)).value
+        clock.advanceBy(1.seconds)
+        val start = clock.now()
+        val id = assertIs<AppResult.Success<String>>(repository.openSession(stale, start)).value
+        val pause = SessionProgress(stale.startAt, stale.duration, Duration.ZERO)
+        repository.syncOpenSession(id, pause, start, SyncTrigger.Paused)
+        assertTrue(gateway.syncedProgress.isEmpty())
+        clock.advanceBy(1.seconds)
+        val seek = pause.copy(position = 2.minutes)
+        repository.syncOpenSession(id, seek, clock.now(), SyncTrigger.SeekCompleted)
+        assertEquals(listOf(seek), gateway.syncedProgress)
+    }
+
+    @Test
     fun `an open waits for a live pause before asking for progress`() = runTest {
         seedBook()
         val id = assertIs<AppResult.Success<String>>(repository.openSession(session, clock.now())).value
