@@ -218,35 +218,52 @@ constructor(
         progress: SessionProgress,
         updatedAt: Instant,
     ): AppResult<BookChangeClose> = withContext(ioDispatcher) {
-        val stored = committedSession(sessionId) ?: return@withContext missingSession()
-        val row = stored.withProgress(progress, updatedAt, closing = false)
-        val reservation = row.remoteSessionId?.let { Any() }
-        record(row, reservation)
-        AppResult.Success(object : BookChangeClose {
-            private var successor: Successor? = null
+        resultOf(onError = { AppError.Storage(summary = "Could not save the outgoing playback position.") }) {
+            val stored = committedSession(sessionId) ?: return@withContext missingSession()
+            val row = stored.withProgress(progress, updatedAt, closing = false)
+            val reservation = row.remoteSessionId?.let { Any() }
+            record(row, reservation)
+            object : BookChangeClose {
+                private var successor: Successor? = null
 
-            override fun reserveSuccessor(sessionId: String) {
-                val next = Successor(sessionId)
-                if (successor == null && liveCheckpoints.putIfAbsent(sessionId, next) == null) successor = next
-            }
+                override fun reserveSuccessor(sessionId: String) {
+                    val next = Successor(sessionId)
+                    if (successor == null && liveCheckpoints.putIfAbsent(sessionId, next) == null) successor = next
+                }
 
-            override suspend fun send() = closeCheckpoint(row, progress, reservation)
+                override suspend fun send() = closeCheckpoint(row, progress, reservation)
 
-            override fun release() {
-                releaseReservation(row.sessionId, reservation)
-                successor?.let {
-                    releaseReservation(it.id, it)
-                    it.released.complete(Unit)
+                override fun release() {
+                    releaseReservation(row.sessionId, reservation)
+                    successor?.let {
+                        releaseReservation(it.id, it)
+                        it.released.complete(Unit)
+                    }
                 }
             }
-        })
+        }
     }
 
     private suspend fun record(row: PlaybackSessionEntity, reservation: Any?) {
         if (reservation == null) return outbox.upsert(row)
-        transaction {
-            outbox.upsert(row)
-            liveCheckpoints[row.sessionId] = reservation
+        var previous: Any? = null
+        var committed = false
+        try {
+            transaction {
+                outbox.upsert(row)
+                previous = liveCheckpoints.put(row.sessionId, reservation)
+            }
+            committed = true
+        } finally {
+            // Room can roll back after the block returns. Keep the last durable close usable.
+            if (!committed) {
+                val prior = previous
+                if (prior == null) {
+                    releaseReservation(row.sessionId, reservation)
+                } else {
+                    liveCheckpoints.replace(row.sessionId, reservation, prior)
+                }
+            }
         }
     }
 

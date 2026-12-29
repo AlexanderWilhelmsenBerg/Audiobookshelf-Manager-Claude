@@ -1,5 +1,8 @@
 package com.example.shelfplayer.data.library
 
+import android.database.sqlite.SQLiteFullException
+import com.example.shelfplayer.core.database.DatabaseTransactionRunner
+import com.example.shelfplayer.core.database.RoomDatabaseTransactionRunner
 import com.example.shelfplayer.core.database.dao.SessionOutboxDao
 import com.example.shelfplayer.core.database.entity.PlaybackSessionEntity
 import com.example.shelfplayer.core.database.entity.SessionOutboxState
@@ -233,6 +236,66 @@ internal class SessionPreparationTest : SessionSyncRepositoryFixture() {
         assertEquals(SessionOutboxState.PENDING, assertNotNull(database.sessionOutboxDao().find(id)).state)
         repository.drainOutbox()
         assertEquals(last.copy(timeListened = 42.seconds), gateway.uploaded.single().single().progress)
+    }
+
+    @Test
+    fun `a failed final write leaves the previous close usable`() = checkFailedRefresh(atCommit = false)
+
+    @Test
+    fun `a rolled back replacement leaves the previous close usable`() = checkFailedRefresh(atCommit = true)
+
+    private fun checkFailedRefresh(atCommit: Boolean) = runTest {
+        val id = openId()
+        val outbox = database.sessionOutboxDao()
+        var full = false
+        val room = RoomDatabaseTransactionRunner(database)
+        val transaction = object : DatabaseTransactionRunner {
+            override suspend fun <R> invoke(block: suspend () -> R): R = room {
+                block().also { if (full && atCommit) throw SQLiteFullException() }
+            }
+        }
+        val writes = object : SessionOutboxDao by outbox {
+            override suspend fun upsert(session: PlaybackSessionEntity) {
+                if (full && !atCommit) throw SQLiteFullException()
+                outbox.upsert(session)
+            }
+        }
+        repository = newRepository(writes, transaction)
+        val initial = SessionProgress(42.minutes, 6.hours, 12.seconds)
+        val first = assertIs<AppResult.Success<BookChangeClose>>(
+            repository.checkpointForChange(id, initial, clock.now()),
+        ).value
+        full = true
+        val last = initial.copy(position = 42.minutes + 3.seconds, timeListened = 15.seconds)
+        val failure = assertIs<AppResult.Failure>(repository.checkpointForChange(id, last, clock.now()))
+        assertIs<AppError.Storage>(failure.error)
+        full = false
+        assertIs<AppResult.Success<*>>(first.send())
+        first.release()
+        assertEquals(1, gateway.closeCount)
+    }
+
+    @Test
+    fun `the last offline interval extends the same session even after a drain during the switch`() = runTest {
+        val id = openId(remoteSessionId = null)
+        val initial = SessionProgress(42.minutes, 6.hours, 12.seconds)
+        val first = assertIs<AppResult.Success<BookChangeClose>>(
+            repository.checkpointForChange(id, initial, clock.now()),
+        ).value
+        gateway.offlineResults = { rows -> rows.map { OfflineSessionResult(it.id, true, true) } }
+        assertEquals(AppResult.Success(1), repository.drainOutbox(profileId))
+        clock.advanceBy(3.seconds)
+        val last = initial.copy(position = 42.minutes + 3.seconds, timeListened = 3.seconds)
+        val final = assertIs<AppResult.Success<BookChangeClose>>(
+            repository.checkpointForChange(id, last, clock.now()),
+        ).value
+        first.release()
+        assertIs<AppResult.Success<*>>(final.send())
+        final.release()
+        assertEquals(AppResult.Success(1), repository.drainOutbox(profileId))
+        val uploaded = gateway.uploaded.flatten()
+        assertEquals(listOf(id, id), uploaded.map { it.id })
+        assertEquals(listOf(initial, last.copy(timeListened = 15.seconds)), uploaded.map { it.progress })
     }
 
     @Test

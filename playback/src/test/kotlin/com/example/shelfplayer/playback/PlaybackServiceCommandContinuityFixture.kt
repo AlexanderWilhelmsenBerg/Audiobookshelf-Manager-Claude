@@ -147,7 +147,9 @@ internal class PlaybackServiceCommandContinuityFixture(
         }
         if (seekableTestSource && method.name == "isCommandAvailable" &&
             args?.firstOrNull() == Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM
-        ) return@newProxyInstance true
+        ) {
+            return@newProxyInstance true
+        }
         if (method.name == "play") rawPlayCalls += 1
         if (method.name == "setPreferredAudioDevice" && args?.firstOrNull() == device) headsetPreferenceRequests++
         if (method.name == "prepare") rawPrepareCalls += 1

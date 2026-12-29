@@ -3,7 +3,9 @@
 PLAY-004 and PLAY-005 use the existing session timestamps for delayed pauses and
 shutdowns. A same-book reopen waits for its pending position before the normal drain
 and playback request. `DelayedCloseRestartTest` covers both a local rewind and a newer
-remote seek with file-backed Room and a simulated server. The request formats, database
+remote seek with file-backed Room and a simulated server. `SessionPreparationTest`
+checks that extra listening during a switch extends the same offline session after an
+intervening upload. A live close includes the unsent interval once. The request formats, database
 schema and tested server versions are unchanged.
 
 The 2026-12-21 TV player and Child mode queue use the existing accessible catalogue and playback

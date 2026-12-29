@@ -164,6 +164,7 @@ class SessionSyncCoordinator @Inject constructor(
             val next = prepareSession(session, startedAt) ?: return@withContext false
             reservation = next
             if (!authorized()) return@withContext false
+            val outgoing = source?.currentMediaItem
             val checkpoint = captureClose(SyncTrigger.BookChanged)
             if (checkpoint != null) {
                 close = stageCheckpoint(checkpoint) ?: return@withContext false
@@ -171,7 +172,8 @@ class SessionSyncCoordinator @Inject constructor(
             if (!authorized()) return@withContext false
             ensureActive()
             install {
-                activate(Active(next, session, startedAt), previous, close, source)
+                val finalProgress = checkpoint?.let { captureFinalProgress(it, source, outgoing) }
+                activate(Active(next, session, startedAt), previous, close, outgoing, finalProgress)
                 installed = true
                 accepted()
             }
@@ -191,11 +193,27 @@ class SessionSyncCoordinator @Inject constructor(
         }
     }
 
-    /** Synchronous, inside the service's final installation guard. */
-    private fun activate(next: Active, previous: Active?, close: BookChangeClose?, source: Player?) {
+    /**
+     * Audio can continue during the first write. Take this last reading only inside the accepted
+     * install, on the outgoing item, before changing the owner or resetting the listening clock.
+     */
+    private fun captureFinalProgress(initial: PreparedClose, source: Player?, outgoing: MediaItem?): PreparedClose? {
+        if (current !== initial.active || player !== source || source?.currentMediaItem !== outgoing) return null
+        return captureClose(SyncTrigger.BookChanged)?.takeIf {
+            it.timeListened > Duration.ZERO || it.snapshot.position != initial.snapshot.position
+        }
+    }
+
+    private fun activate(
+        next: Active,
+        previous: Active?,
+        close: BookChangeClose?,
+        outgoing: MediaItem?,
+        finalProgress: PreparedClose?,
+    ) {
         if (close == null) previous?.retire()
         current = next
-        if (close != null) successor = Successor(next, source?.currentMediaItem)
+        if (close != null) successor = Successor(next, outgoing, finalProgress)
         listened.reset(clock.elapsed())
     }
 
@@ -260,7 +278,17 @@ class SessionSyncCoordinator @Inject constructor(
     /** One local writer, at most one waiting cursor. Neither drains nor replays listening time. */
     private suspend fun closeWithSuccessor(close: BookChangeClose, pending: Successor) = coroutineScope {
         val active = pending.active
-        val delivery = async { close.send().reportClose(SyncTrigger.BookChanged) }
+        val delivery = async {
+            // The first checkpoint keeps the successor reserved through the last local write.
+            // Refresh only the outgoing row. If storage refuses, the first close is still valid.
+            val latest = pending.finalProgress?.let { stageCheckpoint(it) } ?: close
+            try {
+                ensureActive()
+                latest.send().reportClose(SyncTrigger.BookChanged)
+            } finally {
+                if (latest !== close) latest.release()
+            }
+        }
         while (true) {
             // Prefer an already queued seek. A seek can also arrive as the delivery callback is dispatched.
             val cursor = select<Cursor?> {
@@ -542,7 +570,7 @@ class SessionSyncCoordinator @Inject constructor(
     private fun belongsToActiveSession(snapshot: Snapshot, active: Active): Boolean =
         snapshot.bookId == active.bookId && (snapshot.owner == null || snapshot.owner == active.profileId)
 
-    private class Successor(val active: Active, val outgoing: MediaItem?) {
+    private class Successor(val active: Active, val outgoing: MediaItem?, val finalProgress: PreparedClose?) {
         val positions = Channel<Cursor>(Channel.CONFLATED)
     }
 

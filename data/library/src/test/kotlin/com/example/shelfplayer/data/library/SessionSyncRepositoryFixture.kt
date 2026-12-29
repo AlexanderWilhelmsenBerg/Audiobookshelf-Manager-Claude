@@ -8,6 +8,7 @@ import com.example.shelfplayer.core.common.log.DefaultRedactor
 import com.example.shelfplayer.core.common.log.RedactingLogger
 import com.example.shelfplayer.core.common.log.RedactionPolicy
 import com.example.shelfplayer.core.common.time.ServerClock
+import com.example.shelfplayer.core.database.DatabaseTransactionRunner
 import com.example.shelfplayer.core.database.RoomDatabaseTransactionRunner
 import com.example.shelfplayer.core.database.ShelfPlayerDatabase
 import com.example.shelfplayer.core.database.dao.SessionOutboxDao
@@ -90,14 +91,17 @@ internal open class SessionSyncRepositoryFixture {
             .allowMainThreadQueries()
             .build()
 
-    protected fun newRepository(outbox: SessionOutboxDao = database.sessionOutboxDao()): DefaultSessionSyncRepository {
+    protected fun newRepository(
+        outbox: SessionOutboxDao = database.sessionOutboxDao(),
+        transaction: DatabaseTransactionRunner = RoomDatabaseTransactionRunner(database),
+    ): DefaultSessionSyncRepository {
         val logger = RedactingLogger(sink, DefaultRedactor(RedactionPolicy.Default))
         return DefaultSessionSyncRepository(
             settings = settings,
             profileDao = database.profileDao(),
             outbox = outbox,
             progressDao = database.progressDao(),
-            transaction = RoomDatabaseTransactionRunner(database),
+            transaction = transaction,
             requests = SessionSyncRequests(gateway, auth),
             serverClock = ServerClock(logger),
             clock = clock,

@@ -1,7 +1,6 @@
 # Playback architecture
 
-**Classification:** Current playback contract for merged `main`; hardware acceptance stays separate.
-**Current as reviewed:** 2026-10-04. Historical PR references describe provenance, not an unmerged queue.
+This checkout includes changes under review. Device acceptance and merge status are tracked separately.
 
 This document is the compact entry point for BookWave's playback correctness architecture. Detailed ADRs, bug investigations and reviews remain the evidence for why these rules exist.
 
@@ -92,6 +91,13 @@ that session owes a live interval, the uploader skips its reserved row and can s
 send other books. Reservations are local to the running process. After process death
 the durable row is available to the next upload.
 
+If the outgoing book kept playing during the first write, the installation callback
+captures its final position and audible time before changing the player. After publication,
+the live close includes the entire unsent interval. An offline session adds only the
+extra time to the same row. A failed or rolled back refresh leaves the first saved
+checkpoint available. The new book can keep playing and recording positions while the
+old book closes.
+
 Queue installation and the Room state change cannot be atomic across a process death.
 A kill after acceptance but before publication can leave a private preparation. The next
 process must exclude that candidate from upload. A later cleanup retires preparations older
@@ -127,6 +133,13 @@ Media3 can still show the previous item until it publishes the next timeline. In
 Play, a paused startup request, TV status and commands for a named book check the actual
 installed item during that interval. A pending Play for the old book cannot block the
 new one's initial Play.
+
+Phone skips take the installed book's effective cursor. Chapter commands reject a
+timeline from another book. The same item identifies seek history and the book's speed
+preference. A delayed speed reset yields to a newer speed request or installation.
+The service executes named transport commands on its player thread. Stop checks that
+the command, player and item are still current before clearing the queue, including
+after synchronous listener callbacks.
 
 Stop can leave Play requested on an empty player. Before loading a book paused, the
 service clears that intent on Automatic as well as on a locked output. If it cannot
