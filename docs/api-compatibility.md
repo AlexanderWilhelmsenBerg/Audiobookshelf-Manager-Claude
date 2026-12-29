@@ -1,5 +1,11 @@
 # Audiobookshelf API compatibility
 
+PLAY-004 and PLAY-005 use the existing session timestamps for delayed pauses and
+shutdowns. A same-book reopen waits for its pending position before the normal drain
+and playback request. `DelayedCloseRestartTest` covers both a local rewind and a newer
+remote seek with file-backed Room and a simulated server. The request formats, database
+schema and tested server versions are unchanged.
+
 The 2026-12-21 TV player and Child mode queue use the existing accessible catalogue and playback
 session contract. No new Audiobookshelf endpoint, server customization, schema or permission is needed.
 BookWave TV keeps the existing sign-in and one-time playback formats. A separate enrollment exchange

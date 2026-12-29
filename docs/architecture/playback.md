@@ -105,6 +105,14 @@ keeps the time of the last movement, even if the previous write failed. An expli
 can move the cursor backwards. A batch upload skips the row until these writes finish or
 the process restarts. These position updates never consume a listening interval.
 
+The session keeps the last movement time after the previous close finishes. Pause, retry
+and shutdown use that time for an unchanged position. An intentional short seek still
+updates it. For a new shelf tap on the same book, the phone waits for any queued pause
+before looking up its start. The repository also waits for the matching reserved position
+before draining and opening. It holds no database transaction or upload lock during this
+wait. Other books can still drain. The server resolves competing updates by timestamp,
+including a newer rewind from another device.
+
 ### Accepting a book opened in this process
 
 For a direct book change the connected controller binds the request to the service's
@@ -119,6 +127,11 @@ Media3 can still show the previous item until it publishes the next timeline. In
 Play, a paused startup request, TV status and commands for a named book check the actual
 installed item during that interval. A pending Play for the old book cannot block the
 new one's initial Play.
+
+Stop can leave Play requested on an empty player. Before loading a book paused, the
+service clears that intent on Automatic as well as on a locked output. If it cannot
+hold the player paused, it refuses the new queue. This also applies to Open Player and
+Open History when those shortcuts restore a remembered book.
 
 ## Transferring or resuming interrupted playback
 

@@ -141,6 +141,9 @@ class PlaybackController @Inject constructor(
     private var ticker: Job? = null
     private var phoneOpen: PhoneRequest? = null
 
+    // Process lifetime. Startup reconciliation can finish after an explicit tap has already failed.
+    private var startupAvailable = true
+
     // Main-dispatcher identity only. Never retain the controller, queue or transfer on a lost reply.
     private var pendingTvClaim = Any()
 
@@ -183,7 +186,9 @@ class PlaybackController @Inject constructor(
      * A cold request may acquire its first session, provided no command reached it meanwhile.
      * Passive attachment and installing an idle resume card leave the command counter unchanged.
      */
-    private inner class PhoneRequest {
+    private fun serviceCommand(): Long = audioOutputs.positions.handlers?.authority()?.command ?: 0L
+
+    private inner class PhoneRequest(val startup: Boolean) {
         private var token = liveSession.currentToken()
         private val command = serviceCommand()
         var dispatched = false
@@ -195,8 +200,6 @@ class PlaybackController @Inject constructor(
             if (token == null) token = active
             return token == active && command == serviceCommand()
         }
-
-        private fun serviceCommand(): Long = audioOutputs.positions.handlers?.authority()?.command ?: 0L
     }
 
     /**
@@ -204,17 +207,29 @@ class PlaybackController @Inject constructor(
      * authority to retry, install or report a result. An in-flight credential rotation must finish
      * saving the replacement token even when the listener chooses a different book.
      */
-    suspend fun play(bookId: LibraryItemId): AppResult<Unit> = withContext(mainDispatcher) {
-        pendingTvClaim = Any()
-        val request = PhoneRequest()
+    suspend fun play(bookId: LibraryItemId): AppResult<Unit> =
+        openPhoneBook(bookId, startPlaying = true, startup = false)
+
+    /** ROUTE-003. A cold-launch request can yield to a listener command, never the reverse. */
+    private suspend fun openPhoneBook(
+        bookId: LibraryItemId,
+        startPlaying: Boolean,
+        startup: Boolean,
+    ): AppResult<Unit> = withContext(mainDispatcher) {
+        if (startup && (!startupAvailable || serviceCommand() != 0L || controller?.currentMediaItem.isRealBook())) {
+            return@withContext AppResult.Success(Unit)
+        }
+        startupAvailable = false
+        if (!startup) pendingTvClaim = Any()
+        val request = PhoneRequest(startup)
         phoneOpen = request
-        _state.value = _state.value.copy(isLoading = true, openingBookId = bookId)
+        if (!startup) _state.value = _state.value.copy(isLoading = true, openingBookId = bookId)
         try {
             val result = profileRepository.capturePlaybackOpenOwner().flatMap { owner ->
                 bookChanges.awaitPendingSync(owner.profileId, bookId)
                 ensureRequested(request)
                 val opened = openPlaybackSession(owner, bookId) { ensureRequested(request) }
-                opened.flatMap { start(it, owner, startPlaying = true, phoneRequest = request) }
+                opened.flatMap { start(it, owner, startPlaying, phoneRequest = request) }
             }
             ensureRequested(request)
             result
@@ -229,6 +244,7 @@ class PlaybackController @Inject constructor(
 
     /** A direct command on the loaded book also supersedes a pending shelf or details request. */
     private fun retirePhoneOpen(request: PhoneRequest? = phoneOpen) {
+        startupAvailable = false
         if (request == null || request !== phoneOpen) return
         phoneOpen = null
         _state.value = _state.value.copy(
@@ -243,9 +259,9 @@ class PlaybackController @Inject constructor(
 
     /** Authorized operations shared by Android entry points. */
     inner class SystemAccess internal constructor() {
-        /** ROUTE-003. Resume on open runs under the startup policy, independently of phone taps. */
+        /** ROUTE-003. Only a cold launch without intervening listener intent may resume. */
         suspend fun resumeOnOpen(bookId: LibraryItemId): AppResult<Unit> =
-            this@PlaybackController.open(bookId, startPlaying = true)
+            openPhoneBook(bookId, startPlaying = true, startup = true)
 
         /** PLAY-002. The TV has already opened the matching session before it requests this checkpoint. */
         suspend fun releaseForTv(
@@ -409,7 +425,8 @@ class PlaybackController @Inject constructor(
      * played must be armed *identically*, or the sleep timer, the outbox, auto-rewind and the speed would
      * all be set up differently depending on how the book arrived.
      */
-    suspend fun arm(bookId: LibraryItemId): AppResult<Unit> = open(bookId, startPlaying = false)
+    suspend fun arm(bookId: LibraryItemId): AppResult<Unit> =
+        openPhoneBook(bookId, startPlaying = false, startup = true)
 
     /** AUTH-002 — the profile switch's courtesy arm; the claim survives the async /play request. */
     suspend fun armForProfile(bookId: LibraryItemId, profileId: ProfileId, generation: Long): AppResult<Unit> =
@@ -494,7 +511,8 @@ class PlaybackController @Inject constructor(
         if (!currentPhoneRequest(phoneRequest) || !stillAuthorized()) return false
         if (!owner.isCurrent(profileRepository) || !direct.authorized()) return false
         val controllerMatches = controller === media && media.isConnected
-        val canReplace = startPlaying || (!media.currentMediaItem.isRealBook() && direct.canArm())
+        val canReplace = (startPlaying && phoneRequest?.startup != true) ||
+            (!media.currentMediaItem.isRealBook() && direct.canArm())
         return currentPhoneRequest(phoneRequest) && controllerMatches && canReplace
     }
 
@@ -751,6 +769,7 @@ class PlaybackController @Inject constructor(
      * loaded and nothing to lose.
      */
     suspend fun handOver(outgoing: ProfileId) {
+        withContext(mainDispatcher) { retirePhoneOpen() }
         attachForHandOver()
         withContext(mainDispatcher) {
             controller?.let { media -> stopAndFlush(media, outgoing) }

@@ -56,46 +56,102 @@ import kotlin.time.Duration.Companion.seconds
 @LooperMode(LooperMode.Mode.PAUSED)
 class DirectBookStartTest {
     @Test
-    fun reviewStartupAlone() = runTest {
-        Starts(this).use { s ->
-            s.bindEmptyService()
-            backgroundScope.launch { s.controller.system.resumeOnOpen(FIRST) }
-            runCurrent()
-            s.finish(FIRST)
-            s.flushSessionCommands()
-            assertEquals(FIRST, s.controller.state.value.bookId)
+    fun `resume on open can start the remembered book when the player stays idle`() = runTest {
+        Starts(this).use { starts ->
+            starts.beginStartup()
+            starts.finish(FIRST)
+            starts.flushSessionCommands()
+            assertEquals(FIRST, starts.controller.state.value.bookId)
         }
     }
 
     @Test
-    fun reviewStartupAfterManual() = runTest {
-        Starts(this).use { s ->
-            s.bindEmptyService()
-            backgroundScope.launch { s.controller.system.resumeOnOpen(FIRST) }
-            runCurrent()
-            assertEquals(listOf(FIRST), s.opened)
-            s.tap(SECOND)
-            s.finish(SECOND)
-            s.flushSessionCommands()
-            assertEquals(SECOND, s.controller.state.value.bookId)
-            s.finish(FIRST)
-            s.flushSessionCommands()
-            assertEquals(SECOND, s.controller.state.value.bookId)
+    fun `a late startup response cannot replace the book the listener chose`() = runTest {
+        Starts(this).use { starts ->
+            starts.beginStartup()
+            starts.tap(SECOND)
+            starts.finish(SECOND)
+            starts.flushSessionCommands()
+            assertEquals(SECOND, starts.controller.state.value.bookId)
+            starts.finish(FIRST)
+            starts.flushSessionCommands()
+            assertEquals(listOf(SECOND), starts.accepted)
+            assertEquals(SECOND, starts.controller.state.value.bookId)
         }
     }
 
     @Test
-    fun reviewStartupBeforeManualCompletion() = runTest {
-        Starts(this).use { s ->
-            s.bindEmptyService()
-            backgroundScope.launch { s.controller.system.resumeOnOpen(FIRST) }
+    fun `a startup response arriving first cannot revoke a slower manual selection`() = runTest {
+        Starts(this).use { starts ->
+            starts.beginStartup()
+            starts.tap(SECOND)
+            starts.finish(FIRST)
+            starts.flushSessionCommands()
+            assertNull(starts.controller.state.value.bookId)
+            assertEquals(SECOND, starts.controller.state.value.openingBookId)
+            starts.finish(SECOND)
+            starts.flushSessionCommands()
+            assertEquals(SECOND, starts.controller.state.value.bookId)
+        }
+    }
+
+    @Test
+    fun `a failed tap before startup reconciliation finishes still suppresses resume on open`() = runTest {
+        Starts(this).use { starts ->
+            starts.bindEmptyService()
+            starts.tap(SECOND)
+            starts.finish(SECOND, fail = true)
+            backgroundScope.launch { starts.controller.system.resumeOnOpen(FIRST) }
             runCurrent()
-            s.tap(SECOND)
-            s.finish(FIRST)
-            s.flushSessionCommands()
-            s.finish(SECOND)
-            s.flushSessionCommands()
-            assertEquals(SECOND, s.controller.state.value.bookId)
+            assertEquals(listOf(SECOND), starts.opened)
+            assertEquals(listOf(SECOND), starts.errors)
+            assertNull(starts.controller.state.value.bookId)
+        }
+    }
+
+    @Test
+    fun `a failed selection while startup is preparing retires the automatic queue`() = runTest {
+        Starts(this).use { starts ->
+            starts.holdPreparation = true
+            starts.beginStartup()
+            starts.finish(FIRST)
+            assertEquals(listOf(FIRST), starts.accepted)
+            starts.tap(SECOND)
+            starts.finish(SECOND, fail = true)
+            starts.releasePreparation.complete(Unit)
+            starts.flushSessionCommands()
+            assertEquals(listOf(false), starts.installed)
+            assertNull(starts.controller.state.value.bookId)
+        }
+    }
+
+    @Test
+    fun `a service Stop during startup lookup stays in effect`() = runTest {
+        Starts(this).use { starts ->
+            starts.beginStartup()
+            starts.issueServiceCommand { assertNull(handleStop().get()) }
+            starts.finish(FIRST)
+            starts.flushSessionCommands()
+            assertTrue(starts.accepted.isEmpty())
+            assertNull(starts.controller.state.value.bookId)
+        }
+    }
+
+    @Test
+    fun `restore paused yields to a tap but a later profile restore remains independent`() = runTest {
+        Starts(this).use { starts ->
+            starts.beginStartup(play = false)
+            starts.tap(SECOND)
+            starts.finish(SECOND, fail = true)
+            starts.finish(FIRST)
+            starts.flushSessionCommands()
+            assertTrue(starts.accepted.isEmpty())
+            backgroundScope.launch { starts.controller.armForProfile(FIRST, PROFILE, OWNER.generation) }
+            runCurrent()
+            starts.finish(FIRST)
+            starts.flushSessionCommands()
+            assertEquals(FIRST, starts.controller.state.value.bookId)
+            assertFalse(starts.media.playWhenReady)
         }
     }
 
@@ -492,6 +548,15 @@ class DirectBookStartTest {
             fixture.player.setMediaItem(queue.item, 12_000L)
             sync.attach(fixture.player, fixture::commandGeneration) { it.bookPosition() }
             attach()
+        }
+
+        fun beginStartup(play: Boolean = true) {
+            bindEmptyService()
+            scope.backgroundScope.launch {
+                if (play) controller.system.resumeOnOpen(FIRST) else controller.arm(FIRST)
+            }
+            scope.runCurrent()
+            assertEquals(listOf(FIRST), opened)
         }
 
         fun bindEmptyService() {
