@@ -24,9 +24,9 @@ internal class DirectBookInstallation(
 
     fun canArm(): Boolean = player.installedItem?.let(MediaItems::isResumePlaceholder) != false
 
-    fun install(commit: () -> Unit) {
+    fun install(play: Boolean, commit: () -> Unit) {
         if (!live() || !policy.isUnchanged(claim)) return
-        player.installBook(queue, commit)
+        player.installBook(queue, play, commit)
     }
 
     fun prepare(speed: Float, play: Boolean) {

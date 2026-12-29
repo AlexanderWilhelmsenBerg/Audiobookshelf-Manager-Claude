@@ -8,7 +8,6 @@ import com.example.shelfplayer.core.model.playback.AcknowledgedPause
 import com.example.shelfplayer.domain.repository.PlaybackOpenOwner
 import com.example.shelfplayer.domain.repository.PlaybackRepository
 import com.example.shelfplayer.domain.repository.ProfileRepository
-import com.example.shelfplayer.domain.repository.SessionSyncRepository
 import com.example.shelfplayer.domain.repository.playbackProfileChanged
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -29,10 +28,12 @@ import kotlin.time.Duration
 @Singleton
 class RefreshingPlaybackRepository @Inject constructor(
     private val delegate: DefaultPlaybackRepository,
-    private val sessionSync: SessionSyncRepository,
+    private val sessionSync: DefaultSessionSyncRepository,
     private val profiles: ProfileRepository,
 ) : PlaybackRepository {
     override suspend fun openSession(owner: PlaybackOpenOwner, bookId: LibraryItemId): AppResult<PlaybackSession> {
+        if (!owner.isCurrent(profiles)) return playbackProfileChanged()
+        sessionSync.awaitReservedPosition(owner.profileId, bookId)
         if (!owner.isCurrent(profiles)) return playbackProfileChanged()
         sessionSync.drainOutbox(owner.profileId)
         return delegate.openSession(owner, bookId)

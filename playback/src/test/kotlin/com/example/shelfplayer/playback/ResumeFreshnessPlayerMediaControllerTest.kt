@@ -115,7 +115,7 @@ class ResumeFreshnessPlayerMediaControllerTest {
             )
             val install = DirectBookInstallation(player, MediaItems.Queue(next, 0L), owner, policy) { true }
             var committed = false
-            install.install { committed = true }
+            install.install(play = true) { committed = true }
             assertTrue(committed)
             assertEquals(next, delegate.currentMediaItem)
             install.prepare(1f, play = true)

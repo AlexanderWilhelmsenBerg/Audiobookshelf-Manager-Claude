@@ -128,7 +128,7 @@ class CarProfileSelectionWiringTest {
         assertTrue("direct = direct," in start.substringAfter("initialPlayWillFollow = startPlaying,"))
         assertTrue("if (installed) direct.prepare(speed, startPlaying)" in start)
         val installation = File("src/main/kotlin/com/example/shelfplayer/playback/DirectBookInstallation.kt").readText()
-        assertTrue("player.installBook(queue, commit)" in installation)
+        assertTrue("player.installBook(queue, play, commit)" in installation)
         assertTrue("if (play) player.play()" in installation, "a profile switch must never start audio")
         assertFalse("bookChanges.onBookOpened" in start)
         assertTrue("controller.armForProfile(bookId, profileId, generation)" in binding)

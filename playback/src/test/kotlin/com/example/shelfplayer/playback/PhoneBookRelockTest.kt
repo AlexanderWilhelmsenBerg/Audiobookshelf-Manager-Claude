@@ -75,7 +75,7 @@ class PhoneBookRelockTest {
     }
 
     @Test
-    fun reviewOpenPlayerAfterExplicitPause() = runTest {
+    fun `Open Player keeps an explicitly paused book paused after Stop`() = runTest {
         Phone(this).use { phone ->
             phone.attachOriginal()
             phone.stopThenOpenPlayer(pauseFirst = true)
@@ -99,7 +99,7 @@ class PhoneBookRelockTest {
     }
 
     @Test
-    fun reviewOpenPlayerAfterStop() = runTest {
+    fun `Open Player after Stop cannot inherit Play from the empty queue`() = runTest {
         Phone(this).use { phone ->
             phone.attachOriginal()
             phone.stopThenOpenPlayer()
@@ -430,10 +430,12 @@ class PhoneBookRelockTest {
             pumpUntil { controller.state.value.bookId == null && fixture.player.currentMediaItem == null }
             assertEquals(null, controller.system.existingPlayback().bookId)
             val prepares = fixture.rawPrepareCalls
+            fixture.queueMutationIntents.clear()
             val result = controller.system.open(REPLACEMENT.bookId, OWNER, startPlaying = false) { true }
             assertIs<AppResult.Success<Unit>>(result)
             pumpUntil { controller.state.value.bookId == REPLACEMENT.bookId }
             assertEquals(REPLACEMENT.bookId.value, fixture.player.currentMediaItem?.mediaId)
+            assertEquals(listOf(false), fixture.queueMutationIntents, "Pause must precede the raw queue write")
             assertTrue(fixture.rawPrepareCalls > prepares)
             assertFalse(fixture.player.playWhenReady, "Open Player prepared a book with Play still requested")
         }

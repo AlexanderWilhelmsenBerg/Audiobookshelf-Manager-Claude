@@ -32,6 +32,7 @@ import com.example.shelfplayer.core.model.playback.SyncTrigger
 import com.example.shelfplayer.core.model.resultOf
 import com.example.shelfplayer.domain.repository.BookChangeClose
 import com.example.shelfplayer.domain.repository.SessionSyncRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -172,7 +173,23 @@ constructor(
     }
 
     /** A fresh process has no reservations and can drain the last committed position. */
-    private class Successor(val id: String)
+    private class Successor(val id: String) {
+        val released = CompletableDeferred<Unit>()
+    }
+
+    /**
+     * PLAY-004. An open for the same book must let its reserved rewind enter the regular
+     * timestamp-based drain first. Other books, profiles and background drains stay independent.
+     * Never hold the database transaction or the drain lock while waiting for a close.
+     */
+    internal suspend fun awaitReservedPosition(profileId: ProfileId, bookId: LibraryItemId) {
+        for (reservation in liveCheckpoints.values.filterIsInstance<Successor>()) {
+            val row = outbox.find(reservation.id) ?: continue
+            if (row.profileId == profileId.value && row.remoteBookId == bookId.value) {
+                reservation.released.await()
+            }
+        }
+    }
 
     override suspend fun checkpointPosition(
         sessionId: String,
@@ -217,7 +234,10 @@ constructor(
 
             override fun release() {
                 releaseReservation(row.sessionId, reservation)
-                successor?.let { releaseReservation(it.id, it) }
+                successor?.let {
+                    releaseReservation(it.id, it)
+                    it.released.complete(Unit)
+                }
             }
         })
     }

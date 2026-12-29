@@ -87,6 +87,14 @@ class SessionSyncCoordinator @Inject constructor(
         startTicker()
     }
 
+    /** PLAY-004. Join the queue behind an already pending pause before looking up this book again. */
+    internal suspend fun awaitPendingSync(profileId: ProfileId, bookId: LibraryItemId) = withContext(mainDispatcher) {
+        val active = current
+        if (active?.profileId == profileId && active.bookId == bookId && gate.isLocked) {
+            gate.withLock { Unit }
+        }
+    }
+
     fun detach() {
         player = null
         commandGeneration = { 0L }

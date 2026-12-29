@@ -1,6 +1,8 @@
 package com.example.shelfplayer.playback
 
 import androidx.media3.common.MediaItem
+import com.example.shelfplayer.core.model.LibraryItemId
+import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.library.PlaybackSession
 import com.example.shelfplayer.core.model.playback.SyncTrigger
 import com.example.shelfplayer.domain.playback.ResumeBaseline
@@ -43,6 +45,9 @@ class BookChanges @Inject internal constructor(
 
     private var restart: Restart? = null
 
+    internal suspend fun awaitPendingSync(profileId: ProfileId, bookId: LibraryItemId) =
+        sessionSync.awaitPendingSync(profileId, bookId)
+
     /**
      * Commits durable session bookkeeping before publishing the new book to the player.
      * Only a direct phone Play gets the one-shot freshness exemption for its just-opened session.
@@ -56,7 +61,7 @@ class BookChanges @Inject internal constructor(
     ): Boolean = sessionSync.acceptSession(
         session,
         stillAuthorized,
-        install = { commit -> if (direct == null) commit() else direct.install(commit) },
+        install = { commit -> if (direct == null) commit() else direct.install(initialPlayWillFollow, commit) },
     ) {
         listeningHistory.onBookOpened(session.bookId, session.chapters, session.startAt, session.profileId)
         val serverStart = session.serverAcknowledgedStartPosition()

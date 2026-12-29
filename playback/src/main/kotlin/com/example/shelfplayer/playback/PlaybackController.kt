@@ -211,6 +211,8 @@ class PlaybackController @Inject constructor(
         _state.value = _state.value.copy(isLoading = true, openingBookId = bookId)
         try {
             val result = profileRepository.capturePlaybackOpenOwner().flatMap { owner ->
+                bookChanges.awaitPendingSync(owner.profileId, bookId)
+                ensureRequested(request)
                 val opened = openPlaybackSession(owner, bookId) { ensureRequested(request) }
                 opened.flatMap { start(it, owner, startPlaying = true, phoneRequest = request) }
             }

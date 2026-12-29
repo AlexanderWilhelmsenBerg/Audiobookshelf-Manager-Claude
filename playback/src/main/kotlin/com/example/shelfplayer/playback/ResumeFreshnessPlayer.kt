@@ -118,21 +118,26 @@ internal class ResumeFreshnessPlayer(
     ): PlaybackUiState = delegate.playbackUiState(chapters, positions.effectivePosition(delegate))
 
     /** No Binder round trip between accepting a local open and setting its single book window. */
-    internal fun installBook(queue: MediaItems.Queue, commit: () -> Unit) {
+    internal fun installBook(queue: MediaItems.Queue, play: Boolean, commit: () -> Unit) {
         if (!delegate.isCommandAvailable(Player.COMMAND_SET_MEDIA_ITEM)) return
-        replaceQueue(queue.startPositionMs) {
+        val command = if (play) PlaybackMovement.ReplaceCurrent else PlaybackMovement.Arm
+        replaceQueue(queue.startPositionMs, command) {
+            if (!play && delegate.playWhenReady) return@replaceQueue Futures.immediateFuture(false)
             commit()
             delegate.setMediaItem(queue.item, queue.startPositionMs)
             Futures.immediateVoidFuture()
         }
     }
 
-    private inline fun replaceQueue(startPositionMs: Long, install: () -> ListenableFuture<*>) =
-        movement(PlaybackMovement.ReplaceCurrent) {
-            if (!invalidate(ResumeInvalidation.MediaChanged)) return@movement Futures.immediateFuture(false)
-            onPositionWrite(PlaybackPositionWrite.SessionQueue, startPositionMs)
-            install()
-        }
+    private inline fun replaceQueue(
+        startPositionMs: Long,
+        command: PlaybackMovement = PlaybackMovement.ReplaceCurrent,
+        install: () -> ListenableFuture<*>,
+    ) = movement(command) {
+        if (!invalidate(ResumeInvalidation.MediaChanged)) return@movement Futures.immediateFuture(false)
+        onPositionWrite(PlaybackPositionWrite.SessionQueue, startPositionMs)
+        install()
+    }
 
     public override fun handleAddMediaItems(index: Int, mediaItems: List<MediaItem>): ListenableFuture<*> {
         if (!allowEffects()) return Futures.immediateVoidFuture()
