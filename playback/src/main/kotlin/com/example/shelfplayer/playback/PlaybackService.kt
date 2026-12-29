@@ -3746,6 +3746,7 @@ class PlaybackService : MediaLibraryService() {
             activeProfileId = auto::activeProfileId,
             isProfileLocked = lock::isActiveProfileLocked,
             prepare = ::prepareQueue,
+            awaitPosition = { profile, book -> sessionSync.awaitPendingSync(profile, book) },
             accept = { prepared, authorized, install ->
                 bookChanges.acceptBook(prepared.session, authorized, install = install)
             },

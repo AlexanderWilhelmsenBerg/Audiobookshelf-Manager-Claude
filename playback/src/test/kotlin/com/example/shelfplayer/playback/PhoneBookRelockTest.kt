@@ -103,6 +103,14 @@ class PhoneBookRelockTest {
     }
 
     @Test
+    fun `a controller browse request waits for the same book pause before preparing its queue`() = runTest {
+        Phone(this).use { phone ->
+            phone.attachOriginal()
+            phone.repeatBookDuringClose(browse = true)
+        }
+    }
+
+    @Test
     fun `Open Player immediately after Stop restores a paused book before controller refresh`() = runTest {
         Phone(this).use { phone ->
             phone.attachOriginal()
@@ -592,7 +600,7 @@ class PhoneBookRelockTest {
             assertTrue(fixture.player.playWhenReady)
         }
 
-        suspend fun repeatBookDuringClose() {
+        suspend fun repeatBookDuringClose(browse: Boolean = false) {
             holdFirstClose = true
             assertIs<AppResult.Success<Unit>>(selectReplacement())
             pumpUntil { closed.contains(ORIGINAL.id) && controller.state.value.bookId == REPLACEMENT.bookId }
@@ -601,6 +609,21 @@ class PhoneBookRelockTest {
             pumpUntil { controller.state.value.position == 15.seconds }
             val pause = scope.backgroundScope.async { sync.sync(SyncTrigger.Paused) }
             scope.runCurrent()
+            if (browse) {
+                val resolver = service.controllerQueueResolution
+                val claim = resolver.capture()
+                val prepared = scope.backgroundScope.async {
+                    resolver.prepareForRequest(claim, REPLACEMENT.bookId, startAt = null)
+                }
+                scope.runCurrent()
+                val earlyLookups = opens
+                releaseClose.complete(Unit)
+                pumpUntil { pause.isCompleted && prepared.isCompleted }
+                assertTrue(pause.await())
+                assertEquals(1, earlyLookups)
+                assertEquals(15_000L, prepared.await()?.queue?.startPositionMs)
+                return
+            }
             val reopen = scope.backgroundScope.async { controller.play(REPLACEMENT.bookId) }
             scope.runCurrent()
             assertFalse(reopen.isCompleted)

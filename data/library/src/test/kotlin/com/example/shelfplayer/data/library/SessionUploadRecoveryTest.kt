@@ -1,8 +1,9 @@
 package com.example.shelfplayer.data.library
-import androidx.room.Room
+
 import com.example.shelfplayer.core.database.entity.SessionOutboxState
 import com.example.shelfplayer.core.model.AppError
 import com.example.shelfplayer.core.model.AppResult
+import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.library.PlaybackSession
 import com.example.shelfplayer.core.model.playback.OfflineSessionResult
 import com.example.shelfplayer.core.model.playback.ServerProgress
@@ -11,18 +12,17 @@ import com.example.shelfplayer.core.model.playback.SyncTrigger
 import com.example.shelfplayer.domain.repository.BookChangeClose
 import com.example.shelfplayer.domain.repository.PlaybackOpenOwner
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.time.Instant
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -173,13 +173,14 @@ internal class SessionUploadRecoveryTest : DelayedCloseFixture() {
         entered.await()
         val owner = PlaybackOpenOwner(profileId, StubProfileRepository(profileId).activeProfileGeneration())
         val opening = async { playback().openSession(owner, book) }
-        try {
-            withContext(Dispatchers.Default) {
-                withTimeoutOrNull(1000) { opening.join() }
-            }
-        } finally {
-            release.complete(Unit)
-        }
+        // Unrelated lookups proceed while this book waits for its pending live send.
+        repository.awaitReservedPosition(profileId, LibraryItemId("unrelated"))
+        val waiting = async { repository.awaitReservedPosition(profileId, book) }
+        runCurrent()
+        val premature = waiting.isCompleted
+        release.complete(Unit)
+        waiting.await()
+        assertFalse(premature)
         assertIs<AppResult.Success<*>>(pause.await())
         val ready = assertIs<AppResult.Success<PlaybackSession>>(opening.await()).value
         assertEquals(5.minutes, server.position)

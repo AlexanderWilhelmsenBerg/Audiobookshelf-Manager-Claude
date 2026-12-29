@@ -172,10 +172,12 @@ constructor(
         }
     }
 
-    /** A fresh process has no reservations and can drain the last committed position. */
-    private class Successor(val id: String) {
+    /** Only writes with an active sender can be awaited. Staged handoffs may still be refused. */
+    private open class PendingPosition(val id: String) {
         val released = CompletableDeferred<Unit>()
     }
+
+    private class Successor(id: String) : PendingPosition(id)
 
     /**
      * PLAY-004. An open for the same book must let its reserved rewind enter the regular
@@ -183,7 +185,7 @@ constructor(
      * Never hold the database transaction or the drain lock while waiting for a close.
      */
     internal suspend fun awaitReservedPosition(profileId: ProfileId, bookId: LibraryItemId) {
-        for (reservation in liveCheckpoints.values.filterIsInstance<Successor>()) {
+        for (reservation in liveCheckpoints.values.filterIsInstance<PendingPosition>()) {
             val row = outbox.find(reservation.id) ?: continue
             if (row.profileId == profileId.value && row.remoteBookId == bookId.value) {
                 reservation.released.await()
@@ -293,12 +295,13 @@ constructor(
         previous: Any?,
         send: suspend (Any?) -> AppResult<SyncOutcome>,
     ): AppResult<SyncOutcome> {
-        val delivery = row.remoteSessionId?.let { Any() }
+        val delivery = row.remoteSessionId?.let { PendingPosition(row.sessionId) }
         return try {
             send(delivery)
         } finally {
             releaseReservation(row.sessionId, delivery)
             releaseReservation(row.sessionId, previous)
+            delivery?.released?.complete(Unit)
         }
     }
 
