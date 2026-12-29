@@ -18,15 +18,18 @@ import com.example.shelfplayer.core.model.playback.ServerProgress
 import com.example.shelfplayer.core.model.playback.SessionProgress
 import com.example.shelfplayer.core.model.playback.SyncTrigger
 import com.example.shelfplayer.domain.download.SmartDownload
+import com.example.shelfplayer.domain.playback.PositionObservation
 import com.example.shelfplayer.domain.repository.BookChangeClose
 import com.example.shelfplayer.domain.repository.PlaybackOpenOwner
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
 import org.junit.Test
@@ -120,35 +123,45 @@ internal class DelayedCloseRestartTest : SessionSyncRepositoryFixture() {
     }
 
     @Test
-    fun reviewDelayedOfflinePause() = delayedPause(useEventTime = false)
+    fun `a delayed offline pause cannot override a later web seek`() = delayedPause(moveAgain = false)
 
     @Test
-    fun reviewOfflinePauseWithObservationTime() = delayedPause(useEventTime = true)
+    fun `a new local seek after the web change wins`() = delayedPause(moveAgain = true)
 
-    private fun delayedPause(useEventTime: Boolean) = runTest {
+    private fun delayedPause(moveAgain: Boolean) = runTest {
         val switch = switchAndRewind(this, offline = true)
-        val observed = clock.now()
+        val movement = PositionObservation(5.minutes, clock.now())
         clock.advanceBy(10.seconds)
         server = ServerProgress(4.minutes, clock.now(), isFinished = false)
         clock.advanceBy(10.seconds)
         release.complete(Unit)
         switch.closing.join()
         val pause = SessionProgress(5.minutes, session.duration, 4.seconds)
-        val stamp = if (useEventTime) observed else clock.now()
+        if (moveAgain) movement.observe(6.minutes, clock.now(), seek = true)
+        val stamp = movement.observe(pause.position, clock.now(), seek = moveAgain)
         assertIs<AppResult.Success<*>>(repository.syncOpenSession(switch.id, pause, stamp, SyncTrigger.Paused))
-        assertRestartAt(4.minutes)
+        assertRestartAt(if (moveAgain) 5.minutes else 4.minutes)
     }
 
     @Test
-    fun reviewReopenReservedSession() = runTest {
+    fun `a same book open settles the reserved rewind before asking the server`() = reopenDuringClose(false)
+
+    @Test
+    fun `a later server position survives a same book open during a reserved rewind`() = reopenDuringClose(true)
+
+    private fun reopenDuringClose(newerRemote: Boolean) = runTest {
         val switch = switchAndRewind(this)
-        try {
-            val owner = PlaybackOpenOwner(profileId, StubProfileRepository(profileId).activeProfileGeneration())
-            val reopened = assertIs<AppResult.Success<PlaybackSession>>(playback().openSession(owner, book)).value
-            assertEquals(5.minutes, reopened.startAt)
-        } finally {
-            switch.closing.cancelAndJoin()
-        }
+        if (newerRemote) server = ServerProgress(4.minutes, clock.now(), isFinished = false)
+        applyUploadsOnServer()
+        val owner = PlaybackOpenOwner(profileId, StubProfileRepository(profileId).activeProfileGeneration())
+        val reopened = async { playback().openSession(owner, book) }
+        runCurrent()
+        assertTrue(gateway.uploaded.flatten().none { it.bookId == book })
+        release.complete(Unit)
+        switch.closing.join()
+        val session = assertIs<AppResult.Success<PlaybackSession>>(reopened.await()).value
+        assertEquals(if (newerRemote) 4.minutes else 5.minutes, session.startAt)
+        assertEquals(1, gateway.uploaded.flatten().count { it.bookId == book })
     }
 
     private data class Switch(val id: String, val closing: Job)
@@ -204,6 +217,13 @@ internal class DelayedCloseRestartTest : SessionSyncRepositoryFixture() {
         database = createDatabase(ApplicationProvider.getApplicationContext())
         repository = newRepository()
         assertEquals(5.minutes, storedProgress().positionMillis.milliseconds)
+        applyUploadsOnServer()
+        val owner = PlaybackOpenOwner(profileId, StubProfileRepository(profileId).activeProfileGeneration())
+        val resumed = assertIs<AppResult.Success<PlaybackSession>>(playback().openSession(owner, book)).value
+        assertEquals(expected, resumed.startAt)
+    }
+
+    private fun applyUploadsOnServer() {
         // ABS compares each session's observation time with the stored progress version.
         gateway.offlineResults = { rows ->
             rows.map { row ->
@@ -214,9 +234,6 @@ internal class DelayedCloseRestartTest : SessionSyncRepositoryFixture() {
                 OfflineSessionResult(row.id, wasAccepted = true, wasProgressApplied = apply)
             }
         }
-        val owner = PlaybackOpenOwner(profileId, StubProfileRepository(profileId).activeProfileGeneration())
-        val resumed = assertIs<AppResult.Success<PlaybackSession>>(playback().openSession(owner, book)).value
-        assertEquals(expected, resumed.startAt)
     }
 
     private fun playback(): RefreshingPlaybackRepository {

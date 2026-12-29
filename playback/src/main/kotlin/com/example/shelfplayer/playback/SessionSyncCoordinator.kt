@@ -19,6 +19,7 @@ import com.example.shelfplayer.core.model.playback.SessionProgress
 import com.example.shelfplayer.core.model.playback.SyncOutcome
 import com.example.shelfplayer.core.model.playback.SyncTrigger
 import com.example.shelfplayer.domain.playback.ListenedTime
+import com.example.shelfplayer.domain.playback.PositionObservation
 import com.example.shelfplayer.domain.playback.ResumeBaseline
 import com.example.shelfplayer.domain.repository.BookChangeClose
 import com.example.shelfplayer.domain.repository.SessionSyncRepository
@@ -108,13 +109,14 @@ class SessionSyncCoordinator @Inject constructor(
     suspend fun onSessionOpened(session: PlaybackSession) {
         gate.withLock {
             closeCurrent(SyncTrigger.BookChanged)
+            val startedAt = clock.now()
             val opened = repository.openSession(
                 session = session,
-                startedAt = clock.now(),
+                startedAt = startedAt,
             )
             if (opened is AppResult.Success) {
                 withContext(mainDispatcher) {
-                    current = Active(opened.value, session)
+                    current = Active(opened.value, session, startedAt)
                     listened.reset(clock.elapsed())
                 }
             } else if (opened is AppResult.Failure) {
@@ -150,8 +152,8 @@ class SessionSyncCoordinator @Inject constructor(
         var close: BookChangeClose? = null
         try {
             if (!authorized()) return@withContext false
-            val initial = Cursor(session.startAt, clock.now())
-            val next = prepareSession(session, initial.observedAt) ?: return@withContext false
+            val startedAt = clock.now()
+            val next = prepareSession(session, startedAt) ?: return@withContext false
             reservation = next
             if (!authorized()) return@withContext false
             val checkpoint = captureClose(SyncTrigger.BookChanged)
@@ -161,7 +163,7 @@ class SessionSyncCoordinator @Inject constructor(
             if (!authorized()) return@withContext false
             ensureActive()
             install {
-                activate(Active(next, session), previous, close, source, initial)
+                activate(Active(next, session, startedAt), previous, close, source)
                 installed = true
                 accepted()
             }
@@ -182,10 +184,10 @@ class SessionSyncCoordinator @Inject constructor(
     }
 
     /** Synchronous, inside the service's final installation guard. */
-    private fun activate(next: Active, previous: Active?, close: BookChangeClose?, source: Player?, initial: Cursor) {
+    private fun activate(next: Active, previous: Active?, close: BookChangeClose?, source: Player?) {
         if (close == null) previous?.retire()
         current = next
-        if (close != null) successor = Successor(next, source?.currentMediaItem, initial)
+        if (close != null) successor = Successor(next, source?.currentMediaItem)
         listened.reset(clock.elapsed())
     }
 
@@ -195,7 +197,7 @@ class SessionSyncCoordinator @Inject constructor(
         val result = repository.checkpointForChange(
             checkpoint.active.sessionId,
             checkpoint.progress(staging = true),
-            clock.now(),
+            checkpoint.observedAt,
         )
         when (result) {
             is AppResult.Failure -> {
@@ -219,12 +221,13 @@ class SessionSyncCoordinator @Inject constructor(
 
     /** Capture the same usable book cursor as the journal, in player order and before any I/O. */
     internal fun onJournalPosition(source: Player, item: MediaItem, position: Duration, seek: Boolean) {
-        val pending = successor ?: return
-        val active = pending.active
-        if (source !== player || source.currentMediaItem !== item || current !== active) return
-        if (item === pending.outgoing || MediaItems.ownerOf(item) != active.profileId) return
-        if (MediaItems.bookIdOf(item) != active.bookId) return
-        pending.observe(position, clock.now(), seek)
+        val active = current ?: return
+        val pending = successor
+        if (source !== player || source.currentMediaItem !== item) return
+        if (pending != null && (pending.active !== active || item === pending.outgoing)) return
+        if (MediaItems.ownerOf(item) != active.profileId || MediaItems.bookIdOf(item) != active.bookId) return
+        val observedAt = active.movement.observe(position, clock.now(), seek)
+        pending?.positions?.trySend(Cursor(position, observedAt))
     }
 
     /**
@@ -332,6 +335,7 @@ class SessionSyncCoordinator @Inject constructor(
             PreparedSync(
                 active = active,
                 snapshot = snapshot,
+                observedAt = active.movement.observe(snapshot.position, clock.now()),
                 timeListened = active.interval(listened.drain(clock.elapsed()), staging = false),
             )
         } ?: return false
@@ -346,7 +350,7 @@ class SessionSyncCoordinator @Inject constructor(
         val result = repository.syncOpenSession(
             sessionId = active.sessionId,
             progress = progress,
-            updatedAt = clock.now(),
+            updatedAt = prepared.observedAt,
             trigger = trigger,
         )
         if (result is AppResult.Failure) {
@@ -417,6 +421,7 @@ class SessionSyncCoordinator @Inject constructor(
         return PreparedClose(
             active = active,
             snapshot = snapshot,
+            observedAt = active.movement.observe(snapshot.position, clock.now()),
             timeListened = listened.drain(clock.elapsed()),
         )
     }
@@ -425,7 +430,7 @@ class SessionSyncCoordinator @Inject constructor(
         repository.closeSession(
             sessionId = prepared.active.sessionId,
             progress = prepared.progress(staging = false),
-            updatedAt = clock.now(),
+            updatedAt = prepared.observedAt,
             trigger = trigger,
         ).reportClose(trigger)
     }
@@ -529,23 +534,14 @@ class SessionSyncCoordinator @Inject constructor(
     private fun belongsToActiveSession(snapshot: Snapshot, active: Active): Boolean =
         snapshot.bookId == active.bookId && (snapshot.owner == null || snapshot.owner == active.profileId)
 
-    private class Successor(val active: Active, val outgoing: MediaItem?, private var movement: Cursor) {
+    private class Successor(val active: Active, val outgoing: MediaItem?) {
         val positions = Channel<Cursor>(Channel.CONFLATED)
-
-        /** A retry or stationary sample cannot make a paused cursor newer than another device's seek. */
-        fun observe(position: Duration, now: Instant, seek: Boolean) {
-            val delta = (position - movement.position).absoluteValue
-            if (delta >= POSITION_TOLERANCE || (seek && delta > Duration.ZERO)) {
-                movement = Cursor(position, now)
-            }
-            // Remember the event before conflation. A delayed or failed write can be retried at its own time.
-            positions.trySend(Cursor(position, movement.observedAt))
-        }
     }
 
     private data class Cursor(val position: Duration, val observedAt: Instant)
 
-    private class Active(val sessionId: String, session: PlaybackSession) {
+    private class Active(val sessionId: String, session: PlaybackSession, startedAt: Instant) {
+        val movement = PositionObservation(session.startAt, startedAt)
         val bookId = session.bookId
         val profileId = session.profileId
         private val live = session.id.isNotBlank()
@@ -583,9 +579,19 @@ class SessionSyncCoordinator @Inject constructor(
         val duration: Duration,
     )
 
-    private data class PreparedSync(val active: Active, val snapshot: Snapshot, val timeListened: Duration)
+    private data class PreparedSync(
+        val active: Active,
+        val snapshot: Snapshot,
+        val observedAt: Instant,
+        val timeListened: Duration,
+    )
 
-    private data class PreparedClose(val active: Active, val snapshot: Snapshot, val timeListened: Duration) {
+    private data class PreparedClose(
+        val active: Active,
+        val snapshot: Snapshot,
+        val observedAt: Instant,
+        val timeListened: Duration,
+    ) {
         fun progress(staging: Boolean) =
             SessionProgress(snapshot.position, snapshot.duration, active.interval(timeListened, staging))
     }
@@ -593,9 +599,6 @@ class SessionSyncCoordinator @Inject constructor(
     private companion object {
         /** PRODUCT_SPEC PLAY-004 — "approximately every 30 seconds". */
         val REMOTE_SYNC_INTERVAL: Duration = 30.seconds
-
-        /** Match the sync repository's drift tolerance while preserving deliberate short seeks. */
-        val POSITION_TOLERANCE: Duration = 1.seconds
     }
 
     init {

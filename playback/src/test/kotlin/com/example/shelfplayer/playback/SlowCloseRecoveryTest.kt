@@ -41,14 +41,31 @@ import kotlin.time.Duration.Companion.seconds
 @Config(sdk = [34])
 class SlowCloseRecoveryTest {
     @Test
-    fun reviewPauseTimestamp() = runTest {
+    fun `a pause sent after a slow close keeps the time of the rewind`() = runTest {
         exercise(this, Store(offline = true)) { store, fixture ->
             val rewindAt = store.savedAt.last()
             fixture.advanceElapsedClock(20.seconds)
             store.release.complete(Unit)
             runCurrent()
             store.assertPauseSent()
-            assertEquals(rewindAt, store.sentAt.last())
+            assertEquals(setOf(rewindAt), store.sentAt.toSet())
+        }
+    }
+
+    @Test
+    fun `a shutdown waiting on the previous close keeps the last movement time after detach`() = runTest {
+        exercise(this, Store(offline = true)) { store, fixture ->
+            val rewindAt = store.savedAt.last()
+            fixture.advanceElapsedClock(5.seconds)
+            fixture.service.sessionSync.onShutdown()
+            fixture.service.sessionSync.detach()
+            fixture.advanceElapsedClock(20.seconds)
+            store.release.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf(SyncTrigger.ServiceShutdown), store.sends)
+            assertEquals(listOf(rewindAt), store.sentAt)
+            assertEquals(2.seconds, store.listened)
         }
     }
 
@@ -72,12 +89,17 @@ class SlowCloseRecoveryTest {
             assertFalse(store.closing)
             assertTrue(store.reserved)
             assertTrue(store.sends.isEmpty())
+            fixture.advanceElapsedClock(5.seconds)
+            val secondSeekAt = fixture.service.clock.now()
             fixture.seek(4.minutes)
             runCurrent()
             assertEquals(4.minutes, store.journalPositions.last())
+            fixture.advanceElapsedClock(5.seconds)
             store.releaseWrite.complete(Unit)
             runCurrent()
             assertEquals(listOf(10.minutes, 4.minutes), store.checkpoints)
+            assertEquals(secondSeekAt, store.savedAt.last())
+            assertEquals(secondSeekAt, store.sentAt.last())
             assertEquals(4.minutes, store.published["b"])
             assertTrue(SyncTrigger.SeekCompleted in store.sends)
             assertEquals(2.seconds, store.listened)
@@ -337,6 +359,13 @@ class SlowCloseRecoveryTest {
                 }
             })
         }
+
+        override suspend fun closeSession(
+            sessionId: String,
+            progress: SessionProgress,
+            updatedAt: Instant,
+            trigger: SyncTrigger,
+        ) = syncOpenSession(sessionId, progress, updatedAt, trigger)
 
         override suspend fun syncOpenSession(
             sessionId: String,

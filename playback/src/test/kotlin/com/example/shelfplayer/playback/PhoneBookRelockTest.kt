@@ -91,7 +91,7 @@ class PhoneBookRelockTest {
     }
 
     @Test
-    fun reviewReopenWhileClosePending() = runTest {
+    fun `a new shelf tap on the same book waits for the rewind to sync`() = runTest {
         Phone(this).use { phone ->
             phone.attachOriginal()
             phone.repeatBookDuringClose()
@@ -243,7 +243,9 @@ class PhoneBookRelockTest {
                 assertEquals(REPLACEMENT.bookId, bookId)
                 waitForRelock(Relock.DuringLookup)
                 opens++
-                return AppResult.Success(if (opens == 1) REPLACEMENT else REPLACEMENT.copy(id = "reopened"))
+                if (opens == 1) return AppResult.Success(REPLACEMENT)
+                val latest = sent.lastOrNull { it.first == REPLACEMENT.id }?.second ?: REPLACEMENT.startAt
+                return AppResult.Success(REPLACEMENT.copy(id = "reopened", startAt = latest))
             }
         }
         private val sessions = object : TestSessionSyncRepository() {
@@ -470,11 +472,11 @@ class PhoneBookRelockTest {
             scope.runCurrent()
             val reopen = scope.backgroundScope.async { controller.play(REPLACEMENT.bookId) }
             scope.runCurrent()
-            assertEquals(2, opens)
             assertFalse(reopen.isCompleted)
             releaseClose.complete(Unit)
             pumpUntil { pause.isCompleted && reopen.isCompleted }
             assertTrue(pause.await())
+            assertEquals(2, opens)
             assertTrue(sent.contains(REPLACEMENT.id to 15.seconds))
             assertIs<AppResult.Success<Unit>>(reopen.await())
             assertEquals(15.seconds, fixture.player.bookPosition())
