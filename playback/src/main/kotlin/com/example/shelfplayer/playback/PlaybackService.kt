@@ -3024,13 +3024,13 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    /**
-     * Recomputes the two output buttons and rewrites the notification only if they moved.
-     *
-     * Called from the output collector and from both halves of a car binding, because a car is a reason the
-     * car button appears without any audio device having changed.
-     */
-    private fun republishOutputButtons() {
+    private fun pairedHeadsetAvailable(): Boolean =
+        companionPlaying() && audioOutputs.headsetTarget(acceptSelection = true) != null
+
+    private fun republishOutputButtons() = refreshOutputButtons(force = false)
+
+    /** An Auto bind needs a synchronous layout. Subsequent observations publish only changes. */
+    private fun refreshOutputButtons(force: Boolean) {
         reportCarPlayback()
         val outputs = audioOutputs.outputs.value
         val carBound = carConnections.isConnected()
@@ -3040,12 +3040,9 @@ class PlaybackService : MediaLibraryService() {
             carConnected = carBound,
             carRequested = audioOutputs.explicitSelection.value?.destination ==
                 OutputIntentOwner.Destination.Car,
-        ).copy(companionPlaying = companionPlaying() && audioOutputs.headsetTarget(acceptSelection = true) != null)
-        if (!mediaButtonPublishing.needsPublish(next, carBound)) {
-            outputButtons = next
-            return
-        }
+        ).copy(companionPlaying = pairedHeadsetAvailable())
         outputButtons = next
+        if (!force && !mediaButtonPublishing.needsPublish(next, carBound)) return
         logOutputState(outputs, next)
         publishMediaButtons()
     }
@@ -3076,6 +3073,8 @@ class PlaybackService : MediaLibraryService() {
             ),
             LogField.Public("onCar", state.onCar),
             LogField.Public("onHeadset", state.onHeadset),
+            LogField.Public("companionPlaying", companionPlaying()),
+            LogField.Public("headsetPlayAvailable", state.companionPlaying),
         )
         logger.log(
             LogEvent(
@@ -3164,8 +3163,9 @@ class PlaybackService : MediaLibraryService() {
         }
         arrivalDecision?.let { logCarContinuityDecision("first-car-bind", it) }
         synchronizeSleepTimerCarConnection()
-        // PD-002: publish car-safe media buttons synchronously before Media3 publishes initial state.
-        publishMediaButtons()
+        // PD-002 / PD-011. Auto can bind before the Companion collector runs. Take a fresh snapshot
+        // before Media3 reads the initial layout, even when another dashboard was already bound.
+        refreshOutputButtons(force = true)
         autoTraces.log(
             "A car connected to the media session",
             trace,
@@ -4711,7 +4711,11 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<SessionResult> {
             val action = customCommand.customAction
             if (action in pairedSessionCommands) return pairedCommand(session, controller, action, args)
-            if (action == NotificationButtons.ACTION_PLAY_IN_HEADSET) {
+            // A dashboard may still send the grey action from a cached layout through the
+            // platform notification controller. Resolve it against the live pair at the tap.
+            val cachedHeadset = action == NotificationButtons.ACTION_CYCLE_HEADSET_OUTPUT &&
+                (controller.isCar() || session.isMediaNotificationController(controller)) && pairedHeadsetAvailable()
+            if (action == NotificationButtons.ACTION_PLAY_IN_HEADSET || cachedHeadset) {
                 return future {
                     val authorized = { session.mayBrowse(controller) && controller in session.connectedControllers }
                     val accepted = companionPlaying() && playPairedHeadset(HeadsetTransport.Play, false, authorized)

@@ -23,6 +23,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.locks.LockSupport
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -55,7 +56,75 @@ class PairedHeadsetSelectionRaceTest {
         replay(null)
     }
 
-    private fun TestScope.replay(choice: OutputDestination?) {
+    @Test
+    fun `dashboard connecting before the Companion observer runs receives the current play button`() = runTest {
+        PlaybackServiceCommandContinuityFixture(this, AudioDeviceInfo.TYPE_WIRED_HEADSET).use { fixture ->
+            fixture.configurePostConnectRace()
+            fixture.returnHeadset()
+            val service = fixture.service
+            val pairing = FocusBoundary()
+            pairing.attach(service)
+            ReflectionHelpers.setField(service, "mBase", RuntimeEnvironment.getApplication())
+            pairing.companionPlaying.value = false
+            service.playbackCall("republishOutputButtons")
+            pairing.companionPlaying.value = true
+            fixture.fromController("com.google.android.projection.gearhead") { session, caller ->
+                val connection = fixture.libraryCallback().onConnect(session, caller)
+                val buttons = checkNotNull(connection.mediaButtonPreferences)
+                val headset = buttons.single { it.sessionCommand?.customAction in HEADSET_ACTIONS }
+                assertEquals(NotificationButtons.ACTION_PLAY_IN_HEADSET, headset.sessionCommand?.customAction)
+                // The fixture reports a currently active headset, so Play must retain the route underline.
+                assertEquals(R.drawable.ic_headset_output_play_active, headset.iconResId)
+            }
+        }
+    }
+
+    @Test
+    fun `cached dashboard headset command reaches paired focus when Companion is now playing`() = runTest {
+        replay(null, cached = true)
+    }
+
+    @Test
+    fun `cached dashboard headset command yields to a newer Car choice`() = runTest {
+        replay(OutputDestination.Car, cached = true)
+    }
+
+    @Test
+    fun `paused Companion keeps grey selection and a stale green command cannot start a book`() = runTest {
+        PlaybackServiceCommandContinuityFixture(this, AudioDeviceInfo.TYPE_WIRED_HEADSET).use { fixture ->
+            fixture.configurePostConnectRace()
+            fixture.returnHeadset()
+            val pairing = FocusBoundary()
+            pairing.attach(fixture.service)
+            pairing.companionPlaying.value = false
+            runCurrent()
+            fixture.fromController(RuntimeEnvironment.getApplication().packageName) { session, _ ->
+                withConnectedController(session, notification = true) { caller ->
+                    fun tap(action: String) {
+                        val result = fixture.libraryCallback().onCustomCommand(
+                            session,
+                            caller,
+                            SessionCommand(action, Bundle.EMPTY),
+                            Bundle.EMPTY,
+                        )
+                        runCurrent()
+                        assertTrue(result.isDone)
+                        assertFalse(pairing.checking.isCompleted)
+                        assertEquals(0, fixture.rawPlayCalls)
+                    }
+                    tap(NotificationButtons.ACTION_PLAY_IN_HEADSET)
+                    tap(NotificationButtons.ACTION_CYCLE_HEADSET_OUTPUT)
+                    assertEquals(fixture.endpointId, fixture.service.audioOutputs.selectedId.value)
+                    fixture.removeHeadsetFromInventory()
+                    pairing.companionPlaying.value = true
+                    tap(NotificationButtons.ACTION_CYCLE_HEADSET_OUTPUT)
+                    tap(NotificationButtons.ACTION_PLAY_IN_HEADSET)
+                }
+            }
+        }
+    }
+
+    private fun TestScope.replay(choice: OutputDestination?, cached: Boolean = false) {
         PlaybackServiceCommandContinuityFixture(this, AudioDeviceInfo.TYPE_WIRED_HEADSET).use { fixture ->
             fixture.configurePostConnectRace()
             fixture.configureNoManualGuard()
@@ -69,11 +138,17 @@ class PairedHeadsetSelectionRaceTest {
             runCurrent()
 
             fixture.fromController(RuntimeEnvironment.getApplication().packageName) { session, _ ->
-                withConnectedController(session) { caller ->
+                withConnectedController(session, cached) { caller ->
+                    val action = if (cached) {
+                        assertTrue(session.isMediaNotificationController(caller))
+                        NotificationButtons.ACTION_CYCLE_HEADSET_OUTPUT
+                    } else {
+                        NotificationButtons.ACTION_PLAY_IN_HEADSET
+                    }
                     val request = fixture.libraryCallback().onCustomCommand(
                         session,
                         caller,
-                        SessionCommand(NotificationButtons.ACTION_PLAY_IN_HEADSET, Bundle.EMPTY),
+                        SessionCommand(action, Bundle.EMPTY),
                         Bundle.EMPTY,
                     )
                     runCurrent()
@@ -146,8 +221,15 @@ class PairedHeadsetSelectionRaceTest {
     }
 
     // The green action requires a connected local controller at both sides of the profile check.
-    private fun withConnectedController(session: MediaSession, action: (MediaSession.ControllerInfo) -> Unit) {
-        val connection = MediaController.Builder(RuntimeEnvironment.getApplication(), session.token).buildAsync()
+    private fun withConnectedController(
+        session: MediaSession,
+        notification: Boolean,
+        action: (MediaSession.ControllerInfo) -> Unit,
+    ) {
+        val hints = Bundle().apply { putBoolean(MediaController.KEY_MEDIA_NOTIFICATION_CONTROLLER_FLAG, notification) }
+        val connection = MediaController.Builder(RuntimeEnvironment.getApplication(), session.token)
+            .setConnectionHints(hints)
+            .buildAsync()
         try {
             val looper = shadowOf(Looper.getMainLooper())
             var remaining = MAX_POLLS
@@ -164,6 +246,10 @@ class PairedHeadsetSelectionRaceTest {
     }
 
     private companion object {
+        val HEADSET_ACTIONS = setOf(
+            NotificationButtons.ACTION_CYCLE_HEADSET_OUTPUT,
+            NotificationButtons.ACTION_PLAY_IN_HEADSET,
+        )
         const val MAX_POLLS = 5_000
         const val POLL_NANOS = 1_000_000L
     }

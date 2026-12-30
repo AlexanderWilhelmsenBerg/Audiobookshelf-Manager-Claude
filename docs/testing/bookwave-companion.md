@@ -91,6 +91,21 @@ Companion releases its focus request before BookWave requests focus and that in-
 request with BookWave. Repeat the start with no identifiable headset and verify that Companion keeps
 playing. Disconnect the headset during route verification and verify that BookWave stays silent.
 
+### Test the headset button on the main BookWave dashboard
+
+While parked, leave a playable book paused in BookWave and connect one recognizable headset.
+Start a different book in Companion on Android Auto. Switch the dashboard to the main BookWave
+player. The headset should include a Play triangle and use green where the host preserves app
+colors. Tap once. The main book should resume on the headset while the car book continues.
+Repeat after opening the main dashboard before starting Companion. A cached plain headset
+action must use the same checks when both the car playback and headset are verified.
+
+Pause Companion. A plain headset tap now changes the output only. A stale Play triangle must
+not start a book. Disconnect the headset and confirm neither command can start audio on the
+phone speaker. If the shortcut stays grey, capture the main app's Android Auto diagnostics.
+The output action events show whether the app received Companion playback and enabled the
+headset shortcut. Compare the Play triangle as well as the color.
+
 ### Check Automatic and profile lock behavior
 
 1. Leave Companion on **Automatic** with headset button routing enabled. Connect the car without
