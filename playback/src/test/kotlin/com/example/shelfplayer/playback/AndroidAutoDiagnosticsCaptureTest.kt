@@ -27,6 +27,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], shadows = [AudioRouteLabRecorderTest.AtomicFileRenameShadow::class])
 class AndroidAutoDiagnosticsCaptureTest {
@@ -99,6 +100,97 @@ class AndroidAutoDiagnosticsCaptureTest {
             assertFalse("manual-only" in sources)
             assertFalse(player.service.audioRouteLab.state.value.recording)
         }
+    }
+
+    @Test
+    fun `disabled capture remembers only confirmed connections and never samples the headset`() = runTest {
+        val f = Fixture(this)
+        PlaybackServiceCommandContinuityFixture(this, seedActualPlayback = true).use { player ->
+            f.attachToPlayingHeadset(player)
+            f.capture.setEnabled(false)
+            player.service.recordConnection("car-bluetooth", confirmed = false)
+            f.capture.setEnabled(true)
+            assertNull(f.capture.state.value.recordingAttempt, "a hint alone cannot establish a connection")
+            f.capture.setEnabled(false)
+            player.service.recordConnection("media-session", confirmed = true)
+            assertNull(f.capture.state.value.recordingAttempt)
+            f.capture.setEnabled(true)
+            assertEquals(0, f.routeReads)
+
+            val attempts = f.report().getJSONArray("attempts")
+            assertEquals(1, attempts.length())
+            val drive = attempts.getJSONObject(0)
+            assertEquals("enabled-during-connection", drive.getString("startEvidence"))
+            assertTrue(drive.isNull("headsetPresentAtConnect"))
+            assertFalse(drive.getBoolean("headsetPlayingAtStart"))
+        }
+    }
+
+    @Test
+    fun `confirmation resamples the heard headset while a duplicate Bluetooth hint has no effect`() = runTest {
+        val f = Fixture(this)
+        f.capture.setEnabled(true)
+        PlaybackServiceCommandContinuityFixture(this, seedActualPlayback = true).use { player ->
+            f.attachToPlayingHeadset(player)
+            val position = player.player.currentPosition
+            val transitions = player.rawPlayTransitions
+            val plays = player.rawPlayCalls
+            val preferences = player.headsetPreferenceRequests
+
+            player.service.recordConnection("car-bluetooth", confirmed = false)
+            assertEquals(2, f.routeReads, "one measurement requires two matching route observations")
+            player.service.recordConnection("car-bluetooth", confirmed = false)
+            assertEquals(2, f.routeReads)
+            player.service.recordConnection("media-session", confirmed = true)
+            assertEquals(4, f.routeReads)
+
+            val attempts = f.report().getJSONArray("attempts")
+            assertEquals(1, attempts.length())
+            val drive = attempts.getJSONObject(0)
+            assertTrue(drive.getBoolean("headsetPlayingAtStart"))
+            assertTrue(drive.getBoolean("headsetPresentAtConfirmation"))
+            assertEquals(plays, player.rawPlayCalls)
+            assertEquals(transitions, player.rawPlayTransitions)
+            assertEquals(preferences, player.headsetPreferenceRequests)
+            assertEquals(position, player.player.currentPosition)
+        }
+    }
+
+    @Test
+    fun `projection confirms an empty inventory after a hint with unknown headset presence`() = runTest {
+        val f = Fixture(this)
+        f.capture.setEnabled(true)
+        PlaybackServiceCommandContinuityFixture(this).use { player ->
+            player.service.androidAutoDiagnostics = f.capture
+            player.service.recordConnection("car-bluetooth", confirmed = false)
+            player.service.audioOutputs.localOutputs.refresh()
+            val projection = AndroidAutoProjectionMonitor.State.Projection
+            player.service.playbackCall(
+                "onCarProjectionUpdate",
+                AndroidAutoProjectionMonitor.Update::class.java,
+                AndroidAutoProjectionMonitor.Update(null, projection),
+            )
+            player.service.playbackCall(
+                "onCarProjectionUpdate",
+                AndroidAutoProjectionMonitor.Update::class.java,
+                AndroidAutoProjectionMonitor.Update(projection, AndroidAutoProjectionMonitor.State.NotConnected),
+            )
+
+            assertNull(f.capture.state.value.recordingAttempt)
+            val drive = f.report().getJSONArray("attempts").getJSONObject(0)
+            assertTrue(drive.isNull("headsetPresentAtFirstSignal"))
+            assertFalse(drive.getBoolean("headsetPresentAtConfirmation"))
+            assertEquals("projection-disconnect", drive.getString("endReason"))
+            assertEquals(0, player.rawPlayCalls)
+        }
+    }
+
+    // Exercise just the diagnostic hook so normal controller and projection route reads cannot mask extra sampling.
+    private fun PlaybackService.recordConnection(evidence: String, confirmed: Boolean) {
+        PlaybackService::class.java
+            .getDeclaredMethod("recordAutoConnection", String::class.java, Boolean::class.javaPrimitiveType)
+            .apply { isAccessible = true }
+            .invoke(this, evidence, confirmed)
     }
 
     @Test
@@ -336,6 +428,23 @@ class AndroidAutoDiagnosticsCaptureTest {
         val clock = TestAppClock()
         private val log = EventLog(clock)
         val capture = open()
+        var routeReads = 0
+            private set
+
+        fun attachToPlayingHeadset(player: PlaybackServiceCommandContinuityFixture) {
+            player.installServiceContinuityCallbacks()
+            player.startHealthyHeadsetWithoutCar()
+            // The service's final playing callback queues the normal headset preference request.
+            // Settle it before taking the baseline so the first report cannot flush it into the result.
+            dispatcher.scheduler.runCurrent()
+            player.service.androidAutoDiagnostics = capture
+            val router = player.service.audioOutputs
+            val observe = router.currentTrackObservation
+            router.currentTrackObservation = {
+                routeReads++
+                observe()
+            }
+        }
 
         fun open(monitor: AudioTrackRouteMonitor? = null) =
             AndroidAutoDiagnosticsCapture(context, clock, log, background, dispatcher, monitor)

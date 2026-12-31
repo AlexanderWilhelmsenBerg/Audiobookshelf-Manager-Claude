@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tv_now_playing">Spilles nå</string>
+    <string name="tv_featured_book">Utvalgt bok</string>
+    <string name="tv_open_library">Åpne biblioteket</string>
+    <string name="tv_empty_shelf">Åpne biblioteket for å synkronisere bøker fra serveren.</string>
+    <string name="tv_pair_title">Koble til med telefonen</string>
+    <string name="tv_pair_preparing">Gjør klar tilkoblingen…</string>
+    <string name="tv_pair_phone_settings">Skann koden med kameraet på telefonen og åpne BookWave. Du kan også skanne fra Innstillinger → Server → Koble til en TV.</string>
+    <string name="tv_pair_same_network">Koble telefonen og TV-en til det samme lokale nettverket.</string>
+    <string name="tv_pair_compare">Bekreft denne koden på telefonen</string>
+    <string name="tv_pair_qr_description">QR-kode for TV-tilkobling</string>
+    <string name="tv_pair_expired">Tilkoblingen ble tidsavbrutt. Hent en ny kode og prøv igjen.</string>
+    <string name="tv_pair_failed">Kunne ikke koble til. Sjekk tilkoblingen og hent en ny kode.</string>
+    <string name="tv_pair_new_code">Ny kode</string>
+    <string name="tv_pair_cancel">Avbryt</string>
+</resources>

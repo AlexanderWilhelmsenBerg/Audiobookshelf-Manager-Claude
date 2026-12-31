@@ -23,9 +23,11 @@ import com.example.shelfplayer.core.model.ProfileRole
 import com.example.shelfplayer.core.model.ServerCandidate
 import com.example.shelfplayer.core.model.ServerProbe
 import com.example.shelfplayer.core.model.asFailure
+import com.example.shelfplayer.core.model.auth.AuthToken
 import com.example.shelfplayer.core.model.auth.SessionIdentity
 import com.example.shelfplayer.core.model.auth.SessionStatus
 import com.example.shelfplayer.core.model.lock.ProfileLockState
+import com.example.shelfplayer.core.network.gateway.PasswordChangeSession
 import com.example.shelfplayer.core.network.http.ServerUrlNormalizer
 import com.example.shelfplayer.core.testing.RecordingLogSink
 import com.example.shelfplayer.core.testing.TestAppClock
@@ -201,6 +203,53 @@ class DefaultAuthRepositoryTest {
         assertNull(settings.activeProfileId.first())
     }
 
+    @Test
+    fun `a TV pairing exchanges the offered token and stores only the rotated session`() = runTest {
+        val profile = assertIs<AppResult.Success<Profile>>(
+            repository.importTvPairingSession("books.example", AuthToken("pairing-refresh")),
+        ).value
+
+        assertEquals(listOf(FakeAuthGateway.Refresh("https://books.example", "pairing-refresh")), gateway.refreshCalls)
+        assertEquals("access-1", tokens.accessTokenFor(profile.id)?.value)
+        assertEquals("refresh-1", tokens.refreshTokenFor(profile.id)?.value)
+        assertTrue(gateway.signInCalls.isEmpty())
+        assertNull(settings.activeProfileId.first())
+    }
+
+    @Test
+    fun `a pairing failure revokes the temporary session only before transfer begins`() = runTest {
+        val phone = successfulSignIn()
+        gateway.signInResult = AppResult.Success(FakeAuthGateway.session(refreshToken = "tv-refresh"))
+        val issuer = TvPairingSessionIssuer(gateway, repository)
+        val error = AppError.Security(summary = "Pairing failed.")
+        val beforeTransfer = issuer.issue("books.example", "ada", "pw") { _, token, _ ->
+            assertEquals(AuthToken("tv-refresh"), token)
+            error.asFailure()
+        }
+        val afterTransfer = issuer.issue("books.example", "ada", "pw") { _, _, started ->
+            started()
+            error.asFailure()
+        }
+
+        assertEquals(error, assertIs<AppResult.Failure>(beforeTransfer).error)
+        assertEquals(error, assertIs<AppResult.Failure>(afterTransfer).error)
+        assertEquals(listOf(FakeAuthGateway.Refresh("https://books.example", "tv-refresh")), gateway.pairingRevocations)
+        assertEquals(phone.id, settings.activeProfileId.first())
+        assertEquals("refresh-1", tokens.refreshTokenFor(phone.id)?.value)
+    }
+
+    @Test
+    fun `an older server cannot issue a separate TV session`() = runTest {
+        val probe = assertIs<AppResult.Success<ServerProbe>>(gateway.probeResult).value
+        gateway.probeResult = AppResult.Success(probe.copy(serverVersion = "2.35.0"))
+        val issuer = TvPairingSessionIssuer(gateway, repository)
+
+        val result = issuer.issue("books.example", "ada", "pw") { _, _, _ -> error("must not transfer") }
+
+        assertIs<AppError.ApiCompatibility>(assertIs<AppResult.Failure>(result).error)
+        assertTrue(gateway.signInCalls.isEmpty())
+    }
+
     /** PRODUCT_SPEC AUTH-001 — the password is used and dropped; only the token is stored. */
     @Test
     fun `no password reaches storage`() = runTest {
@@ -212,6 +261,37 @@ class DefaultAuthRepositoryTest {
         assertFalse(storedBytes.contains("correct-horse-battery-staple"))
         val storedSettings = settingsFile.takeIf(File::isFile)?.readBytes()?.decodeToString().orEmpty()
         assertFalse(storedSettings.contains("correct-horse-battery-staple"))
+    }
+
+    @Test
+    fun `changing your password adopts the new session for only the named profile`() = runTest {
+        val other = successfulSignIn()
+        gateway.signInResult = AppResult.Success(
+            FakeAuthGateway.session(userId = "remote-user-2", username = "grace"),
+        )
+        val active = successfulSignIn(username = "grace")
+        gateway.ownPasswordChange = AppResult.Success(
+            PasswordChangeSession(AuthToken("replacement-access"), AuthToken("replacement-refresh")),
+        )
+
+        assertEquals(AppResult.Success(Unit), repository.changeOwnPassword(active.id, "old", "new"))
+
+        assertEquals("replacement-access", tokens.current()?.token)
+        assertEquals("replacement-refresh", tokens.refreshTokenFor(active.id)?.value)
+        assertEquals("refresh-1", tokens.refreshTokenFor(other.id)?.value)
+        assertEquals(active.id, settings.activeProfileId.first())
+        assertFalse(checkNotNull(database.profileDao().findProfile(active.id.value)).requiresReauthentication)
+    }
+
+    @Test
+    fun `a confirmed password change without replacement tokens requires sign-in again`() = runTest {
+        val profile = successfulSignIn()
+
+        assertEquals(AppResult.Success(Unit), repository.changeOwnPassword(profile.id, "old", "new"))
+
+        assertNull(tokens.current())
+        assertNull(tokens.refreshTokenFor(profile.id))
+        assertTrue(checkNotNull(database.profileDao().findProfile(profile.id.value)).requiresReauthentication)
     }
 
     /** PRODUCT_SPEC AUTH-001 — "given an invalid login, then no credential material is persisted". */
@@ -516,16 +596,23 @@ class DefaultAuthRepositoryTest {
     }
 
     @Test
-    fun `a network failure during refresh keeps the original credential`() = runTest {
+    fun `an unavailable server preserves the profile and allows renewal when it returns`() = runTest {
         val profile = successfulSignIn()
         val originalRefresh = tokens.refreshTokenFor(profile.id)
-        gateway.refreshResult = AppError.Network().asFailure()
-
-        repository.renewSession(profile.id)
 
         assertNotNull(originalRefresh)
-        assertEquals(originalRefresh, tokens.refreshTokenFor(profile.id))
-        assertEquals(1, gateway.refreshCalls.size)
+        for (error in listOf(AppError.Network(), AppError.Timeout(), AppError.Server(statusCode = 503))) {
+            gateway.refreshResult = error.asFailure()
+            assertEquals(error.asFailure(), repository.renewSession(profile.id))
+            assertFalse(assertNotNull(database.profileDao().findProfile(profile.id.value)).requiresReauthentication)
+            assertEquals(originalRefresh, tokens.refreshTokenFor(profile.id))
+            assertEquals("access-1", tokens.accessTokenFor(profile.id)?.value)
+        }
+
+        gateway.refreshResult =
+            AppResult.Success(FakeAuthGateway.session(accessToken = "access-2", refreshToken = "refresh-2"))
+        assertEquals(AppResult.Success(SessionStatus.Active), repository.renewSession(profile.id))
+        assertEquals("refresh-2", tokens.refreshTokenFor(profile.id)?.value)
     }
 
     @Test

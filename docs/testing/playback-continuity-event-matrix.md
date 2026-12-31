@@ -24,6 +24,9 @@ separate requirements before closing playback routing problems.
 
 | Headset comparison | Expected observation |
 | --- | --- |
+| Downloaded book on Bluetooth and Android Auto at 1× | Local loading resumes below 15 s. The normal PCM target stays at 500 ms. Compare underruns and audible gaps over 15 minutes on each route. |
+| Active diagnostics across deep sleep | Timed and full exports agree on recent audio events. Pre-sleep writes stay out of a new incident window. |
+| Missing or unreadable cover on phone | Check Home, library, details and both players online and offline. Use the same profile and book in Auto. Switch profiles and confirm no fallback crosses owners. |
 | Verified headset, route-safety pause, player clock jumps | Pause-time progress and the same-headset probe retain the earlier book position. |
 | Healthy headset, user seek, stale sample or profile change | Ordinary progress follows the player and the newer command wins. |
 | Normal, capture blocked, short buffer, both | Run and drive exports identify the case. Compare actual PCM buffer duration, underruns and ordered reference audio on hardware. |

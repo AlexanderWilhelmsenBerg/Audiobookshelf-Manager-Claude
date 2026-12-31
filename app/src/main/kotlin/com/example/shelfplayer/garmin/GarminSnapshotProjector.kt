@@ -22,6 +22,11 @@ internal class GarminSnapshotProjector @Inject constructor(private val clock: Ap
         val position = playback.position.inWholeMilliseconds
             .coerceAtLeast(0L)
             .let { value -> duration?.let { value.coerceAtMost(it) } ?: value }
+        val chapter = playback.currentChapter?.takeIf {
+            val start = it.start.inWholeMilliseconds
+            val end = it.end.inWholeMilliseconds
+            start >= 0L && end > start && position in start..end
+        }
 
         return GarminPlaybackSnapshot(
             protocolVersion = GarminBridgeConfig.PROTOCOL_MAJOR,
@@ -36,6 +41,9 @@ internal class GarminSnapshotProjector @Inject constructor(private val clock: Ap
             playing = playback.isPlaying,
             source = "PHONE",
             speed = playback.speed.value,
+            chapterPositionMs = chapter?.let { position - it.start.inWholeMilliseconds },
+            chapterDurationMs = chapter?.let { (it.end - it.start).inWholeMilliseconds },
+            chapterStartMs = chapter?.start?.inWholeMilliseconds,
         )
     }
 

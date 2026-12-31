@@ -72,9 +72,7 @@ internal class DefaultPlayerFactory @Inject constructor(
             // ADR-0016 — a book is one timeline window, so its item becomes a concatenated source rather
             // than a playlist. Everything that is not one of our book items falls through to the default.
             .setMediaSourceFactory(BookMediaSourceFactory(dataSourceFactory, logger))
-            // PRODUCT_SPEC PLAY-006 — Automatic leaves Media3's own load control alone, which is a different
-            // thing from any particular pair of numbers and is why the enum carries no override for it.
-            .apply { loadControlFor(buffer)?.let(::setLoadControl) }
+            .setLoadControl(loadControlFor(buffer))
             .setAudioAttributes(
                 playbackAudioAttributes(focus, audioTrackRouteMonitor.headsetTrials.active.value),
                 !focus.manual,
@@ -105,26 +103,29 @@ internal class DefaultPlayerFactory @Inject constructor(
                 .build()
                 .let { audioTrackRouteMonitor.diagnosticSink(it, probe) }
         }
+}
 
-    /**
-     * PRODUCT_SPEC PLAY-006 — the preset as a `DefaultLoadControl`, or `null` for Automatic.
-     *
-     * An invalid preset also returns `null` rather than throwing. `DefaultLoadControl.Builder` asserts these
-     * relationships itself and would crash the service on the next play; falling back to Media3's defaults
-     * costs the user their preference and keeps their book playing, which is the right way round
-     * (product priority 1). The presets are checked in a unit test so this path is unreachable in practice.
-     */
-    private fun loadControlFor(buffer: BufferPreset): DefaultLoadControl? {
-        if (buffer == BufferPreset.Automatic || !buffer.isValid) return null
-        return DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                buffer.minimumBuffer.inWholeMilliseconds.toInt(),
-                buffer.maximumBuffer.inWholeMilliseconds.toInt(),
-                buffer.bufferForPlayback.inWholeMilliseconds.toInt(),
-                buffer.bufferForRebuffer.inWholeMilliseconds.toInt(),
-            )
-            .build()
+private const val LOCAL_REFILL_MS = 15_000
+
+/** PLAY-006 — start refilling downloaded audio earlier without making the listener wait longer for Play. */
+@OptIn(UnstableApi::class)
+internal fun loadControlFor(buffer: BufferPreset): DefaultLoadControl {
+    val builder = DefaultLoadControl.Builder().setBufferDurationsMsForLocalPlayback(
+        LOCAL_REFILL_MS,
+        DefaultLoadControl.DEFAULT_MAX_BUFFER_FOR_LOCAL_PLAYBACK_MS,
+        DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_FOR_LOCAL_PLAYBACK_MS,
+        DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_FOR_LOCAL_PLAYBACK_MS,
+    )
+    // The generic setter also overwrites the local thresholds. Automatic keeps the streaming defaults.
+    if (buffer != BufferPreset.Automatic && buffer.isValid) {
+        builder.setBufferDurationsMsForStreaming(
+            buffer.minimumBuffer.inWholeMilliseconds.toInt(),
+            buffer.maximumBuffer.inWholeMilliseconds.toInt(),
+            buffer.bufferForPlayback.inWholeMilliseconds.toInt(),
+            buffer.bufferForRebuffer.inWholeMilliseconds.toInt(),
+        )
     }
+    return builder.build()
 }
 
 /** Media3 uses the declared content type to decide whether to duck a duckable interruption. */

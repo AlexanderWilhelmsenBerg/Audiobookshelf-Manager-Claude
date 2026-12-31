@@ -448,6 +448,9 @@ internal class DefaultSessionSyncRepositoryTest : SessionSyncRepositoryFixture()
     @Test
     fun `compaction removes uploaded sessions and keeps queued ones`() = runTest {
         val queued = openId(remoteSessionId = null)
+        // Independent observations can compact separately. Equal-time retries are covered
+        // across the retention window by SessionUploadRecoveryTest.
+        clock.advanceBy(1.seconds)
         val uploaded = openId(remoteSessionId = null)
         repository.closeSession(
             uploaded,

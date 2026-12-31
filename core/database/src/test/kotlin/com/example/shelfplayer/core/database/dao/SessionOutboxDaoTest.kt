@@ -55,7 +55,7 @@ class SessionOutboxDaoTest {
         outbox.upsert(row("ours", profileId = PROFILE_ID))
         outbox.upsert(row("theirs", profileId = OTHER_PROFILE_ID))
 
-        val queued = outbox.pending(PROFILE_ID, SessionOutboxState.SYNCED, limit = 10)
+        val queued = outbox.pending(PROFILE_ID, limit = 10)
 
         assertEquals(listOf("ours"), queued.map { it.sessionId })
     }
@@ -72,9 +72,27 @@ class SessionOutboxDaoTest {
         outbox.upsert(row("early", updatedAt = 1_000))
         outbox.upsert(row("middle", updatedAt = 3_000))
 
-        val queued = outbox.pending(PROFILE_ID, SessionOutboxState.SYNCED, limit = 10)
+        val queued = outbox.pending(PROFILE_ID, limit = 10)
 
         assertEquals(listOf("early", "middle", "late"), queued.map { it.sessionId })
+    }
+
+    @Test
+    fun `opening a book selects the latest eligible observation within the captured profile`() = runTest {
+        outbox.upsert(row("earlier", updatedAt = 1_500))
+        outbox.upsert(row("rewind", updatedAt = 2_000).copy(positionMillis = 5_000))
+        outbox.upsert(row("another", updatedAt = 3_000).copy(remoteBookId = "book-2"))
+        outbox.upsert(row("theirs", profileId = OTHER_PROFILE_ID, updatedAt = 4_000))
+        outbox.upsert(row("prepared", state = SessionOutboxState.PREPARED, updatedAt = 5_000))
+        outbox.upsert(row("settled", state = SessionOutboxState.SYNCED, updatedAt = 6_000))
+        outbox.upsert(row("held", updatedAt = 7_000))
+
+        val reserved = listOf("held")
+        val latest = outbox.recentPendingForBook(PROFILE_ID, "book-1", reserved, limit = 1)
+        assertEquals("rewind", latest.single().sessionId)
+        assertEquals(emptyList(), outbox.recentPendingForBook(PROFILE_ID, "missing", reserved, limit = 1))
+        val others = outbox.pending(PROFILE_ID, limit = 49, reserved = reserved, excludingBook = "book-1")
+        assertEquals(listOf("another"), others.map { it.sessionId })
     }
 
     /**
@@ -89,7 +107,7 @@ class SessionOutboxDaoTest {
         outbox.upsert(row("pending", state = SessionOutboxState.PENDING))
         outbox.upsert(row("synced", state = SessionOutboxState.SYNCED, syncedAt = 9_000))
 
-        val queued = outbox.pending(PROFILE_ID, SessionOutboxState.SYNCED, limit = 10).map { it.sessionId }
+        val queued = outbox.pending(PROFILE_ID, limit = 10).map { it.sessionId }
 
         assertEquals(setOf("open", "pending"), queued.toSet())
     }
@@ -136,7 +154,7 @@ class SessionOutboxDaoTest {
         val stored = assertNotNull(outbox.find("declined"))
         assertEquals(SessionOutboxState.SYNCED, stored.state)
         assertEquals(false, stored.wasProgressApplied)
-        assertEquals(emptyList(), outbox.pending(PROFILE_ID, SessionOutboxState.SYNCED, limit = 10))
+        assertEquals(emptyList(), outbox.pending(PROFILE_ID, limit = 10))
         assertEquals(1, outbox.observeCounts(PROFILE_ID).first().declinedCount)
     }
 
@@ -169,7 +187,7 @@ class SessionOutboxDaoTest {
         assertEquals("timeout", stored.lastErrorCode)
         assertEquals(
             listOf("stuck"),
-            outbox.pending(PROFILE_ID, SessionOutboxState.SYNCED, limit = 10).map {
+            outbox.pending(PROFILE_ID, limit = 10).map {
                 it.sessionId
             },
         )
@@ -217,9 +235,69 @@ class SessionOutboxDaoTest {
         outbox.markAttempted(listOf("recovered", "still-stuck"), "network")
         outbox.markSynced("recovered", SessionOutboxState.SYNCED, syncedAt = 9_500, wasProgressApplied = true)
 
-        val failure = assertNotNull(outbox.observeLastFailure(PROFILE_ID, SessionOutboxState.SYNCED).first())
+        val failure = assertNotNull(outbox.observeLastFailure(PROFILE_ID).first())
 
         assertEquals("still-stuck", failure.sessionId)
+    }
+
+    @Test
+    fun `only an activated preparation becomes recoverable listening history`() = runTest {
+        val pending = row("pending", state = SessionOutboxState.PREPARED)
+        outbox.upsert(pending)
+        outbox.upsert(pending.copy(sessionId = "rejected"))
+        assertEquals(0, outbox.observeCounts(PROFILE_ID).first().total)
+        assertEquals(0, outbox.observeCount(PROFILE_ID).first())
+        assertEquals(emptyList(), outbox.pending(PROFILE_ID, limit = 10))
+        assertEquals(1, outbox.discardPrepared("rejected"))
+        assertEquals(0, outbox.activatePrepared("rejected"))
+        assertEquals(1, outbox.activatePrepared("pending"))
+        assertEquals(0, outbox.discardPrepared("pending"))
+        assertEquals(SessionOutboxState.OPEN, outbox.pending(PROFILE_ID, limit = 10).single().state)
+        assertEquals(1, outbox.observeCounts(PROFILE_ID).first().total)
+    }
+
+    @Test
+    fun `abandoned preparation cleanup preserves live preparations and accepted opens`() = runTest {
+        val stale = row("abandoned", state = SessionOutboxState.PREPARED).copy(startedAt = 100L)
+        outbox.upsert(stale)
+        outbox.upsert(stale.copy(sessionId = "current", startedAt = 200L))
+        outbox.upsert(stale.copy(sessionId = "accepted", state = SessionOutboxState.OPEN))
+        assertEquals(1, outbox.discardAbandonedPreparations(before = 200L))
+        assertNull(outbox.find("abandoned"))
+        assertNotNull(outbox.find("current"))
+        assertNotNull(outbox.find("accepted"))
+    }
+
+    @Test
+    fun `a handoff position preserves listening accounting and a same time rewind beats an older sample`() = runTest {
+        val open = row("current", state = SessionOutboxState.OPEN).copy(
+            attempts = 2,
+            lastErrorCode = "network",
+            wasProgressApplied = false,
+        )
+        outbox.upsert(open)
+        outbox.upsert(open.copy(sessionId = "other"))
+        assertEquals(1, outbox.checkpointPosition("current", PROFILE_ID, "book-1", 80_000, 3_000))
+        assertEquals(1, outbox.checkpointPosition("current", PROFILE_ID, "book-1", 30_000, 3_000))
+        assertEquals(0, outbox.checkpointPosition("current", PROFILE_ID, "book-1", 90_000, 2_999))
+        assertEquals(open.copy(positionMillis = 30_000, updatedAt = 3_000), outbox.find("current"))
+        assertEquals(open.copy(sessionId = "other"), outbox.find("other"))
+    }
+
+    @Test
+    fun `only a matching open handoff can receive a recovery position`() = runTest {
+        val open = row("current", state = SessionOutboxState.OPEN)
+        outbox.upsert(open)
+        assertEquals(0, outbox.checkpointPosition("current", OTHER_PROFILE_ID, "book-1", 35_000, 3_000))
+        assertEquals(0, outbox.checkpointPosition("current", PROFILE_ID, "book-2", 35_000, 3_000))
+        assertEquals(open, outbox.find("current"))
+
+        listOf(SessionOutboxState.SYNCED, SessionOutboxState.PREPARED, SessionOutboxState.PENDING).forEach { state ->
+            val ineligible = open.copy(state = state)
+            outbox.upsert(ineligible)
+            assertEquals(0, outbox.checkpointPosition("current", PROFILE_ID, "book-1", 35_000, 3_000))
+            assertEquals(ineligible, outbox.find("current"))
+        }
     }
 
     private suspend fun seedProfiles() {

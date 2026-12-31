@@ -34,6 +34,7 @@ import com.example.shelfplayer.core.network.gateway.DownloadApi
 import com.example.shelfplayer.core.network.gateway.FileTransfer
 import com.example.shelfplayer.core.network.gateway.LibraryApi
 import com.example.shelfplayer.core.network.gateway.ManagementApi
+import com.example.shelfplayer.core.network.gateway.PasswordChangeSession
 import com.example.shelfplayer.core.network.gateway.PlaybackApi
 import java.io.OutputStream
 
@@ -66,10 +67,13 @@ internal class FakeAuthGateway :
 
     var currentAccountResult: AppResult<AccountState> = AppResult.Success(account())
 
+    var ownPasswordChange: AppResult<PasswordChangeSession?> = AppResult.Success(null)
+
     val probedUrls = mutableListOf<String>()
     val signInCalls = mutableListOf<SignIn>()
     val signOutCalls = mutableListOf<SignOut>()
     val refreshCalls = mutableListOf<Refresh>()
+    val pairingRevocations = mutableListOf<Refresh>()
     val currentAccountCalls = mutableListOf<CurrentAccount>()
 
     override val auth: AuthApi get() = this
@@ -89,6 +93,14 @@ internal class FakeAuthGateway :
         return refreshResult
     }
 
+    override suspend fun changeOwnPassword(
+        serverUrl: String,
+        accessToken: AuthToken,
+        refreshToken: AuthToken?,
+        currentPassword: String,
+        newPassword: String,
+    ): AppResult<PasswordChangeSession?> = ownPasswordChange
+
     override suspend fun currentAccount(serverUrl: String, accessToken: AuthToken): AppResult<AccountState> {
         currentAccountCalls += CurrentAccount(serverUrl, accessToken.value)
         return currentAccountResult
@@ -97,6 +109,11 @@ internal class FakeAuthGateway :
     override suspend fun signOut(serverUrl: String, accessToken: AuthToken): AppResult<Unit> {
         signOutCalls += SignOut(serverUrl, accessToken.value)
         return signOutResult
+    }
+
+    override suspend fun revokePairingSession(serverUrl: String, refreshToken: AuthToken): AppResult<Unit> {
+        pairingRevocations += Refresh(serverUrl, refreshToken.value)
+        return AppResult.Success(Unit)
     }
 
     // The remaining sub-APIs are not part of what these tests exercise. They fail loudly rather than

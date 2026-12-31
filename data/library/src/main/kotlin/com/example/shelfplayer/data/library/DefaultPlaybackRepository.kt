@@ -29,6 +29,8 @@ import com.example.shelfplayer.domain.repository.PlaybackRepository
 import com.example.shelfplayer.domain.repository.ProfileRepository
 import com.example.shelfplayer.domain.repository.playbackProfileChanged
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -60,6 +62,10 @@ class DefaultPlaybackRepository @Inject constructor(
     private val logger: Logger,
     @param:Dispatcher(ShelfDispatcher.Io) private val ioDispatcher: CoroutineDispatcher,
 ) : PlaybackRepository {
+
+    // PLAY-004. Queue local writes before dispatching IO. A delayed tick must not finish after a
+    // newer seek. Session opens, remote sync and smart downloads never hold this mutex.
+    private val journalWrites = Mutex()
 
     /**
      * PRODUCT_SPEC PLAY-001 / DL-001 — a session, from the server where it can be had and from the device
@@ -95,7 +101,6 @@ class DefaultPlaybackRepository @Inject constructor(
         val opened = gateway.playback.openSession(profileId, bookId)
         if (!owner.isCurrent(profileRepository)) return playbackProfileChanged()
         if (opened is AppResult.Success) {
-            clearFinishedIfRestarting(profileId, bookId, opened.value.startAt)
             return AppResult.Success(downloads.sessions.localise(opened.value, manifest))
         }
 
@@ -128,29 +133,41 @@ class DefaultPlaybackRepository @Inject constructor(
     /**
      * PRODUCT_SPEC PLAY-004 — starting a finished book from the top un-finishes it.
      *
-     * The owner's report: a book marked finished by the threshold had no way back, and "even just restarting
-     * a book that is finished should put it into an unfinished state". This is that rule, and it is here
-     * rather than in the player so that every route to playback gets it — the book screen, a media button, a
-     * head unit later.
-     *
-     * **From the top**, not from anywhere. Replaying the last minute of a book you finished is a normal thing
-     * to do — the "Listen again" shelf exists for it — and it must not silently mark the book unread. A
-     * session that opens within the first minute is somebody starting over; one that opens at four hours is
-     * somebody re-listening.
-     *
-     * Failure is swallowed on purpose: this is a side effect of pressing play, and the one thing that must
-     * not happen is a book refusing to start because a flag could not be cleared (product priority 1). The
-     * user can still un-finish it explicitly, which is the path that reports its errors.
+     * A lookup can be superseded or only arm a paused queue. Check both the accepted server start and
+     * the first audible cursor, since the listener may have sought elsewhere while playback was loading.
+     * Queue the local change with journal writes before dispatching IO. A slow PATCH never holds up
+     * a later seek, and its reply has no authority to write the local position again.
      */
-    private suspend fun clearFinishedIfRestarting(profileId: ProfileId, bookId: LibraryItemId, startAt: Duration) {
-        if (startAt > RESTART_WITHIN || !isStillActive(profileId)) return
-        val profile = profileDao.findProfile(profileId.value) ?: return
-        val stored = progressDao.findProgress(profileId.value, EntityKey.of(profile.serverId, bookId.value))
-        if (stored?.isFinished != true) return
+    override suspend fun onPlaybackStarted(session: PlaybackSession, position: Duration) {
+        val restart = Duration.ZERO..RESTART_WITHIN
+        if (session.id.isBlank() || session.startAt !in restart || position !in restart) return
+        val generation = profileRepository.stableActiveProfileGeneration() ?: return
+        val owner = PlaybackOpenOwner(session.profileId, generation)
+        val changed = journalWrites.withLock {
+            withContext(ioDispatcher) { restartIfFinished(owner, session.bookId, position) }
+        }
+        if (!changed || !owner.isCurrent(profileRepository)) return
         logger.info(LogCategory.Playback, "A finished book was restarted, so it is unfinished again")
-        // The session started under profileId. Never re-resolve "active" after a suspended /play:
-        // that could apply A's restart to B if the user switched accounts during the request.
-        setFinishedFor(profileId, bookId, isFinished = false, position = startAt)
+        gateway.playback.setFinished(owner.profileId, session.bookId, isFinished = false, position = position)
+    }
+
+    private suspend fun restartIfFinished(
+        owner: PlaybackOpenOwner,
+        bookId: LibraryItemId,
+        position: Duration,
+    ): Boolean {
+        val profileId = owner.profileId.value
+        val profile = profileDao.findProfile(profileId) ?: return false
+        val stored = progressDao.findProgress(profileId, EntityKey.of(profile.serverId, bookId.value)) ?: return false
+        if (!stored.isFinished || !owner.isCurrent(profileRepository)) return false
+        val restarted = stored.copy(
+            positionMillis = position.inWholeMilliseconds,
+            isFinished = false,
+            updatedAt = clock.now().toEpochMilli(),
+            hasUnsyncedChanges = true,
+        )
+        progressDao.upsertProgress(listOf(restarted))
+        return true
     }
 
     /**
@@ -187,11 +204,42 @@ class DefaultPlaybackRepository @Inject constructor(
         position: Duration,
         duration: Duration,
         owner: ProfileId?,
-    ): AppResult<Unit> = withContext(ioDispatcher) {
+    ): AppResult<Unit> {
+        val (profileId, stored) = journalWrites.withLock {
+            withContext(ioDispatcher) { persistPosition(bookId, position, duration, owner) }
+        } ?: return AppResult.Failure(AppError.Authentication())
+
+        withContext(ioDispatcher) {
+            // PRODUCT_SPEC DL-005 / 6.5 — the halfway mark, considered on the position that just moved past it.
+            // It is the journal rather than the player that knows both the old position and the new one, and the
+            // use case reads one boolean and returns when the feature is off, which is the usual case.
+            //
+            // Skipped for a write that belongs to an account the app has switched away from. `SmartDownloadUseCase`
+            // resolves the *active* profile to decide what to queue, so a late journal tick from the outgoing
+            // listener would otherwise start downloading the next book in a series onto the incoming listener's
+            // storage and cellular allowance — the outgoing account's listening spending the incoming one's data.
+            if (isStillActive(profileId)) {
+                downloads.smartDownload(
+                    bookId = bookId,
+                    previousPosition = stored?.positionMillis ?: 0,
+                    position = position.inWholeMilliseconds,
+                    duration = duration.inWholeMilliseconds.takeIf { it > 0 } ?: stored?.durationMillis ?: 0,
+                )
+            }
+        }
+        return AppResult.Success(Unit)
+    }
+
+    private suspend fun persistPosition(
+        bookId: LibraryItemId,
+        position: Duration,
+        duration: Duration,
+        owner: ProfileId?,
+    ): Pair<ProfileId, MediaProgressEntity?>? {
         val profileId = owner ?: profileRepository.activeProfileId()
-            ?: return@withContext AppResult.Failure(AppError.Authentication())
+            ?: return null
         val profile = profileDao.findProfile(profileId.value)
-            ?: return@withContext AppResult.Failure(AppError.Authentication())
+            ?: return null
         val bookKey = EntityKey.of(profile.serverId, bookId.value)
         val progressKey = EntityKey.scoped(profileId.value, bookKey)
         val stored = progressDao.findProgress(profileId.value, bookKey)
@@ -245,23 +293,7 @@ class DefaultPlaybackRepository @Inject constructor(
                 LogField.Millis("remaining", (duration - position).inWholeMilliseconds),
             )
         }
-        // PRODUCT_SPEC DL-005 / 6.5 — the halfway mark, considered on the position that just moved past it.
-        // It is the journal rather than the player that knows both the old position and the new one, and the
-        // use case reads one boolean and returns when the feature is off, which is the usual case.
-        //
-        // Skipped for a write that belongs to an account the app has switched away from. `SmartDownloadUseCase`
-        // resolves the *active* profile to decide what to queue, so a late journal tick from the outgoing
-        // listener would otherwise start downloading the next book in a series onto the incoming listener's
-        // storage and cellular allowance — the outgoing account's listening spending the incoming one's data.
-        if (isStillActive(profileId)) {
-            downloads.smartDownload(
-                bookId = bookId,
-                previousPosition = stored?.positionMillis ?: 0,
-                position = position.inWholeMilliseconds,
-                duration = duration.inWholeMilliseconds.takeIf { it > 0 } ?: stored?.durationMillis ?: 0,
-            )
-        }
-        AppResult.Success(Unit)
+        return profileId to stored
     }
 
     /**

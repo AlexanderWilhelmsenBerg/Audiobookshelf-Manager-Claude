@@ -105,10 +105,13 @@ class CarProfileSelectionWiringTest {
             .substringAfter("private suspend fun start(")
             .substringBefore("private fun MediaItem?.isRealBook")
 
-        val guard = start.indexOf("if (!startPlaying && media.currentMediaItem.isRealBook())")
+        val guard = start.indexOf("if (!startPlaying && installedBook() != null)")
         assertTrue(guard >= 0, "start must guard an arm against a loaded real book")
         assertTrue(guard < start.indexOf("bookChanges.acceptBook("), "the guard precedes any book-change claim")
-        assertTrue(guard < start.indexOf("media.setMediaItem("), "the guard precedes the player write")
+        assertTrue(guard < start.indexOf("liveSession.installation("), "guard before binding the service player")
+        val commit = start.substringAfter("private suspend fun canInstall(")
+        assertTrue("direct.canArm()" in commit, "recheck the installed book after suspending work")
+        assertFalse("media.currentMediaItem.isRealBook()" in start, "a stale controller can still show a stopped book")
     }
 
     /** AUTH-002 — the switch's restore must keep its generation into the guarded Media3 commit. */
@@ -120,12 +123,15 @@ class CarProfileSelectionWiringTest {
             .substringBefore("private suspend fun playbackOpenResult(")
         val binding = File("../app/src/main/kotlin/com/example/shelfplayer/di/AppModule.kt").readText()
 
-        assertTrue("startPlaying = false, claim = PlaybackOpenOwner(profileId, generation)" in arm)
+        assertTrue("startPlaying = false, owner = PlaybackOpenOwner(profileId, generation)" in arm)
         assertTrue("openPlaybackSession(owner, bookId)" in arm)
         assertTrue("bookChanges.acceptBook(" in start)
         assertTrue("owner.isCurrent(profileRepository)" in start.substringAfter("stillAuthorized = {"))
-        assertTrue("media.setMediaItem(" in start.substringAfter("initialPlayWillFollow = startPlaying,"))
-        assertTrue("if (startPlaying) media.play()" in start, "a profile switch must never start audio")
+        assertTrue("direct = direct," in start.substringAfter("initialPlayWillFollow = startPlaying,"))
+        assertTrue("if (installed) direct.prepare(speed, startPlaying)" in start)
+        val installation = File("src/main/kotlin/com/example/shelfplayer/playback/DirectBookInstallation.kt").readText()
+        assertTrue("player.installBook(queue, play, commit)" in installation)
+        assertTrue("if (play) player.play()" in installation, "a profile switch must never start audio")
         assertFalse("bookChanges.onBookOpened" in start)
         assertTrue("controller.armForProfile(bookId, profileId, generation)" in binding)
     }

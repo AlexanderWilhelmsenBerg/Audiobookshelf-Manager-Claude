@@ -196,6 +196,35 @@ class SignInViewModelTest {
         assertEquals(listOf(SignIn("https://books.example", "ada", "pw")), auth.signInCalls)
     }
 
+    @Test
+    fun `saving a password for TV pairing uses the confirmed server and account`() = runTest {
+        val viewModel = credentialsStage()
+        viewModel.onUsernameChanged("ada@example.invalid")
+        viewModel.onPasswordChanged("pw")
+        val saves = mutableListOf<SignIn>()
+
+        viewModel.onCredentialsSubmitted { server, username, password ->
+            saves += SignIn(server, username, password)
+        }
+
+        assertEquals(listOf(SignIn("https://books.example", "ada", "pw")), saves)
+        assertEquals("", viewModel.uiState.value.password)
+        assertNotNull(viewModel.uiState.value.signedIn)
+    }
+
+    @Test
+    fun `a rejected password never reaches the password manager`() = runTest {
+        auth.signInResult = AppError.Authentication().asFailure()
+        val viewModel = credentialsStage()
+        viewModel.onUsernameChanged("ada")
+        viewModel.onPasswordChanged("wrong")
+
+        viewModel.onCredentialsSubmitted { _, _, _ -> error("Password save must follow successful sign-in") }
+
+        assertIs<AppError.Authentication>(viewModel.uiState.value.error)
+        assertEquals("", viewModel.uiState.value.password)
+    }
+
     /** PRODUCT_SPEC AUTH-003 — the password is used and dropped, on both paths. */
     @Test
     fun `the password is discarded whether sign-in succeeds or fails`() = runTest {

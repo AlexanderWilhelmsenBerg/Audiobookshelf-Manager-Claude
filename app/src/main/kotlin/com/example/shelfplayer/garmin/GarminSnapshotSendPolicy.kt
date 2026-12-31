@@ -18,6 +18,7 @@ internal class GarminSnapshotSendPolicy @Inject constructor() {
         // Compare metadata without position/projection time; new model fields stay part of transition detection.
         val metadataChanged = candidate.copy(
             positionMs = previous.snapshot.positionMs,
+            chapterPositionMs = previous.snapshot.chapterPositionMs,
             updatedAt = previous.snapshot.updatedAt,
         ) != previous.snapshot
         val elapsedMs = (elapsed - previous.elapsed).inWholeMilliseconds.coerceAtLeast(0L)

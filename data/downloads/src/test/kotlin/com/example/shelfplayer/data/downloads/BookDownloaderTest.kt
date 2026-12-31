@@ -30,6 +30,7 @@ import com.example.shelfplayer.core.testing.TestAppClock
 import com.example.shelfplayer.domain.download.BookAssetSource
 import com.example.shelfplayer.domain.download.BookAssets
 import com.example.shelfplayer.domain.download.DownloadClaimAccess
+import com.example.shelfplayer.domain.repository.DownloadRepository
 import com.example.shelfplayer.domain.repository.ProfileRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -72,6 +73,7 @@ class BookDownloaderTest {
     private lateinit var internalRoot: File
     private lateinit var cardRoot: File
     private val api = ScriptedDownloadApi()
+    private var afterManifestSnapshot: suspend () -> Unit = {}
 
     @Before
     fun setUp() = runTest {
@@ -95,8 +97,14 @@ class BookDownloaderTest {
             clock = TestAppClock(),
             ioDispatcher = UnconfinedTestDispatcher(),
         )
+        val snapshotSource = repository
         downloader = BookDownloader(
-            repository = repository,
+            repository = object : DownloadRepository by snapshotSource {
+                override fun observeAll() = snapshotSource.observeAll().map { snapshot ->
+                    afterManifestSnapshot()
+                    snapshot
+                }
+            },
             downloads = api,
             fileDownloader = FileDownloader(
                 downloads = api,
@@ -421,6 +429,37 @@ class BookDownloaderTest {
         assertFalse(orphan.exists(), "the orphan went")
         assertTrue(reclaimed > 0, "and its bytes were counted")
         assertTrue(itemDirectory().exists(), "while the claimed book was left alone")
+    }
+
+    @Test
+    fun `startup sweep cannot delete a download claimed after its manifest snapshot`() = runTest {
+        val directory = itemDirectory().apply { mkdirs() }
+        val unrelated = File(directory.parentFile, "stale").apply { mkdirs() }
+        File(unrelated, "old.part").writeText("orphan")
+        afterManifestSnapshot = {
+            assertIs<AppResult.Success<*>>(repository.request(SERVER, BOOK, ADA, files()))
+            assertIs<AppResult.Success<*>>(downloader.download(ADA, SERVER, BOOK))
+        }
+
+        val reclaimed = downloader.sweepOrphans().getOrNull()
+
+        val live = assertNotNull(repository.observe(SERVER, BOOK).first())
+        assertTrue(live.isComplete)
+        assertTrue(live.files.all { File(java.net.URI(it.uri)).isFile }, "newly committed audio disappeared")
+        assertFalse(unrelated.exists())
+        assertEquals(6L, reclaimed)
+    }
+
+    @Test
+    fun `startup sweep skips an in-flight claim and a later sweep can reclaim an abandoned part`() = runTest {
+        val part = File(itemDirectory().apply { mkdirs() }, "audio.part").apply { writeText("resume") }
+        copyLocks.withLock(SERVER, BOOK) {
+            assertEquals(0L, downloader.sweepOrphans().getOrNull())
+            assertTrue(part.isFile)
+        }
+
+        assertEquals(6L, downloader.sweepOrphans().getOrNull())
+        assertFalse(part.exists())
     }
 
     /** Discarding a partial download keeps the manifest, so the book reads as not-downloaded rather than gone. */

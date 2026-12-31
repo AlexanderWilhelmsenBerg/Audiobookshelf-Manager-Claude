@@ -74,17 +74,25 @@ internal class OutputHandoffEffects(private val source: Source) {
         }
     }
 
-    fun canResumeOnSameOutput(expected: ExoPlayer, id: String): Boolean {
+    fun canResumeOnSameOutput(expected: ExoPlayer, id: String?): Boolean {
         val intent = source.owner.state.value
-        return source.player() === expected && source.isLiveEndpoint(id) &&
+        if (source.player() !== expected) return false
+        if (id == null) return canResumeProjection(intent)
+        return source.isLiveEndpoint(id) &&
             source.selectedId?.let { it == id } != false &&
             intent.selection?.outputId?.let { it == id } != false &&
             source.guard.endpointId?.let { it == id } != false &&
             intent.lock?.outputId?.let { it == id } != false
     }
 
+    private fun canResumeProjection(intent: OutputIntentOwner.Snapshot): Boolean {
+        val destination = intent.selection?.destination
+        val automatic = destination == null || destination == OutputIntentOwner.Destination.Automatic
+        return automatic && source.selectedId == null && source.guard.endpointId == null && intent.lock == null
+    }
+
     /** Prove the original route with the track muted, leaving the native preference and listener intent alone. */
-    fun prepareSameOutputResume(expected: ExoPlayer, id: String, canCommit: () -> Boolean): Boolean =
+    fun prepareSameOutputResume(expected: ExoPlayer, id: String?, canCommit: () -> Boolean): Boolean =
         canResumeOnSameOutput(expected, id) && source.guard.beginProbe(
             id,
             expected,
@@ -383,7 +391,10 @@ internal class OutputHandoffEffects(private val source: Source) {
 
     fun proof(probe: HeadsetRouteGuard.Probe): MutedProbeCompletion? {
         if (!source.guard.isCurrentProbe(probe)) return MutedProbeCompletion.Superseded
-        val request = probe.transferRequest ?: return endpointProof(probe)
+        val request = probe.transferRequest
+        if (request == null) {
+            return if (probe.projectedResume) projectionProof(probe) else endpointProof(probe)
+        }
         if (!currentRequest(request)) return MutedProbeCompletion.Superseded
         return if (source.owner.state.value.transfer?.phase == OutputIntentOwner.TransferPhase.Verifying) {
             measureProof(request)
@@ -396,6 +407,19 @@ internal class OutputHandoffEffects(private val source: Source) {
         if (!verified) return refuseProbe(probe)
         val positions = source.positions ?: return MutedProbeCompletion.Refused
         return OutputTransferTransaction(probe, positions, ::proof, ::refuseProbe, source::stage).complete()
+    }
+
+    /** Automatic has no local target. Neither projection alone nor a car-class endpoint proves this path. */
+    private fun projectionProof(probe: HeadsetRouteGuard.Probe): MutedProbeCompletion? {
+        if (!probe.canCommit()) return MutedProbeCompletion.Refused
+        val first = source.observation()
+        val second = source.observation()
+        return when {
+            !probe.canCommit() -> MutedProbeCompletion.Refused
+            first != second || first == null || first.path == AudioTrackPath.Unresolved -> null
+            first.path == AudioTrackPath.RemoteSubmix -> MutedProbeCompletion.Delegated
+            else -> MutedProbeCompletion.Refused
+        }
     }
 
     private fun endpointProof(probe: HeadsetRouteGuard.Probe): MutedProbeCompletion? {

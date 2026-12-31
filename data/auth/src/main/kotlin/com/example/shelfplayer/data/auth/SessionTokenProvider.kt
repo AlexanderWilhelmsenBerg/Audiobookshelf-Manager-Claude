@@ -95,13 +95,15 @@ class SessionTokenProvider @Inject constructor(
      * over from an earlier sign-in of the same profile is removed. Keeping a stale one would let
      * `AUTH-004` renewal try a credential the current session never issued.
      */
-    internal suspend fun storeCredentials(profileId: ProfileId, session: AuthSession) {
-        store.save(profileId.value, SessionTokenKind.Access, session.accessToken.value)
-        val refresh = session.refreshToken
-        if (refresh == null) {
+    internal suspend fun storeCredentials(profileId: ProfileId, session: AuthSession) =
+        storeCredentials(profileId, session.accessToken, session.refreshToken)
+
+    private suspend fun storeCredentials(profileId: ProfileId, accessToken: AuthToken, refreshToken: AuthToken?) {
+        store.save(profileId.value, SessionTokenKind.Access, accessToken.value)
+        if (refreshToken == null) {
             store.clear(profileId.value, SessionTokenKind.Refresh)
         } else {
-            store.save(profileId.value, SessionTokenKind.Refresh, refresh.value)
+            store.save(profileId.value, SessionTokenKind.Refresh, refreshToken.value)
         }
     }
 
@@ -111,11 +113,19 @@ class SessionTokenProvider @Inject constructor(
      * A background sync may renew profile A after the user switched to B. Only an already-active A is
      * updated in memory; B stays active and will never send A's newly rotated bearer by accident.
      */
-    suspend fun adoptRenewal(profileId: ProfileId, session: AuthSession, serverBaseUrl: String) {
-        storeCredentials(profileId, session)
+    suspend fun adoptRenewal(profileId: ProfileId, session: AuthSession, serverBaseUrl: String) =
+        replaceCredentials(profileId, session.accessToken, session.refreshToken, serverBaseUrl)
+
+    internal suspend fun replaceCredentials(
+        profileId: ProfileId,
+        accessToken: AuthToken,
+        refreshToken: AuthToken?,
+        serverBaseUrl: String,
+    ) {
+        storeCredentials(profileId, accessToken, refreshToken)
         cached.updateAndGet { current ->
             if (current?.profileId == profileId) {
-                CachedToken(profileId, session.accessToken.value, serverBaseUrl)
+                CachedToken(profileId, accessToken.value, serverBaseUrl)
             } else {
                 current
             }

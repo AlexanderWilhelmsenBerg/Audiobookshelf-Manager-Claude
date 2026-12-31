@@ -1,10 +1,12 @@
 package com.example.shelfplayer.domain.repository
 
+import com.example.shelfplayer.core.model.AppError
 import com.example.shelfplayer.core.model.AppResult
 import com.example.shelfplayer.core.model.Profile
 import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.ServerCandidate
 import com.example.shelfplayer.core.model.auth.AccountState
+import com.example.shelfplayer.core.model.auth.AuthToken
 import com.example.shelfplayer.core.model.auth.SessionStatus
 
 /**
@@ -42,6 +44,14 @@ interface AuthRepository {
      */
     suspend fun signIn(serverUrl: String, username: String, password: String): AppResult<Profile>
 
+    /** Changes the profile's own password and takes custody of any replacement session. */
+    suspend fun changeOwnPassword(profileId: ProfileId, currentPassword: String, newPassword: String): AppResult<Unit> =
+        AppResult.Failure(AppError.ApiCompatibility(summary = "Changing passwords is unavailable."))
+
+    /** First-time TV setup redeems a fresh, independently issued server session. */
+    suspend fun importTvPairingSession(serverUrl: String, refreshToken: AuthToken): AppResult<Profile> =
+        AppResult.Failure(AppError.Security(summary = "TV pairing is unavailable for this installation."))
+
     /**
      * Makes [profileId]'s stored credential the one outgoing requests use.
      *
@@ -56,9 +66,8 @@ interface AuthRepository {
      *
      * Attempts exactly one renewal. [SessionStatus.ReauthenticationRequired] is returned — and the
      * profile marked — when the stored session had no refresh token, when the server refused the one it
-     * had, or when the refreshed session came back unusable. There is no retry and no second attempt:
-     * "the app never loops login requests" is a requirement, and a renewal that failed once will fail
-     * again for the same reason.
+     * had. A transport or server failure is returned to the caller with the saved session intact.
+     * Later calls can try again.
      *
      * A failed renewal never removes the profile and never touches its downloads or local progress.
      */

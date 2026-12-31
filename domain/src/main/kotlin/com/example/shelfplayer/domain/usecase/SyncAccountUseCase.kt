@@ -79,15 +79,18 @@ class SyncAccountUseCase @Inject constructor(
      * more than adding a second server and coming back to the shelf.
      *
      * Exactly one renewal and at most one retry, which is the same bound `RefreshLibraryUseCase` keeps
-     * and for the same reason: "the app never loops login requests". A renewal that cannot happen has
-     * already marked the profile inside `renewSession`, so the original failure is what comes back.
+     * and for the same reason: "the app never loops login requests". Return the current failure if
+     * the server cannot complete renewal, so callers can display a connection problem.
      */
-    private suspend fun renewAndRetry(profileId: ProfileId, original: AppResult.Failure): AppResult<Int> {
-        val renewed = authRepository.renewSession(profileId)
-        val active = renewed is AppResult.Success && renewed.value == SessionStatus.Active
-        if (!active) return AppResult.Failure(original.error)
-        return authRepository.refreshPermissions(profileId).store(profileId)
-    }
+    private suspend fun renewAndRetry(profileId: ProfileId, original: AppResult.Failure): AppResult<Int> =
+        when (val renewal = authRepository.renewSession(profileId)) {
+            is AppResult.Failure -> renewal
+
+            is AppResult.Success -> when (renewal.value) {
+                SessionStatus.Active -> authRepository.refreshPermissions(profileId).store(profileId)
+                SessionStatus.ReauthenticationRequired -> original
+            }
+        }
 
     /**
      * The permissions were stored by `refreshPermissions` itself; the positions and the bookmarks are left,

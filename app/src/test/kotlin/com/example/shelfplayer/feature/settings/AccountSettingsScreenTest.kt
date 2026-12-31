@@ -25,7 +25,7 @@ import kotlin.test.assertTrue
  *
  * ### The bug this is the regression test for
  *
- * *Manage server accounts* was rendered only for an administrator, and absent for everybody else. On a
+ * *Users* was rendered only for an administrator, and absent for everybody else. On a
  * device that reads as "the feature was never built" — which is what was reported, for an account that was
  * behaving correctly and simply had no administrator grant.
  *
@@ -44,8 +44,8 @@ class AccountSettingsScreenTest {
     fun `an ordinary account still sees the row, with the reason it cannot be opened`() {
         render(profile(role = ProfileRole.Listener))
 
-        scrollTo("Manage server accounts")
-        composeRule.onNodeWithText("Manage server accounts").assertIsDisplayed()
+        scrollTo("Users")
+        composeRule.onNodeWithText("Users").assertIsDisplayed()
         composeRule.onNodeWithText("Only a server administrator can manage accounts.").assertIsDisplayed()
     }
 
@@ -55,8 +55,8 @@ class AccountSettingsScreenTest {
         var opened = 0
         render(profile(role = ProfileRole.Listener), onManage = { opened++ })
 
-        scrollTo("Manage server accounts")
-        composeRule.onNodeWithText("Manage server accounts").performClick()
+        scrollTo("Users")
+        composeRule.onNodeWithText("Users").performClick()
 
         assertEquals(0, opened)
     }
@@ -66,9 +66,9 @@ class AccountSettingsScreenTest {
         var opened = 0
         render(profile(role = ProfileRole.Admin), onManage = { opened++ })
 
-        scrollTo("Manage server accounts")
+        scrollTo("Users")
         composeRule.onNodeWithText("Only a server administrator can manage accounts.").assertDoesNotExist()
-        composeRule.onNodeWithText("Manage server accounts").performClick()
+        composeRule.onNodeWithText("Users").performClick()
 
         assertTrue(opened == 1, "an administrator's press did not reach the callback")
     }

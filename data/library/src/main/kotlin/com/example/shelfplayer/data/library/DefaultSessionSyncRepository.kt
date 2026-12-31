@@ -29,9 +29,13 @@ import com.example.shelfplayer.core.model.playback.SessionProgress
 import com.example.shelfplayer.core.model.playback.SessionSyncDiagnostics
 import com.example.shelfplayer.core.model.playback.SyncOutcome
 import com.example.shelfplayer.core.model.playback.SyncTrigger
+import com.example.shelfplayer.core.model.resultOf
+import com.example.shelfplayer.domain.repository.BookChangeClose
 import com.example.shelfplayer.domain.repository.SessionSyncRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -42,6 +46,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.absoluteValue
@@ -94,6 +99,13 @@ constructor(
     // those snapshots in order, while local playback can keep recording new progress during upload.
     private val drainGate = Mutex()
 
+    // Reserve the durable row while its live delta is staged or in flight. Process death drops
+    // these transient reservations, so the next drain can recover the stored intervals.
+    private val liveCheckpoints = ConcurrentHashMap<String, Any>()
+
+    // A drain can overlap a preparation. Never advance this cutoff during the repository lifetime.
+    private val abandonedBefore = clock.now().minusMillis(RETENTION.inWholeMilliseconds).toEpochMilli()
+
     /**
      * Why the last sync ran, held in memory rather than in a column.
      *
@@ -103,43 +115,206 @@ constructor(
      */
     private val lastTrigger = MutableStateFlow<SyncTrigger?>(null)
 
-    override suspend fun openSession(session: PlaybackSession, startedAt: Instant): AppResult<String> =
-        withContext(ioDispatcher) {
-            val profile = profileDao.findProfile(session.profileId.value)
-                ?: return@withContext AppResult.Failure(AppError.Authentication())
-            // PRODUCT_SPEC PLAY-005 — "every offline listening session has a UUIDv4 identifier". Generated here,
-            // for every session, online or not: an id that only exists when there is a connection is an id the
-            // offline route cannot use.
-            val sessionId = UUID.randomUUID().toString()
-            outbox.upsert(
-                PlaybackSessionEntity(
-                    sessionId = sessionId,
-                    profileId = profile.profileId,
-                    serverId = profile.serverId,
-                    bookKey = EntityKey.of(profile.serverId, session.bookId.value),
-                    remoteBookId = session.bookId.value,
-                    remoteSessionId = session.id.takeIf(String::isNotBlank),
-                    title = session.title,
-                    author = session.author,
-                    state = SessionOutboxState.OPEN,
-                    positionMillis = session.startAt.inWholeMilliseconds.coerceAtLeast(0),
-                    durationMillis = session.duration.inWholeMilliseconds.coerceAtLeast(0),
-                    timeListenedMillis = 0,
-                    startedAt = startedAt.toEpochMilli(),
-                    updatedAt = startedAt.toEpochMilli(),
-                    syncedAt = null,
-                    wasProgressApplied = null,
-                    attempts = 0,
-                    lastErrorCode = null,
-                ),
-            )
-            logger.info(
-                LogCategory.Playback,
-                "Recorded the start of a listening session",
-                LogField.Public("hasServerSession", session.id.isNotBlank()),
-            )
-            AppResult.Success(sessionId)
+    override suspend fun openSession(session: PlaybackSession, startedAt: Instant): AppResult<String> {
+        val opened = prepareSession(session, startedAt)
+        if (opened is AppResult.Success) resolvePreparation(opened.value, installed = true)
+        return opened
+    }
+
+    override suspend fun prepareSession(session: PlaybackSession, startedAt: Instant): AppResult<String> {
+        val id = UUID.randomUUID().toString()
+        var handedOff = false
+        try {
+            val result = insertPreparation(session, startedAt, id)
+            handedOff = result is AppResult.Success
+            return result
+        } finally {
+            // Cancellation can land after SQLite committed but before the caller received its id.
+            if (!handedOff) resolvePreparation(id, installed = false)
         }
+    }
+
+    private suspend fun insertPreparation(
+        session: PlaybackSession,
+        startedAt: Instant,
+        sessionId: String,
+    ): AppResult<String> = withContext(ioDispatcher) {
+        val profile = profileDao.findProfile(session.profileId.value)
+            ?: return@withContext AppResult.Failure(AppError.Authentication())
+        outbox.upsert(
+            PlaybackSessionEntity(
+                sessionId = sessionId,
+                profileId = profile.profileId,
+                serverId = profile.serverId,
+                bookKey = EntityKey.of(profile.serverId, session.bookId.value),
+                remoteBookId = session.bookId.value,
+                remoteSessionId = session.id.takeIf(String::isNotBlank),
+                title = session.title,
+                author = session.author,
+                state = SessionOutboxState.PREPARED,
+                positionMillis = session.startAt.inWholeMilliseconds.coerceAtLeast(0),
+                durationMillis = session.duration.inWholeMilliseconds.coerceAtLeast(0),
+                timeListenedMillis = 0,
+                startedAt = startedAt.toEpochMilli(),
+                updatedAt = startedAt.toEpochMilli(),
+                syncedAt = null,
+                wasProgressApplied = null,
+                attempts = 0,
+                lastErrorCode = null,
+            ),
+        )
+        AppResult.Success(sessionId)
+    }
+
+    override suspend fun resolvePreparation(sessionId: String, installed: Boolean) {
+        withContext(NonCancellable + ioDispatcher) {
+            if (installed) outbox.activatePrepared(sessionId) else outbox.discardPrepared(sessionId)
+        }
+    }
+
+    /** Only writes with an active sender can be awaited. Staged handoffs may still be refused. */
+    private open class PendingPosition(val id: String) {
+        val released = CompletableDeferred<Unit>()
+    }
+
+    private class Successor(id: String) : PendingPosition(id)
+
+    /**
+     * PLAY-004. An open for the same book must let its reserved rewind enter the regular
+     * timestamp-based drain first. Other books, profiles and background drains stay independent.
+     * Never hold the database transaction or the drain lock while waiting for a close.
+     */
+    internal suspend fun awaitReservedPosition(profileId: ProfileId, bookId: LibraryItemId) {
+        for (reservation in liveCheckpoints.values.filterIsInstance<PendingPosition>()) {
+            val row = outbox.find(reservation.id) ?: continue
+            if (row.profileId == profileId.value && row.remoteBookId == bookId.value) {
+                reservation.released.await()
+            }
+        }
+    }
+
+    override suspend fun checkpointPosition(
+        sessionId: String,
+        profileId: ProfileId,
+        bookId: LibraryItemId,
+        position: Duration,
+        updatedAt: Instant,
+    ): AppResult<Unit> = withContext(ioDispatcher) {
+        resultOf(onError = { AppError.Storage(summary = "Could not save the current playback position.") }) {
+            transaction<Unit> {
+                if (liveCheckpoints[sessionId] is Successor) {
+                    outbox.checkpointPosition(
+                        sessionId,
+                        profileId.value,
+                        bookId.value,
+                        position.inWholeMilliseconds,
+                        updatedAt.toEpochMilli(),
+                    )
+                }
+            }
+        }
+    }
+
+    override suspend fun checkpointForChange(
+        sessionId: String,
+        progress: SessionProgress,
+        updatedAt: Instant,
+    ): AppResult<BookChangeClose> = withContext(ioDispatcher) {
+        resultOf(onError = { AppError.Storage(summary = "Could not save the outgoing playback position.") }) {
+            val stored = committedSession(sessionId) ?: return@withContext missingSession()
+            val row = stored.withProgress(progress, updatedAt, closing = false)
+            val reservation = row.remoteSessionId?.let { Any() }
+            record(row, reservation)
+            object : BookChangeClose {
+                override val listeningStored = row.remoteSessionId == null
+                private var successor: Successor? = null
+
+                override fun reserveSuccessor(sessionId: String) {
+                    val next = Successor(sessionId)
+                    if (successor == null && liveCheckpoints.putIfAbsent(sessionId, next) == null) successor = next
+                }
+
+                override suspend fun send() = closeCheckpoint(stored, row, progress, reservation)
+
+                override fun release() {
+                    releaseReservation(row.sessionId, reservation)
+                    successor?.let {
+                        releaseReservation(it.id, it)
+                        it.released.complete(Unit)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun record(row: PlaybackSessionEntity, reservation: Any?) {
+        if (reservation == null) return outbox.upsert(row)
+        var previous: Any? = null
+        var committed = false
+        try {
+            transaction {
+                outbox.upsert(row)
+                previous = liveCheckpoints.put(row.sessionId, reservation)
+            }
+            committed = true
+        } finally {
+            // Room can roll back after the block returns. Keep the last durable close usable.
+            if (!committed) {
+                val prior = previous
+                if (prior == null) {
+                    releaseReservation(row.sessionId, reservation)
+                } else {
+                    liveCheckpoints.replace(row.sessionId, reservation, prior)
+                }
+            }
+        }
+    }
+
+    /** Seal exactly this snapshot. A newer seek, an intervening drain or a duplicate close wins. */
+    private suspend fun closeCheckpoint(
+        previous: PlaybackSessionEntity,
+        row: PlaybackSessionEntity,
+        progress: SessionProgress,
+        reservation: Any?,
+    ): AppResult<SyncOutcome> = deliver(row, reservation) { delivery ->
+        withContext(ioDispatcher) {
+            val claimed = transaction {
+                val owned = liveCheckpoints[row.sessionId] === reservation && outbox.find(row.sessionId) == row
+                val matches = owned && (row.state == SessionOutboxState.SYNCED || outbox.finishOpen(row.sessionId) == 1)
+                if (matches && delivery != null) liveCheckpoints[row.sessionId] = delivery
+                matches
+            }
+            if (!claimed) return@withContext AppResult.Success(SyncOutcome.Unacknowledged)
+            sendRecorded(previous, row, progress, SyncTrigger.BookChanged, closing = true)
+        }
+    }
+
+    /** A stale close cannot expose a new live send to a drain. Failed delivery allows an offline retry. */
+    private suspend fun deliver(
+        row: PlaybackSessionEntity,
+        previous: Any?,
+        send: suspend (Any?) -> AppResult<SyncOutcome>,
+    ): AppResult<SyncOutcome> {
+        val delivery = row.remoteSessionId?.let { PendingPosition(row.sessionId) }
+        return try {
+            send(delivery)
+        } finally {
+            releaseReservation(row.sessionId, delivery)
+            releaseReservation(row.sessionId, previous)
+            delivery?.released?.complete(Unit)
+        }
+    }
+
+    private fun releaseReservation(sessionId: String, reservation: Any?) {
+        if (reservation != null) liveCheckpoints.remove(sessionId, reservation)
+    }
+
+    private suspend fun committedSession(sessionId: String) =
+        outbox.find(sessionId)?.takeUnless { it.state == SessionOutboxState.PREPARED }
+
+    private fun missingSession() = AppResult.Failure(
+        AppError.Conflict(summary = "That listening session is no longer recorded on this device."),
+    )
 
     override suspend fun syncOpenSession(
         sessionId: String,
@@ -169,10 +344,7 @@ constructor(
         trigger: SyncTrigger,
         closing: Boolean,
     ): AppResult<SyncOutcome> = withContext(ioDispatcher) {
-        val stored = outbox.find(sessionId)
-            ?: return@withContext AppResult.Failure(
-                AppError.Conflict(summary = "That listening session is no longer recorded on this device."),
-            )
+        val stored = committedSession(sessionId) ?: return@withContext missingSession()
         if (!closing && stored.isRedundant(progress, trigger)) {
             // The batch verdict can settle listening history without applying its position.
             // A stationary tick leaves the settled row alone and preserves the local progress.
@@ -193,29 +365,75 @@ constructor(
             )
             return@withContext AppResult.Success(SyncOutcome.Accepted)
         }
-        // Stored before the request, and stored whatever the request does.
-        outbox.upsert(
-            stored.copy(
-                positionMillis = progress.position.inWholeMilliseconds.coerceAtLeast(0),
-                durationMillis = progress.duration.inWholeMilliseconds.takeIf { it > 0 } ?: stored.durationMillis,
-                timeListenedMillis = stored.listeningTimeForOutbox(progress.timeListened),
-                updatedAt = updatedAt.toEpochMilli(),
-                state = if (closing) SessionOutboxState.PENDING else SessionOutboxState.OPEN,
-            ),
+        val row = stored.withProgress(progress, updatedAt, closing)
+        deliver(row, liveCheckpoints[sessionId]) { delivery ->
+            record(row, delivery)
+            sendRecorded(stored, row, progress, trigger, closing)
+        }
+    }
+
+    private fun PlaybackSessionEntity.withProgress(
+        progress: SessionProgress,
+        updatedAt: Instant,
+        closing: Boolean,
+    ): PlaybackSessionEntity {
+        // A previous batch may already have credited this UUID. Keep it settled even if the process
+        // dies before a live zero-delta close. Reopening it with 0 would replace the uploaded history.
+        val unchanged = repeatsObservation(progress, updatedAt)
+        if (unchanged && (state == SessionOutboxState.SYNCED || state == SessionOutboxState.UNOBSERVED)) return this
+        return copy(
+            positionMillis = progress.position.inWholeMilliseconds.coerceAtLeast(0),
+            durationMillis = progress.duration.inWholeMilliseconds.takeIf { it > 0 } ?: durationMillis,
+            timeListenedMillis = listeningTimeForOutbox(progress.timeListened, unchanged),
+            updatedAt = updatedAt.toEpochMilli(),
+            state = if (closing) SessionOutboxState.PENDING else SessionOutboxState.OPEN,
         )
+    }
+
+    /**
+     * Live sync and close overwrite progress without transmitting the observation time.
+     * Before replaying a previously journaled position, leave a competing or unverifiable
+     * version to the timestamp-aware batch route. A fresh local move can still sync live.
+     */
+    private suspend fun requiresBatch(previous: PlaybackSessionEntity, row: PlaybackSessionEntity): Boolean {
+        if (row.updatedAt != previous.updatedAt || clock.now().toEpochMilli() <= row.updatedAt) return false
+        val server = requests.serverProgress(ProfileId(row.profileId), LibraryItemId(row.remoteBookId))
+            .getOrNull() ?: return true
+        return server.updatedAt.toEpochMilli() > row.updatedAt &&
+            (server.isFinished || server.position.inWholeMilliseconds != row.positionMillis)
+    }
+
+    private suspend fun sendRecorded(
+        previous: PlaybackSessionEntity,
+        stored: PlaybackSessionEntity,
+        progress: SessionProgress,
+        trigger: SyncTrigger,
+        closing: Boolean,
+    ): AppResult<SyncOutcome> {
+        val sessionId = stored.sessionId
         lastTrigger.value = trigger
-        // A session that never reached the server has no id to sync against, so the offline route is the only
-        // one open to it. Success here is honest — the position is durably queued and the drain is what sends
-        // it — but it is emphatically **not** an acknowledgement, and a caller that treated it as one would
-        // build a freshness baseline the server has never seen. See `SyncOutcome`.
-        val remoteId = stored.remoteSessionId ?: return@withContext AppResult.Success(SyncOutcome.Queued)
+        // PLAY-004. Neither a local session nor an untouched server reply can claim a live acknowledgement.
+        val remoteId = stored.remoteSessionId
+        if (remoteId == null || stored.state == SessionOutboxState.UNOBSERVED) {
+            return AppResult.Success(SyncOutcome.Queued)
+        }
+        // A recovered connection must not acknowledge a retained interval by sending a zero delta.
+        val settled = stored.state == SessionOutboxState.SYNCED
+        val retained = !settled && progress.timeListened == Duration.ZERO && stored.timeListenedMillis > 0
+        if (retained) return AppResult.Success(SyncOutcome.Queued)
+        if (requiresBatch(previous, stored)) {
+            // No live request went out. Future deltas must extend this same offline UUID, including
+            // after a drain or process interruption. Never infer this from a missing live reply.
+            if (!settled) outbox.useBatchDelivery(sessionId)
+            return AppResult.Success(if (settled) SyncOutcome.Unacknowledged else SyncOutcome.Queued)
+        }
         val profileId = ProfileId(stored.profileId)
         val result = if (closing) {
             requests.close(profileId, remoteId, progress)
         } else {
             requests.sync(profileId, remoteId, progress)
         }
-        when (result) {
+        return when (result) {
             is AppResult.Failure -> {
                 outbox.markAttempted(listOf(sessionId), result.error.code)
                 AppResult.Failure(result.error)
@@ -243,18 +461,43 @@ constructor(
         }
     }
 
-    override suspend fun drainOutbox(profileId: ProfileId?): AppResult<Int> = withContext(ioDispatcher) {
-        drainGate.withLock {
-            val owner = profileId ?: activeProfile()?.profileId?.let(::ProfileId)
-            if (owner == null) AppResult.Failure(AppError.Authentication()) else drainProfile(owner)
+    override suspend fun drainOutbox(profileId: ProfileId?): AppResult<Int> = drain(profileId, opening = null)
+
+    internal suspend fun drainBeforeOpen(profileId: ProfileId, bookId: LibraryItemId): AppResult<Int> =
+        drain(profileId, opening = bookId)
+
+    private suspend fun drain(profileId: ProfileId?, opening: LibraryItemId?): AppResult<Int> =
+        withContext(ioDispatcher) {
+            drainGate.withLock {
+                val owner = profileId ?: activeProfile()?.profileId?.let(::ProfileId)
+                if (owner == null) AppResult.Failure(AppError.Authentication()) else drainProfile(owner, opening)
+            }
         }
+
+    /**
+     * PLAY-004 / PLAY-005. Read both parts of the batch under the same reservation snapshot.
+     * Give the opening book's newest observation priority over the normal oldest-first queue.
+     * ABS can apply equal timestamps. Send ties in start order within the batch so an earlier
+     * position is not left for the next drain when both sessions settle.
+     */
+    private suspend fun nextBatch(profileId: ProfileId, opening: LibraryItemId?) = transaction {
+        val reserved = liveCheckpoints.keys.toMutableList()
+        outbox.closeOpen(profileId.value, SessionOutboxState.OPEN, SessionOutboxState.PENDING, reserved)
+        val recent = opening?.let {
+            outbox.recentPendingForBook(profileId.value, it.value, reserved, BATCH_SIZE + 1)
+        }.orEmpty()
+        val newest = recent.firstOrNull()
+        val tied = recent.takeWhile { it.updatedAt == newest?.updatedAt }
+        // An oversized group must make progress oldest first, never retry older positions last.
+        val priority = if (tied.size > BATCH_SIZE) emptyList() else tied.asReversed()
+        val slots = BATCH_SIZE - priority.size
+        val excluded = priority.firstOrNull()?.remoteBookId
+        val window = outbox.pending(profileId.value, slots + 1, reserved, excluded)
+        priority + window.completeObservations(slots, allowSplit = priority.isEmpty())
     }
 
-    private suspend fun drainProfile(profileId: ProfileId): AppResult<Int> {
-        // A session left `Open` by a process death is finalized before the drain rather than skipped. Nobody
-        // is coming back to it in this process, and leaving it open is how it would sit in the table forever.
-        outbox.closeOpen(profileId.value, SessionOutboxState.OPEN, SessionOutboxState.PENDING)
-        val queued = outbox.pending(profileId.value, SessionOutboxState.SYNCED, BATCH_SIZE)
+    private suspend fun drainProfile(profileId: ProfileId, opening: LibraryItemId?): AppResult<Int> {
+        val queued = nextBatch(profileId, opening)
         if (queued.isEmpty()) {
             compact()
             return AppResult.Success(0)
@@ -272,8 +515,8 @@ constructor(
                 val results = uploaded.value.filter { it.wasAccepted }.associateBy { it.id }
                 val completedAt = clock.now()
                 val bookCounts = queued.groupingBy { it.bookKey }.eachCount()
-                val settled = queued.count { row ->
-                    val response = results[row.sessionId] ?: return@count false
+                val settled = queued.orderedAcknowledgements(results).count { row ->
+                    val response = results.getValue(row.sessionId)
                     settleUploaded(row, response, completedAt.toEpochMilli()) ||
                         (
                             response.wasProgressApplied && bookCounts[row.bookKey] == 1 &&
@@ -326,7 +569,8 @@ constructor(
         sent: PlaybackSessionEntity,
         completedAt: Instant,
     ): PlaybackSessionEntity? = outbox.find(sent.sessionId)?.takeIf { current ->
-        current.state != SessionOutboxState.SYNCED && current.positionMillis != sent.positionMillis &&
+        !liveCheckpoints.containsKey(sent.sessionId) &&
+            current.state != SessionOutboxState.SYNCED && current.positionMillis != sent.positionMillis &&
             current.updatedAt <= completedAt.toEpochMilli()
     }
 
@@ -335,6 +579,7 @@ constructor(
         result: OfflineSessionResult,
         syncedAt: Long,
     ): Boolean = transaction {
+        if (liveCheckpoints.containsKey(sent.sessionId)) return@transaction false
         val current = outbox.find(sent.sessionId) ?: return@transaction false
         // Compare the submitted snapshot rather than just clock time. A seek can move backwards,
         // and two local observations can have the same timestamp.
@@ -376,6 +621,7 @@ constructor(
 
     /** PRODUCT_SPEC PLAY-005 — "retained for seven days for diagnostics, then compacted". */
     private suspend fun compact() {
+        outbox.discardAbandonedPreparations(abandonedBefore)
         val removed = outbox.compact(
             syncedState = SessionOutboxState.SYNCED,
             before = clock.now().minusMillis(RETENTION.inWholeMilliseconds).toEpochMilli(),
@@ -403,7 +649,7 @@ constructor(
     private fun diagnosticsFor(profileId: String): Flow<SessionSyncDiagnostics> = combine(
         outbox.observeCounts(profileId),
         outbox.observeLastSynced(profileId),
-        outbox.observeLastFailure(profileId, SessionOutboxState.SYNCED),
+        outbox.observeLastFailure(profileId),
         combine(lastTrigger, serverClock.skew, ::Pair),
     ) { counts, lastSynced, lastFailure, session ->
         SessionSyncDiagnostics(
@@ -517,11 +763,18 @@ internal fun PlaybackSessionEntity.isRedundant(progress: SessionProgress, trigge
     return !positionMoved && !listenedGrew
 }
 
-private fun PlaybackSessionEntity.listeningTimeForOutbox(delta: Duration): Long {
+private fun PlaybackSessionEntity.repeatsObservation(progress: SessionProgress, observedAt: Instant): Boolean {
+    val samePosition = (positionMillis - progress.position.inWholeMilliseconds).absoluteValue <
+        REDUNDANT_POSITION_TOLERANCE_MS
+    return samePosition && updatedAt == observedAt.toEpochMilli() && progress.timeListened == Duration.ZERO
+}
+
+private fun PlaybackSessionEntity.listeningTimeForOutbox(delta: Duration, unchanged: Boolean): Long {
     val listened = delta.coerceAtLeast(Duration.ZERO)
-    if (remoteSessionId != null) return listened.inWholeMilliseconds
     // Offline batch updates replace the history for the UUID with the whole session total.
-    return (timeListenedMillis.milliseconds + listened).inWholeMilliseconds
+    if (remoteSessionId == null) return (timeListenedMillis.milliseconds + listened).inWholeMilliseconds
+    // A zero-delta close of a deferred pause must preserve the history under this UUID.
+    return if (unchanged && wasProgressApplied != true) timeListenedMillis else listened.inWholeMilliseconds
 }
 
 /**

@@ -91,17 +91,30 @@ class LibrarySnapshotWriter @Inject constructor(
      * **The finished flag is exempt from that tolerance**, because flipping it is not a position change at
      * all and is the surprise most worth explaining.
      *
-     * @param rows the positions to write, already filtered by the repository's conflict rules.
-     * @param existing what this device held before, keyed by book, for deciding what is news.
+     * @return the number of visible candidates that actually changed the stored progress.
      */
-    suspend fun writeProgress(
-        profileId: ProfileId,
-        rows: List<MediaProgressEntity>,
-        existing: Map<String, MediaProgressEntity>,
-    ) {
-        transaction {
-            progressDao.upsertProgress(rows)
-            rows.forEach { row -> recordRemoteChange(profileId, row, existing[row.bookKey]) }
+    suspend fun writeProgress(profileId: ProfileId, rows: List<MediaProgressEntity>): Int =
+        transaction { mergeProgress(profileId, rows) }
+
+    /**
+     * Called inside the account, full library or expanded book write transaction. Read the journal
+     * here so playback cannot change the row between the conflict check and the write. The final
+     * library pass can repeat an expanded batch, so equal timestamps must also be ignored.
+     */
+    private suspend fun mergeProgress(profileId: ProfileId, rows: List<MediaProgressEntity>): Int {
+        val latest = rows.filter { it.profileId == profileId.value }
+            .groupBy { it.bookKey }
+            .values.map { versions -> versions.maxBy { it.updatedAt } }
+        return latest.chunked(PROGRESS_BATCH_SIZE).sumOf { batch ->
+            val existing = progressDao.findProgressForBooks(profileId.value, batch.map { it.bookKey })
+                .associateBy { it.bookKey }
+            val accepted = batch.filter { row ->
+                val current = existing[row.bookKey]
+                current == null || (!current.hasUnsyncedChanges && row.updatedAt > current.updatedAt)
+            }
+            progressDao.upsertProgress(accepted)
+            accepted.forEach { row -> recordRemoteChange(profileId, row, existing[row.bookKey]) }
+            accepted.size
         }
     }
 
@@ -174,7 +187,7 @@ class LibrarySnapshotWriter @Inject constructor(
                 libraryWriteDao.upsertBookSeries(rows.flatMap { it.seriesLinks })
                 libraryWriteDao.upsertTracks(rows.flatMap { it.tracks })
                 libraryWriteDao.upsertChapters(rows.flatMap { it.chapters })
-                progressDao.upsertProgress(rows.mapNotNull { it.progress })
+                mergeProgress(profileId, rows.mapNotNull { it.progress })
                 val libraryKey = EntityKey.of(library.serverId.value, library.id.value)
                 recordVisibility(profileId, library, libraryKey, fetched)
                 // PRODUCT_SPEC 13.2 / LIB-001 — absence only means deletion when this profile could have
@@ -279,7 +292,7 @@ class LibrarySnapshotWriter @Inject constructor(
             libraryWriteDao.upsertBookSeries(rows.flatMap { it.seriesLinks })
             libraryWriteDao.upsertTracks(rows.flatMap { it.tracks })
             libraryWriteDao.upsertChapters(rows.flatMap { it.chapters })
-            progressDao.upsertProgress(rows.mapNotNull { it.progress })
+            mergeProgress(profileId, rows.mapNotNull { it.progress })
             // PRODUCT_SPEC 5.2 — visible as they arrive, or they do not arrive at all: every read joins
             // through this table, so a batch written without it is a batch nothing can display.
             //
@@ -350,6 +363,9 @@ class LibrarySnapshotWriter @Inject constructor(
     }
 
     private companion object {
+        // Leave room for the profile parameter on devices with SQLite's 999-variable limit.
+        const val PROGRESS_BATCH_SIZE = 900
+
         /**
          * PRODUCT_SPEC PLAY-004 — how far a server position has to move before it is *news*.
          *

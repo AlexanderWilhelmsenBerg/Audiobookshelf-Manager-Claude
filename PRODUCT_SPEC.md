@@ -311,6 +311,8 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
   refused refresh token marks the profile as requiring reauthentication.
 - A refresh exchange rejected with `401` retires that profile's saved credentials. Later requests and
   app restarts keep the profile and local progress available while requesting a fresh sign-in.
+- A transport failure or unavailable server during renewal preserves the saved session. Cached profiles
+  remain switchable and the next successful contact can renew the session without a password.
 - Background playback session sync, close, and offline outbox upload use the same bounded renewal path.
   They remain bound to the profile captured by the durable session row or drain, including across a profile
   switch; failed requests keep their outbox rows and unsynced progress until the server accepts the position.
@@ -349,10 +351,14 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - Empty, loading, error, and offline states are distinct.
   - The Home header names the selected library or All libraries and identifies the signed-in role and account.
     Its status dot distinguishes a reachable server, an active connection attempt, and an unreachable server.
+    It uses REST account checks and refresh results for the active profile. Cached library success and
+    an earlier profile's connection status cannot make the dot green.
     Pull-to-refresh and automatic sync remain available from Home.
 - Standard Home shelf cards expose separate details and labelled play/resume actions.
 - Tapping a Child mode book cover starts or resumes the book. Long pressing opens its details.
   The cover itself is the playback control.
+- On Android TV, keep the library tabs at the top. Give the selected tab initial focus and a visible
+  focus outline. Back from the shelf returns to the tabs. Back from the tabs leaves the screen.
 - BW-SYS-01 Android shortcuts and automation use one allowlisted action contract. Continue selects
   the active profile's locally remembered audiobook. Play and Toggle use the profile's loaded playable
   Media3 audiobook when available and fall back to the remembered audiobook. Third-party playback
@@ -396,6 +402,9 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - HTML descriptions are sanitized before rendering.
 - The main play button displays `Play`, `Resume`, or `Restart` appropriately.
 - Local and remote availability are independently visible.
+- The phone library and players share Android Auto's authenticated cover loader and cache. If the
+  library image is unavailable, try the active profile's downloaded cover. If session artwork is
+  missing or unreadable, try the matching library cover while that profile is active.
 - Privileged actions appear only when allowed.
 
 ### LIB-005 Series editor
@@ -430,17 +439,36 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 **Acceptance criteria**
 - Playback runs in a `MediaLibraryService`.
 - Closing the activity does not stop playback.
+- Only the latest explicit phone book request may take over the player. If it fails, keep the
+  original book or stay idle. Superseded requests cannot report an error or expand the player.
 - Lock screen, notification, Bluetooth, wired headset, Android Auto, and system media controls can play, pause, seek, skip, and stop as supported.
 - Media notification shows cover, title, author, progress, play/pause, backward, and forward controls.
 - The service declares the media-playback foreground-service type and required permissions.
 - Only one local audio media session exists.
 - If that session has a loaded book, the mini player is visible on every normal BookWave screen except while the full player is expanded, regardless of whether playback originated from the phone UI, notification/system controls, Bluetooth/headset, Android Auto, playback resumption, or a surviving playback service observed after Activity recreation.
 - The full player scrolls within short windows so the transport, History, and Sleep Timer stay reachable with large text.
+- On TV, a new Play or a new playing book opens the full player. Back lets the listener browse while
+  playback continues. Progress and buffering updates must leave the listener on their chosen screen.
+  Center on the main control toggles playback. Left and Right skip by the configured intervals.
 - A process restart restores the last playable item in a paused state unless a valid user action requests playback.
 - Explicit Play or Retry after a decoding failure prepares a fresh player in the existing media session
   at the current book position. A failed retry leaves playback stopped and reports the error.
 
 ### PLAY-002 Audio focus and route handling
+
+- The main phone player's **Listen on** bottom sheet groups local outputs, Bluetooth, **Cast** and
+  **Pair a TV**. Opening it leaves playback, output locks and Companion untouched.
+- **BookWave TV** supports one-time transfers and a remembered phone/TV pair per profile. Require
+  a fresh local playback QR, matching unlocked accounts and explicit TV consent to remember a phone.
+  Store only Keystore-wrapped pairing material and allow each side to forget its peer. The TV checks
+  its own grants and opens its own session before the phone pauses and sends a checkpoint. Never
+  automatically restart the sender if confirmation is lost. If the saved TV reports Idle or a
+  different book after the handoff, keep the phone book paused and ask the listener to check the TV.
+- **Listen on** stays reachable from the phone library after transfer. Prefer direct local control.
+  Allow an encrypted relay only by explicit opt-in at pairing. Remote status, play, pause, stop,
+  skip and handoff must target only the authorized TV profile, leaving Companion untouched.
+- **Android Cast** opens device-wide system settings after a warning about sharing other apps.
+  Native Google Cast Connect discovery and remote control require a registered receiver.
 
 - The debug-only system headset take-back experiment may wait for route callbacks when the remembered
   destination is absent or already selected despite actual output disagreement. It retains the original
@@ -467,6 +495,12 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
   focus request for the verified original output. Resume there once Android returns focus and the
   interruption clears. An unclassified permanent loss or an unverified original output requires listener Play.
   Focus decisions never select a destination.
+- During approved Companion playback on a verified Android Auto route, starting BookWave on a separate
+  verified headset transfers the media focus request to BookWave without pausing Companion. A listener
+  Pause on either player leaves the other player and the focus request alone while the paired session is active.
+  Both players yield to a call when Android reports call mode. Android chooses the call endpoint.
+  Verified projected playback on Automatic also enables independent controls and, with an eligible
+  headset, the green headset action. Leave Automatic selected.
 - The default **Lock headset while playing** setting protects a verified automatic headset output on supported
   Android versions. Connection alone cannot select a replacement. Turn the setting off to release that automatic
   protection. Explicit output choices, explicit locks and route-loss safety remain available.
@@ -555,11 +589,13 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
   Diagnostics must never request an extra native playback-head position or audio timestamp.
   Position discontinuities record the public reason code and numeric positions without media identifiers.
 - Opt-in playback diagnostics retain bounded windows of Media3 audio writes around measured route
-  changes, route safety pauses, projection departures and listener reports of skipping or silence.
+  changes, route safety pauses, projection departures, reported output underruns, observed clock
+  interruptions, and listener reports of skipping or silence.
   Use the route trace's monotonic clock and output epoch for presentation timestamps, accepted
   byte and PCM frame counts, and output flush or replacement events. Measure time inside and between
   output write calls and count write retries that accept no audio. Restart the timing after a flush
   or a new capture. Keep these windows in memory until export and remove them on Clear all.
+  Timestamp audio observations in UTC when captured so timed exports stay aligned after device sleep.
 - Reconnecting a route follows the configured per-device policy.
 - The player output chooser can explicitly keep audio on the current output only while a loaded book is
   playing through one fresh, exact mapped AudioTrack route; predicted, missing, conflicting and duplicate
@@ -604,6 +640,11 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - Excluded server tracks are not played.
 - An offline queue requires a committed local file for every current non-excluded track, including after a catalogue refresh.
 - Chapter navigation works independently of file boundaries.
+- For a Child mode profile, show **Up next** in the player whenever a later accessible book exists
+  in the primary series. At the end, play that immediate successor from zero, even if partly played
+  or finished. This rule applies independently of the standard series auto-advance preference.
+  Manual starts retain normal resume behavior. Other profiles keep their existing setting and resume
+  the next unfinished book. Previewing a successor never changes its stored position.
 - A missing local part marks the download incomplete and prevents false “downloaded” state.
 - When the catalogue gains a required file, Retry reuses committed files and queues the new part.
 - If a local file becomes unreadable, playback stops safely and offers repair/redownload.
@@ -623,12 +664,15 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - A finished threshold defaults to 95% and is configurable from 90–99%.
 - Marking finished is explicit when the duration or server data is unreliable.
 - Rewinding intentionally is preserved; conflict resolution never blindly chooses the maximum position.
+  An older journal write must not overwrite a later backwards seek.
 
 ### PLAY-005 Offline session synchronization
 
 **Acceptance criteria**
 - Every offline listening session has a UUIDv4 identifier.
 - Retrying a session sync is idempotent.
+- A prepared book rejected before acceptance cannot upload listening history. The still-loaded
+  book retains its synchronization owner when a replacement fails.
 - Synced outbox records are retained for seven days for diagnostics, then compacted.
 - If two devices update the same book, the event with the latest trustworthy server timestamp wins unless the local device has a newer unsynced event.
 - Clock-skew greater than five minutes is detected and shown in diagnostics.
@@ -654,7 +698,9 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - Advanced: explicit minimum, maximum, playback-start, rebuffer-start, and optional target bytes.
 
 **Acceptance criteria**
-- Buffer settings affect remote streams only; local playback uses Media3 local defaults.
+- Buffer settings affect remote streams only. Local playback starts refilling below 15 seconds at
+  normal speed, with Media3's local maximum, start and rebuffer thresholds. The normal PCM output
+  target remains 500 ms.
 - Invalid combinations are rejected: minimum must not exceed maximum; start thresholds must not exceed minimum.
 - Changing a preset is applied on the next player preparation or controlled player recreation.
 - Active playback position and queue survive player recreation.
@@ -750,6 +796,13 @@ The identifiers below are stable. Code, tests, pull requests, and issues should 
 - Optional WF-1000XM6 tap detection defaults off. BookWave must leave the Sony control channel alone whenever
   Sony Sound Connect is installed and enabled. A tap can supply identity to the pending key but cannot start
   playback. All transfers use the existing output handoff and actual-track verification.
+- Recognized headset Play, Pause and toggles target BookWave while Companion plays through Android Auto.
+  Verified dashboard controls target Companion. If a virtual toggle cannot be attributed, keep the car
+  playing. **Play in headset** in the linked Companion settings starts BookWave through the same guarded
+  route, including when its player has no book loaded and the profile is unlocked.
+- After BookWave's PIN relocks, verified paired headset controls may pause and resume the
+  already loaded book for that same profile. The app stays locked. An empty player, idle
+  resume holder or different book cannot start under this exception.
 - Playback resumption metadata is published for Android system media controls.
 - When a Media3 playback service is recreated with no current item, BookWave may publish the active profile's
   last resumable book as an idle current item without opening a server playback session or starting audio.
@@ -1126,6 +1179,9 @@ it is not a general multi-field or unattended batch editor.
 
 **Acceptance criteria**
 - Editing user permissions requires admin/root.
+- From Settings → Server → Users, administrators can set a local Audiobookshelf password for an eligible account.
+- Changing the signed-in account's password requires its current password. Preserve its session when the server returns replacement credentials.
+- Show that a password change may require the affected user to sign in again on their other devices. Discard entered passwords after submission or dismissal.
 - The app warns before removing library access that could affect that user’s downloads on other devices.
 - Disabling is preferred over deletion when available.
 - The currently authenticated user cannot accidentally remove their own required admin access without an explicit elevated confirmation.
@@ -1230,7 +1286,10 @@ watch sessions require actual listening events. Unmodified WatchShelf exposes no
 interface in the inspected version. PD-008 selects a separate BookWave Audio Provider using existing
 WatchShelf Sidecar. Companion and provider must expose validated playback data to a future watch face
 through BookWave-published Garmin Complications, including source/freshness/privacy and actual listening
-time when known. The watch face remains later work and does not poll/authenticate to Audiobookshelf.
+time when known. The Mileage First development face may also receive a progress-only projection
+directly from the paired phone using the Connect IQ background inbox. The phone is the playback
+owner and applies the active-profile privacy checks before sending. The face does not poll or
+authenticate to Audiobookshelf.
 See [the device integration contract](docs/garmin-device-management.md) and
 [the future face feed plan](docs/garmin-watchface-state-plan.md).
 
@@ -1758,6 +1817,8 @@ Never show stack traces in ordinary UI.
 - Network security config differs by debug/release.
 - Local network permission changes for Android 16 must be handled and tested when connecting to LAN-only servers.
 - App privacy policy should state that server credentials and listening data remain between the device and user-selected server unless optional crash reporting is enabled.
+- Opt-in TV control sends encrypted commands and status through ntfy.sh when needed. Explain relay
+  metadata before enrollment. Audio, media URLs, credentials and book titles never go to the relay.
 
 ---
 

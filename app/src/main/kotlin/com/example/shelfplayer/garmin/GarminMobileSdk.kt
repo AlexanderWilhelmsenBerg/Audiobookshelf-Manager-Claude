@@ -28,6 +28,8 @@ internal interface GarminMobileSdk {
     val providerState: StateFlow<GarminSdkState> get() = UnavailableProvider.state
     val providerMessages: SharedFlow<Any> get() = UnavailableProvider.messages
     fun sendProvider(payload: Map<String, Any>): Boolean = false
+    val faceAvailable: StateFlow<Boolean> get() = UnavailableProvider.face
+    fun sendFace(payload: Map<String, Any>): Boolean = false
 
     fun start()
     fun send(payload: Map<String, Any>): Boolean
@@ -51,6 +53,9 @@ internal class ConnectIqGarminMobileSdk @Inject constructor(@param:ApplicationCo
     private val providerMutableMessages = MutableSharedFlow<Any>(extraBufferCapacity = 32)
     override val providerMessages = providerMutableMessages.asSharedFlow()
     private var providerApp: IQApp? = null
+    private val faceMutableAvailable = MutableStateFlow(false)
+    override val faceAvailable = faceMutableAvailable.asStateFlow()
+    private var faceApp: IQApp? = null
 
     private var connectIq: ConnectIQ? = null
     private var selectedDevice: IQDevice? = null
@@ -77,6 +82,7 @@ internal class ConnectIqGarminMobileSdk @Inject constructor(@param:ApplicationCo
             selectedDevice = null
             selectedApp = null
             providerApp = null
+            clearFace()
             _state.value = GarminSdkState.Unavailable("SDK_SHUT_DOWN")
             providerMutableState.value = _state.value
         }
@@ -104,6 +110,22 @@ internal class ConnectIqGarminMobileSdk @Inject constructor(@param:ApplicationCo
     override fun send(payload: Map<String, Any>): Boolean = sendTo(payload, false)
 
     override fun sendProvider(payload: Map<String, Any>): Boolean = sendTo(payload, true)
+
+    override fun sendFace(payload: Map<String, Any>): Boolean {
+        val sdk = connectIq ?: return false
+        val device = selectedDevice ?: return false
+        val app = faceApp ?: return false
+        return try {
+            sdk.sendMessage(device, app, payload) { _, _, _ -> }
+            true
+        } catch (_: InvalidStateException) {
+            false
+        } catch (_: ServiceUnavailableException) {
+            false
+        } catch (_: RuntimeException) {
+            false
+        }
+    }
 
     private fun sendTo(payload: Map<String, Any>, provider: Boolean): Boolean {
         val sdk = connectIq ?: return false
@@ -146,6 +168,7 @@ internal class ConnectIqGarminMobileSdk @Inject constructor(@param:ApplicationCo
         selectedDevice = null
         selectedApp = null
         providerApp = null
+        clearFace()
         started = false
         if (sdk != null) {
             try {
@@ -162,6 +185,7 @@ internal class ConnectIqGarminMobileSdk @Inject constructor(@param:ApplicationCo
     private fun refreshDevices() {
         if (!started) return
         resolution++
+        clearFace()
         val sdk = connectIq ?: return
         try {
             val devices = sdk.knownDevices.orEmpty()
@@ -209,9 +233,40 @@ internal class ConnectIqGarminMobileSdk @Inject constructor(@param:ApplicationCo
         providerMutableState.value = GarminSdkState.DeviceConnected(connected.toRef())
         resolveCompanion(sdk, connected, false)
         resolveCompanion(sdk, connected, true)
+        resolveFace(sdk, connected)
     }
 
     private fun isCurrent(sdk: ConnectIQ, token: Long): Boolean = started && connectIq === sdk && resolution == token
+
+    private fun resolveFace(sdk: ConnectIQ, device: IQDevice) {
+        val token = resolution
+        try {
+            sdk.getApplicationInfo(
+                WATCH_FACE_APPLICATION_ID,
+                device,
+                object : ConnectIQ.IQApplicationInfoListener {
+                    override fun onApplicationInfoReceived(app: IQApp) {
+                        if (!isCurrent(sdk, token)) return
+                        faceApp = app
+                        faceMutableAvailable.value = true
+                    }
+
+                    override fun onApplicationNotInstalled(applicationId: String) {
+                        if (isCurrent(sdk, token)) clearFace()
+                    }
+                },
+            )
+        } catch (_: InvalidStateException) {
+            clearFace()
+        } catch (_: ServiceUnavailableException) {
+            clearFace()
+        }
+    }
+
+    private fun clearFace() {
+        faceMutableAvailable.value = false
+        faceApp = null
+    }
 
     private fun resolveCompanion(sdk: ConnectIQ, device: IQDevice, provider: Boolean) {
         val targetState = if (provider) providerMutableState else _state
@@ -321,8 +376,10 @@ internal interface GarminMobileSdkModule {
 }
 
 internal const val AUDIO_PROVIDER_APPLICATION_ID = "0a5435b5995c4c10826cc11606e31350"
+private const val WATCH_FACE_APPLICATION_ID = "e472ee8260be4891a7fcdb644a9220bf"
 
 private object UnavailableProvider {
     val state = MutableStateFlow<GarminSdkState>(GarminSdkState.Unavailable("NOT_SUPPORTED"))
     val messages = MutableSharedFlow<Any>()
+    val face = MutableStateFlow(false)
 }

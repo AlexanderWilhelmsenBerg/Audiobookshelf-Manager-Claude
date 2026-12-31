@@ -42,6 +42,12 @@ class GarminBridge @Inject internal constructor(
         if (jobs.isNotEmpty()) return
         jobs = listOf(
             applicationScope.launch(dispatcher) {
+                sdk.faceAvailable.collect {
+                    delivery.face.reset()
+                    if (it) refreshProjection()
+                }
+            },
+            applicationScope.launch(dispatcher) {
                 sdk.state.collect { next ->
                     refreshProjection()
                     delivery.connection(next, sdk::send)
@@ -83,7 +89,7 @@ class GarminBridge @Inject internal constructor(
     fun forceSync() {
         if (jobs.isEmpty()) return
         applicationScope.launch(dispatcher) {
-            refreshProjection()
+            refreshProjection(forceFace = true)
             delivery.retry(sdk::send)
             publish()
         }
@@ -94,11 +100,13 @@ class GarminBridge @Inject internal constructor(
         jobs = emptyList()
         input = null
         delivery.stop()
+        if (sdk.faceAvailable.value) delivery.face.update(null, sdk::sendFace, force = true)
+        delivery.face.reset()
         sdk.shutdown()
         publish()
     }
 
-    private suspend fun refreshProjection() {
+    private suspend fun refreshProjection(forceFace: Boolean = false) {
         val current = input
         val generation = profiles.activeProfileGeneration()
         val profile = current?.profile
@@ -112,6 +120,7 @@ class GarminBridge @Inject internal constructor(
             null
         }
         delivery.select(snapshot, generation, sdk::send)
+        if (sdk.faceAvailable.value) delivery.face.update(snapshot, sdk::sendFace, forceFace)
     }
 
     private fun publish() {

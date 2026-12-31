@@ -368,30 +368,23 @@ class DefaultLibraryRepository @Inject constructor(
             val profile = profileDao.findProfile(profileId.value)
                 ?: return@withContext AppResult.Failure(AppError.Authentication())
             val serverId = ServerId(profile.serverId)
-            val existing = progressDao.findProgressFor(profileId.value).associateBy { it.bookKey }
             val visible = libraryDao.visibleBookKeys(profileId.value).toSet()
 
             val rows = progress.mapNotNull { remote ->
                 val bookKey = EntityKey.of(serverId.value, remote.bookId.value)
-                val current = existing[bookKey]
-                when {
-                    bookKey !in visible -> null
-                    current?.hasUnsyncedChanges == true -> null
-                    current != null && current.updatedAt >= remote.updatedAt.toEpochMilli() -> null
-                    else -> ProgressMappers.toEntity(profileId, serverId, bookKey, remote)
-                }
+                if (bookKey !in visible) return@mapNotNull null
+                ProgressMappers.toEntity(profileId, serverId, bookKey, remote)
             }
-            // PRODUCT_SPEC PLAY-004 — the write and the history it produces, in one transaction. The
-            // writer owns it for the same reason it owns the snapshot: this is the module's write path, and
-            // the profile it writes for is the one passed in rather than whoever is signed in right now.
-            writer.writeProgress(profileId, rows, existing)
+            // Playback can journal while this response is mapped. The writer checks conflicts under
+            // the same transaction that commits the accepted positions and their history.
+            val written = writer.writeProgress(profileId, rows)
             logger.info(
                 LogCategory.Sync,
                 "Refreshed positions without re-reading the library",
                 LogField.Count("reported", progress.size),
-                LogField.Count("written", rows.size),
+                LogField.Count("written", written),
             )
-            AppResult.Success(rows.size)
+            AppResult.Success(written)
         }
 
     /**

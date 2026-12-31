@@ -15,7 +15,7 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
  * callers protect credentials and passcode records from interruption; the documented non-atomic fallback
  * is reserved for a filesystem provider that cannot perform an atomic move at all.
  */
-internal fun File.commitReplacing(target: File) {
+fun File.commitReplacing(target: File) {
     try {
         Files.move(toPath(), target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
     } catch (_: AtomicMoveNotSupportedException) {

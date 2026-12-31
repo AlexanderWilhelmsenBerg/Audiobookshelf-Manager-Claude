@@ -7,6 +7,8 @@ import com.example.shelfplayer.core.common.log.DefaultRedactor
 import com.example.shelfplayer.core.common.log.RedactingLogger
 import com.example.shelfplayer.core.common.log.RedactionPolicy
 import com.example.shelfplayer.core.database.ShelfPlayerDatabase
+import com.example.shelfplayer.core.database.dao.BookmarkDao
+import com.example.shelfplayer.core.database.entity.BookmarkEntity
 import com.example.shelfplayer.core.database.entity.EntityKey
 import com.example.shelfplayer.core.database.entity.ProfileEntity
 import com.example.shelfplayer.core.database.entity.ServerEntity
@@ -74,6 +76,7 @@ class DefaultBookmarkRepositoryTest {
     private lateinit var database: ShelfPlayerDatabase
     private lateinit var repository: DefaultBookmarkRepository
     private val gateway = RecordingBookmarkGateway()
+    private var beforeReplace: suspend () -> Unit = {}
     private val sink = RecordingLogSink()
     private val profileId = ProfileId("fixture-profile")
 
@@ -86,16 +89,45 @@ class DefaultBookmarkRepositoryTest {
         database = Room.inMemoryDatabaseBuilder(context, ShelfPlayerDatabase::class.java)
             .allowMainThreadQueries()
             .build()
+        val dao = database.bookmarkDao()
         repository = DefaultBookmarkRepository(
             profileRepository = profiles,
             profileDao = database.profileDao(),
-            bookmarkDao = database.bookmarkDao(),
+            bookmarkDao = object : BookmarkDao by dao {
+                override suspend fun replaceRemote(profileId: String, remote: List<BookmarkEntity>): Int {
+                    beforeReplace()
+                    return dao.replaceRemote(profileId, remote)
+                }
+            },
             gateway = gateway,
             clock = TestAppClock(),
             logger = RedactingLogger(sink, DefaultRedactor(RedactionPolicy.Default)),
             ioDispatcher = UnconfinedTestDispatcher(),
         )
         seedProfile()
+    }
+
+    @Test
+    fun `offline edits just before the account transaction survive replacement`() = runTest {
+        val original = listOf(accountBookmark(60, "Original"), accountBookmark(90, "Removed"))
+        repository.writeAccountBookmarks(profileId, original)
+        gateway.fails = true
+        beforeReplace = {
+            repository.add(BOOK, at = 31.seconds, title = "Added")
+            repository.rename(BOOK, at = 60.seconds, title = "Renamed")
+            repository.remove(BOOK, at = 90.seconds)
+            assertTrue(storedRow(31)!!.hasUnsyncedChanges)
+            assertTrue(storedRow(60)!!.hasUnsyncedChanges)
+            assertTrue(storedRow(90)!!.isPendingDelete)
+        }
+
+        val result = repository.writeAccountBookmarks(profileId, original + accountBookmark(120, "Remote"))
+
+        assertEquals(listOf("Added", "Renamed", "Remote"), repository.observe(BOOK).first().map { it.title })
+        assertTrue(storedRow(31)!!.hasUnsyncedChanges)
+        assertTrue(storedRow(60)!!.hasUnsyncedChanges)
+        assertTrue(storedRow(90)!!.isPendingDelete)
+        assertEquals(1, assertIs<AppResult.Success<Int>>(result).value)
     }
 
     @After

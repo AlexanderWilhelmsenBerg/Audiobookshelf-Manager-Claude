@@ -62,6 +62,10 @@ internal data class GarminPlaybackSnapshot(
     val source: String = "PHONE",
     /** Phone-only cadence input; no watch interpolation or event authority implied. */
     val speed: Float = 1f,
+    val chapterPositionMs: Long? = null,
+    val chapterDurationMs: Long? = null,
+    /** Phone-only identity for chapter changes with identical names and lengths. */
+    val chapterStartMs: Long? = null,
 ) {
     fun toWireMap(): Map<String, Any?> = buildMap {
         put("protocolVersion", protocolVersion)
@@ -70,6 +74,8 @@ internal data class GarminPlaybackSnapshot(
         put("title", title)
         author?.let { put("author", it) }
         chapterTitle?.let { put("chapterTitle", it) }
+        chapterPositionMs?.let { put("chapterPositionMs", it) }
+        chapterDurationMs?.let { put("chapterDurationMs", it) }
         put("positionMs", positionMs)
         durationMs?.let { put("durationMs", it) }
         put("updatedAt", updatedAt)

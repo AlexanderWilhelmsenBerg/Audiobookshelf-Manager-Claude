@@ -5,6 +5,7 @@ import com.example.shelfplayer.core.model.Profile
 import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.ServerCandidate
 import com.example.shelfplayer.core.model.auth.AccountState
+import com.example.shelfplayer.core.model.auth.AuthToken
 import com.example.shelfplayer.core.model.auth.SessionStatus
 import com.example.shelfplayer.domain.repository.AuthRepository
 import kotlinx.coroutines.sync.Mutex
@@ -34,6 +35,17 @@ internal class CoalescingAuthRepository(
 
     override suspend fun signIn(serverUrl: String, username: String, password: String): AppResult<Profile> =
         credentialGate.withLock { delegate.signIn(serverUrl, username, password) }
+
+    override suspend fun changeOwnPassword(
+        profileId: ProfileId,
+        currentPassword: String,
+        newPassword: String,
+    ): AppResult<Unit> = credentialGate.withLock {
+        delegate.changeOwnPassword(profileId, currentPassword, newPassword)
+    }
+
+    override suspend fun importTvPairingSession(serverUrl: String, refreshToken: AuthToken): AppResult<Profile> =
+        credentialGate.withLock { delegate.importTvPairingSession(serverUrl, refreshToken) }
 
     override suspend fun restoreSession(profileId: ProfileId): AppResult<SessionStatus> =
         credentialGate.withLock { delegate.restoreSession(profileId) }

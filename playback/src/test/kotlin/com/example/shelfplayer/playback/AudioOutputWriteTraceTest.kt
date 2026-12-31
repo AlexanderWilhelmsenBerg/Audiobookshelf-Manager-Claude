@@ -1,7 +1,9 @@
 package com.example.shelfplayer.playback
 
 import androidx.media3.common.C
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioOutput
 import com.example.shelfplayer.core.testing.TestAppClock
 import org.junit.Test
@@ -15,6 +17,33 @@ import kotlin.time.Duration.Companion.seconds
 
 @androidx.annotation.OptIn(UnstableApi::class)
 class AudioOutputWriteTraceTest {
+    @Test
+    fun `sleep during recording keeps each event in its own UTC window`() {
+        val clock = TestAppClock()
+        val trace = AudioOutputWriteTrace(clock)
+        val output = output(trace, pcm, ::consume)
+        trace.start()
+        val before = clock.now()
+        trace.startupEvent("transport")
+        output.write(ByteBuffer.allocateDirect(4), 1, 10)
+        clock.setWallClock(before.plusSeconds(56_256))
+        clock.advanceBy(100.milliseconds)
+        val after = clock.now()
+        output.write(ByteBuffer.allocateDirect(4), 1, 20)
+        trace.underrun(44_100, 500, 843, 123, 456, 789)
+        clock.advanceBy(1.seconds)
+        trace.stop()
+
+        val rows = trace.entries()
+        assertTrue(rows.single { " audio-startup " in it }.startsWith("$before "))
+        assertTrue(rows.single { " audio-underrun " in it }.startsWith("$after "))
+        assertTrue(rows.single { "ptsUs=20 " in it }.startsWith("$after "))
+        assertTrue(rows.none { "ptsUs=10 " in it })
+        clock.setWallClock(before.plusSeconds(86_401))
+        assertTrue(trace.entries().none { " audio-startup " in it })
+        assertTrue(trace.entries().any { " audio-underrun " in it })
+    }
+
     @Test
     fun `startup capture includes every reset with a caller and survives stop without a route marker`() {
         val clock = TestAppClock()
@@ -172,6 +201,35 @@ class AudioOutputWriteTraceTest {
 
         val row = trace.entries().last { " audio-write " in it }
         assertTrue("gapUs=515000 delegateUs=15000 outsideWriteUs=500000 zeroWrites=2" in row, row)
+    }
+
+    @Test
+    fun `current player underrun captures writes before and after the callback`() {
+        val clock = TestAppClock()
+        val trace = AudioOutputWriteTrace(clock)
+        val output = output(trace, pcm, ::consume)
+        val listener = StartupTraceListener(trace) { true }
+        val retired = StartupTraceListener(trace) { false }
+        val event = AnalyticsListener.EventTime(2_500, Timeline.EMPTY, 0, null, 0, Timeline.EMPTY, 0, null, 123, 90_000)
+        listener.onAudioUnderrun(event, 12, 500, 800)
+        trace.start()
+        output.write(ByteBuffer.allocateDirect(4), 1, 10)
+        clock.advanceBy(1.seconds)
+        retired.onAudioUnderrun(event, 34, 500, 900)
+        assertFalse(trace.entries().any { " audio-underrun " in it || " audio-write " in it })
+        listener.onAudioUnderrun(event, 96_000, 500, 800)
+        clock.advanceBy(1.seconds)
+        output.write(ByteBuffer.allocateDirect(4), 1, 20)
+        clock.advanceBy(2.seconds)
+        output.write(ByteBuffer.allocateDirect(4), 1, 30)
+        trace.stop()
+
+        val rows = trace.entries()
+        val underrun = rows.single { " audio-underrun " in it }
+        assertTrue("bufferBytes=96000 bufferMs=500 elapsedSinceLastFeedMs=800" in underrun, underrun)
+        assertTrue("eventElapsedRealtimeMs=2500 bookPositionMs=123 sourceBufferedMs=90000" in underrun, underrun)
+        assertEquals(2, rows.count { " audio-write " in it })
+        assertTrue(rows.none { "ptsUs=30 " in it })
     }
 
     @Test

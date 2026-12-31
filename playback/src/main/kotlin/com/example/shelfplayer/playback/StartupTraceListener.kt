@@ -12,7 +12,10 @@ import java.io.IOException
 
 /** Associates the player's loading and transport decisions with the native track's reset timeline. */
 @OptIn(UnstableApi::class)
-internal class StartupTraceListener(private val trace: AudioOutputWriteTrace) : AnalyticsListener {
+internal class StartupTraceListener(
+    private val trace: AudioOutputWriteTrace,
+    private val isCurrentPlayer: () -> Boolean,
+) : AnalyticsListener {
     override fun onLoadStarted(
         eventTime: AnalyticsListener.EventTime,
         loadEventInfo: LoadEventInfo,
@@ -77,6 +80,24 @@ internal class StartupTraceListener(private val trace: AudioOutputWriteTrace) : 
 
     override fun onAudioSinkError(eventTime: AnalyticsListener.EventTime, audioSinkError: Exception) {
         trace.startupEvent("sink-error") { "type=${audioSinkError.javaClass.name}" }
+    }
+
+    override fun onAudioUnderrun(
+        eventTime: AnalyticsListener.EventTime,
+        bufferSize: Int,
+        bufferSizeMs: Long,
+        elapsedSinceLastFeedMs: Long,
+    ) {
+        if (isCurrentPlayer()) {
+            trace.underrun(
+                bufferSize,
+                bufferSizeMs,
+                elapsedSinceLastFeedMs,
+                eventTime.realtimeMs,
+                eventTime.currentPlaybackPositionMs,
+                eventTime.totalBufferedDurationMs,
+            )
+        }
     }
 
     private fun load(event: String, info: LoadEventInfo, data: MediaLoadData) {

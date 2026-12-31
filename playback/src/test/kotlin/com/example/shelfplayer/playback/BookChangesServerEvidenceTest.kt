@@ -131,6 +131,63 @@ class BookChangesServerEvidenceTest {
     }
 
     @Test
+    fun `a missing mismatched or replaced installation cannot inherit an accepted restart`() = runTest {
+        val changes = bookChanges(ResumeBaseline()).changes
+        val replay = session("replay").copy(startAt = Duration.ZERO)
+        val item = MediaItems.queueFor(replay).item
+        val anotherProfile = MediaItems.queueFor(replay.copy(profileId = ProfileId("other"))).item
+        assertTrue(changes.acceptBook(replay, { true }) {})
+        assertNull(changes.takeStartedSession(item), "a controller request alone has not installed anything")
+        changes.onMediaItemTransition(anotherProfile)
+        assertNull(changes.takeStartedSession(anotherProfile))
+
+        assertTrue(changes.acceptBook(replay, { true }) { changes.onMediaItemTransition(item) })
+        val successor = MediaItems.queueFor(replay.copy(id = "successor")).item
+        changes.onMediaItemTransition(successor)
+        assertNull(changes.takeStartedSession(item))
+        assertNull(changes.takeStartedSession(successor))
+    }
+
+    @Test
+    fun `only the first audible playback of an accepted and installed session can restart it`() = runTest {
+        val boundary = bookChanges(ResumeBaseline())
+        val replay = session("replay").copy(startAt = Duration.ZERO)
+        PlaybackServiceCommandContinuityFixture(this).use { fixture ->
+            val service = fixture.service
+            service.bookChanges = boundary.changes
+            service.sessionSync = boundary.sync
+            service.metrics = PlaybackMetricsRecorder(service.clock)
+            val starts = mutableListOf<Pair<PlaybackSession, Duration>>()
+            service.playbackRepository = object : PlaybackRepository by proxy<PlaybackRepository>() {
+                override suspend fun onPlaybackStarted(session: PlaybackSession, position: Duration) {
+                    starts += session to position
+                }
+            }
+            fixture.configureNoManualGuard()
+            fixture.installServiceContinuityCallbacks()
+            val observer = service.playbackCall("getRouteObservationEffects") as PlaybackRouteObservationEffects
+            val player = fixture.player
+            assertFalse(boundary.changes.acceptBook(replay, { false }) { error("not authorized") })
+            assertTrue(
+                boundary.changes.acceptBook(replay, { true }) {
+                    player.setMediaItem(MediaItems.queueFor(replay).item, 0L)
+                },
+            )
+            observer.observe()
+            assertTrue(starts.isEmpty(), "arming a paused queue is not a restart")
+            service.volumeEffects.attach(player)
+            val mute = requireNotNull(service.volumeEffects.acquireRouteMute(player))
+            fixture.reportedIsPlaying = true
+            observer.observe()
+            assertTrue(starts.isEmpty(), "a muted probe must not clear completion")
+            service.volumeEffects.releaseRouteMute(mute)
+            observer.observe()
+            observer.observe()
+            assertEquals(listOf(replay to Duration.ZERO), starts)
+        }
+    }
+
+    @Test
     fun `accepted car book changes the timer before the player install callback without suspension`() = runTest {
         val baseline = ResumeBaseline()
         val boundary = bookChanges(baseline)
@@ -164,9 +221,7 @@ class BookChangesServerEvidenceTest {
 
     private fun TestScope.bookChanges(
         baseline: ResumeBaseline,
-        sessions: SessionSyncRepository = proxy<SessionSyncRepository> { name ->
-            if (name == "openSession") AppResult.Success("local-session") else null
-        },
+        sessions: SessionSyncRepository = HoldingSessions(),
     ): Boundary {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val clock = TestAppClock()
@@ -262,7 +317,7 @@ class BookChangesServerEvidenceTest {
         val sync: SessionSyncCoordinator,
     )
 
-    private class HoldingSessions : SessionSyncRepository {
+    private class HoldingSessions : TestSessionSyncRepository() {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         var lastSynced: String? = null

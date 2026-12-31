@@ -243,6 +243,10 @@ automation. Garmin transport is tracked separately below; future watch playback 
 **Exit:** each alternate entry reaches the same guarded behavior and passes offline, locked-profile,
 process-recreation and playback-continuity checks. No second player, progress or timer owner.
 
+The [Android TV, Cast and household voice plan](architecture/google-tv-cast-and-voice-plan.md)
+tracks the Shield, combined Listen on picker, TV updates, and phone-free Nest playback. Its first
+implementation slice establishes the development TV entry and the main phone output entry.
+
 ### 7. Close public-release acceptance
 
 **Owner:** Test & Acceptance, with Build & Dependencies. **Requirements:** specification 17/18/21/25.

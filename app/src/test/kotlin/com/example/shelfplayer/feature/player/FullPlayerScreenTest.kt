@@ -1,27 +1,37 @@
 package com.example.shelfplayer.feature.player
 
 import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
+import com.example.shelfplayer.BuildConfig
+import com.example.shelfplayer.core.designsystem.theme.ShelfPlayerTheme
 import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ServerId
 import com.example.shelfplayer.core.model.library.Chapter
 import com.example.shelfplayer.core.model.playback.SleepTimerState
+import com.example.shelfplayer.feature.tv.recordTvScreen
 import com.example.shelfplayer.playback.PlaybackUiState
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import kotlin.test.assertEquals
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
@@ -41,6 +51,38 @@ class FullPlayerScreenTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    @OptIn(ExperimentalTestApi::class)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w960dp-h540dp-land-television")
+    fun `TV starts on transport with the child queue and center and direction keys work`() {
+        var toggles = 0
+        var skips = 0
+        composeRule.setContent {
+            ShelfPlayerTheme(darkTheme = true, dynamicColor = false) {
+                FullPlayer(
+                    state = playing(35.minutes),
+                    timer = SleepTimerState.Idle,
+                    actions = inertActions().copy(onTogglePlayPause = { toggles++ }),
+                    skips = SkipControls.Inert.copy(onForward = { skips++ }),
+                    upNext = "The Next Tide",
+                )
+            }
+        }
+        composeRule.onNodeWithText("Up next · The Next Tide").assertIsDisplayed()
+        if (BuildConfig.BOOKWAVE_COMPANION) {
+            composeRule.onNodeWithText("Listen on").assertDoesNotExist()
+            return
+        }
+        composeRule.recordTvScreen("tv-player")
+        composeRule.onNodeWithContentDescription("Pause").assertIsFocused().performKeyInput {
+            pressKey(Key.DirectionCenter)
+            pressKey(Key.DirectionRight)
+        }
+        assertEquals(1, toggles)
+        assertEquals(1, skips)
+    }
 
     @Test
     fun `primary transport and History remain directly reachable`() {
@@ -144,6 +186,42 @@ class FullPlayerScreenTest {
         composeRule.waitUntil { collapses == 1 }
 
         assertEquals(1, collapses)
+    }
+
+    @Test
+    fun `Back cannot collapse the player until the last open sheet closes`() {
+        val sheets = PlayerSheetState()
+        var dispatcher: OnBackPressedDispatcher? = null
+        var collapses = 0
+        var otherBacks = 0
+        composeRule.setContent {
+            dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            BackHandler { otherBacks++ }
+            FullPlayer(
+                state = playing(position = 35.minutes),
+                timer = SleepTimerState.Idle,
+                actions = inertActions(
+                    onOpenHistory = { sheets.open(PlayerSheet.History) },
+                    onCollapse = { collapses++ },
+                ),
+                backEnabled = sheets.playerBackEnabled(overlayVisible = true),
+            )
+        }
+        composeRule.onNodeWithContentDescription("History").performClick()
+        composeRule.runOnIdle { checkNotNull(dispatcher).onBackPressed() }
+        composeRule.runOnIdle {
+            assertEquals(1, otherBacks)
+            sheets.open(PlayerSheet.SleepTimer)
+            sheets.dismiss(PlayerSheet.History)
+        }
+        composeRule.runOnIdle { checkNotNull(dispatcher).onBackPressed() }
+        composeRule.runOnIdle {
+            assertEquals(2, otherBacks)
+            assertEquals(0, collapses)
+            sheets.dismiss(PlayerSheet.SleepTimer)
+        }
+        composeRule.runOnIdle { checkNotNull(dispatcher).onBackPressed() }
+        composeRule.waitUntil { collapses == 1 }
     }
 
     @Test

@@ -16,6 +16,30 @@ import kotlin.test.assertNull
  * loops that were free to disagree — which is what it replaced.
  */
 class NextInSeriesTest {
+    @Test
+    fun `child queue includes the immediate finished or started successor from zero even with adult autoplay off`() {
+        for (finished in listOf(false, true)) {
+            val next = book("b2", sequence = "2", playedAt = TEST_INSTANT, isFinished = finished)
+            val books = listOf(book("b1", sequence = "1"), next, book("b3", sequence = "3"))
+            val result = seriesAdvance(books, LibraryItemId("b1"), childMode = true, autoAdvance = false)
+            assertEquals(next, result?.book)
+            assertEquals(kotlin.time.Duration.ZERO, result?.startAt)
+            assertNull(seriesAdvance(books, LibraryItemId("b3"), childMode = true, autoAdvance = true))
+        }
+    }
+
+    @Test
+    fun `standard queue remains optional skips finished and keeps the next resume point`() {
+        val books = listOf(
+            book("b1", sequence = "1"),
+            book("b2", sequence = "2", playedAt = TEST_INSTANT, isFinished = true),
+            book("b3", sequence = "3", playedAt = TEST_INSTANT),
+        )
+        assertNull(seriesAdvance(books, LibraryItemId("b1"), childMode = false, autoAdvance = false))
+        val result = seriesAdvance(books, LibraryItemId("b1"), childMode = false, autoAdvance = true)
+        assertEquals("b3", result?.book?.id?.value)
+        assertNull(result?.startAt)
+    }
 
     /** The classic audiobook-series bug: string ordering puts 10 before 2, and a listener notices. */
     @Test

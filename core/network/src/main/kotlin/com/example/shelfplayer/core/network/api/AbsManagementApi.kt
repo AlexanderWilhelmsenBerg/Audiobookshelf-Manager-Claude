@@ -12,6 +12,7 @@ import com.example.shelfplayer.core.model.NewServerUser
 import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.ServerUser
 import com.example.shelfplayer.core.model.asFailure
+import com.example.shelfplayer.core.model.flatMap
 import com.example.shelfplayer.core.model.library.BookMetadataEdit
 import com.example.shelfplayer.core.model.library.BookMetadataField
 import com.example.shelfplayer.core.model.library.BookSnapshot
@@ -506,6 +507,27 @@ internal class AbsManagementApi @Inject constructor(
                 } else {
                     AppResult.Failure(errors.fromStatus(transport.value.code()))
                 }
+            }
+        }
+    }
+
+    override suspend fun setUserPassword(profileId: ProfileId, userId: String, password: String): AppResult<Unit> {
+        val connection = connections.connectionFor(profileId) ?: return AppError.Authentication().asFailure()
+        return resultOf(onError = errors::fromThrowable) {
+            services.passwordService(connection.serverUrl).setUserPassword(
+                bearer = bearerOf(connection.accessToken.value),
+                userId = userId,
+                request = SetUserPasswordDto(password),
+            )
+        }.flatMap { response ->
+            response.errorBody()?.close()
+            when {
+                !response.isSuccessful -> errors.fromStatus(response.code()).asFailure()
+
+                response.body()?.success == true -> AppResult.Success(Unit)
+
+                else -> AppError.ApiCompatibility(summary = "The server did not confirm the password change.")
+                    .asFailure()
             }
         }
     }

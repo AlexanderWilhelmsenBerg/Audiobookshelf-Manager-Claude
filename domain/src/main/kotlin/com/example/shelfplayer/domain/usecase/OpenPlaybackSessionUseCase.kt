@@ -40,12 +40,19 @@ class OpenPlaybackSessionUseCase @Inject constructor(
             is AppResult.Success -> invoke(owner.value, bookId)
         }
 
-    suspend operator fun invoke(owner: PlaybackOpenOwner, bookId: LibraryItemId): AppResult<PlaybackSession> {
+    /** [ensureRequested] may throw cancellation between calls, including after a credential rotation is saved. */
+    suspend operator fun invoke(
+        owner: PlaybackOpenOwner,
+        bookId: LibraryItemId,
+        ensureRequested: () -> Unit = {},
+    ): AppResult<PlaybackSession> {
         if (!owner.isCurrent(profiles)) return playbackProfileChanged()
+        ensureRequested()
         val first = playback.openSession(owner, bookId)
         if (!owner.isCurrent(profiles)) return playbackProfileChanged()
+        ensureRequested()
         val result = if (first is AppResult.Failure && first.error is AppError.Authentication) {
-            retryAfterRenewal(owner, bookId, first)
+            retryAfterRenewal(owner, bookId, first, ensureRequested)
         } else {
             first
         }
@@ -57,10 +64,13 @@ class OpenPlaybackSessionUseCase @Inject constructor(
         owner: PlaybackOpenOwner,
         bookId: LibraryItemId,
         first: AppResult.Failure,
+        ensureRequested: () -> Unit,
     ): AppResult<PlaybackSession> {
         if (!renewSession(owner.profileId) || !owner.isCurrent(profiles)) return first
+        ensureRequested()
         val retried = playback.openSession(owner, bookId)
         if (retried is AppResult.Failure && retried.error is AppError.Authentication && owner.isCurrent(profiles)) {
+            ensureRequested()
             requireReauthentication(owner.profileId)
         }
         return retried

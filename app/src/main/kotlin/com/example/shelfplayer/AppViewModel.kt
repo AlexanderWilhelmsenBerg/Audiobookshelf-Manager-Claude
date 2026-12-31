@@ -13,7 +13,10 @@ import com.example.shelfplayer.core.model.settings.GlassTint
 import com.example.shelfplayer.core.model.settings.ShelfCardAppearance
 import com.example.shelfplayer.core.model.settings.TextContrast
 import com.example.shelfplayer.domain.repository.AppearanceRepository
+import com.example.shelfplayer.domain.repository.DownloadRepository
+import com.example.shelfplayer.domain.repository.LibraryRepository
 import com.example.shelfplayer.domain.repository.ProfileRepository
+import com.example.shelfplayer.feature.browse.PhoneCoverSources
 import com.example.shelfplayer.ui.usesDesignAccent
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
@@ -29,8 +32,19 @@ import javax.inject.Inject
  * protobuf field can change without presentation learning a second interpretation of it.
  */
 @HiltViewModel
-class AppViewModel @Inject constructor(appearance: AppearanceRepository, profileRepository: ProfileRepository) :
-    ViewModel() {
+class AppViewModel @Inject constructor(
+    appearance: AppearanceRepository,
+    profileRepository: ProfileRepository,
+    downloads: DownloadRepository,
+    library: LibraryRepository,
+) : ViewModel() {
+    internal val covers = PhoneCoverSources(
+        profileRepository.observeActiveProfile(),
+        downloads.observeAll(),
+        viewModelScope,
+        library::observeBook,
+    )
+
     val state: StateFlow<AppUiState> = combine(
         appearance.observeAppearance(),
         profileRepository.observeProfiles(),

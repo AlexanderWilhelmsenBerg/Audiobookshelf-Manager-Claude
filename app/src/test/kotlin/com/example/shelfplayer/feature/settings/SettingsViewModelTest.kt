@@ -46,6 +46,7 @@ import com.example.shelfplayer.core.model.realtime.RealtimeStatus
 import com.example.shelfplayer.core.testing.MainDispatcherRule
 import com.example.shelfplayer.core.testing.TestAppClock
 import com.example.shelfplayer.domain.realtime.RealtimeUpdates
+import com.example.shelfplayer.domain.repository.BookChangeClose
 import com.example.shelfplayer.domain.repository.CapabilityRepository
 import com.example.shelfplayer.domain.repository.DeviceRepository
 import com.example.shelfplayer.domain.repository.DiagnosticsRepository
@@ -624,6 +625,27 @@ internal class FakeSessionSync : SessionSyncRepository {
         session: com.example.shelfplayer.core.model.library.PlaybackSession,
         startedAt: java.time.Instant,
     ): AppResult<String> = AppResult.Success("session-1")
+
+    override suspend fun prepareSession(
+        session: com.example.shelfplayer.core.model.library.PlaybackSession,
+        startedAt: Instant,
+    ) = openSession(session, startedAt)
+
+    override suspend fun resolvePreparation(sessionId: String, installed: Boolean) = Unit
+
+    override suspend fun checkpointPosition(
+        sessionId: String,
+        profileId: ProfileId,
+        bookId: LibraryItemId,
+        position: kotlin.time.Duration,
+        updatedAt: Instant,
+    ): AppResult<Unit> = AppResult.Success(Unit)
+
+    override suspend fun checkpointForChange(
+        sessionId: String,
+        progress: SessionProgress,
+        updatedAt: Instant,
+    ): AppResult<BookChangeClose> = error("Settings never replaces a book")
 
     override suspend fun syncOpenSession(
         sessionId: String,

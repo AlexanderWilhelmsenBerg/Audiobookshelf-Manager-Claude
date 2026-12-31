@@ -8,7 +8,6 @@ import com.example.shelfplayer.core.model.playback.AcknowledgedPause
 import com.example.shelfplayer.domain.repository.PlaybackOpenOwner
 import com.example.shelfplayer.domain.repository.PlaybackRepository
 import com.example.shelfplayer.domain.repository.ProfileRepository
-import com.example.shelfplayer.domain.repository.SessionSyncRepository
 import com.example.shelfplayer.domain.repository.playbackProfileChanged
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -17,26 +16,29 @@ import kotlin.time.Duration
 /**
  * Keeps BookWave's remembered book local while refreshing that book's server progress before it opens.
  *
- * The session outbox already carries honest timestamps and Audiobookshelf already resolves competing
- * progress by those timestamps. Draining it first therefore settles the only conflict that matters here:
- * the same book may have moved on this phone or on another client since BookWave last opened it. We do not
- * inspect account-wide listening history and we never let another client's different book replace the book
- * this device remembers.
+ * PLAY-004 / PLAY-005. One bounded upload includes the latest eligible observation for the
+ * requested book even after a long offline period. Audiobookshelf compares the original
+ * timestamps against its progress. The listener's choice of book stays local to this device.
  *
- * A failed drain is deliberately not a failed Play. The queued rows remain durable, and the normal session
- * open still gets its chance to reach the server or fall back to a downloaded copy.
+ * On an upload failure, keep the sessions queued and allow the normal open to reach the
+ * server or fall back to a downloaded copy.
  */
 @Singleton
 class RefreshingPlaybackRepository @Inject constructor(
     private val delegate: DefaultPlaybackRepository,
-    private val sessionSync: SessionSyncRepository,
+    private val sessionSync: DefaultSessionSyncRepository,
     private val profiles: ProfileRepository,
 ) : PlaybackRepository {
     override suspend fun openSession(owner: PlaybackOpenOwner, bookId: LibraryItemId): AppResult<PlaybackSession> {
         if (!owner.isCurrent(profiles)) return playbackProfileChanged()
-        sessionSync.drainOutbox(owner.profileId)
+        sessionSync.awaitReservedPosition(owner.profileId, bookId)
+        if (!owner.isCurrent(profiles)) return playbackProfileChanged()
+        sessionSync.drainBeforeOpen(owner.profileId, bookId)
         return delegate.openSession(owner, bookId)
     }
+
+    override suspend fun onPlaybackStarted(session: PlaybackSession, position: Duration) =
+        delegate.onPlaybackStarted(session, position)
 
     override suspend fun recordPosition(
         bookId: LibraryItemId,

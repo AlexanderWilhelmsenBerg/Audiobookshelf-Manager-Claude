@@ -21,6 +21,10 @@ interface ProgressDao {
     @Query("SELECT * FROM media_progress WHERE profileId = :profileId")
     suspend fun findProgressFor(profileId: String): List<MediaProgressEntity>
 
+    /** Read just the books in the incoming batch while the refresh holds the write transaction. */
+    @Query("SELECT * FROM media_progress WHERE profileId = :profileId AND bookKey IN (:bookKeys)")
+    suspend fun findProgressForBooks(profileId: String, bookKeys: List<String>): List<MediaProgressEntity>
+
     @Query("SELECT * FROM media_progress WHERE profileId = :profileId AND bookKey = :bookKey")
     fun observeProgress(profileId: String, bookKey: String): Flow<MediaProgressEntity?>
 

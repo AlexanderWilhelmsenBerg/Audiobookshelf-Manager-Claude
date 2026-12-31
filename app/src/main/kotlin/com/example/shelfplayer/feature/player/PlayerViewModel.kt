@@ -110,6 +110,16 @@ class PlayerViewModel @Inject constructor(
      */
     val outputs: StateFlow<List<AudioOutput>> = controller.outputs
 
+    val headsetPlayAvailable = controller.headsetPlayAvailable.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = false,
+    )
+
+    fun onPlayInHeadset() {
+        viewModelScope.launch { controller.system.playInHeadset() }
+    }
+
     /**
      * PRODUCT_SPEC PLAY-002 — the selected endpoint id for older player consumers.
      *

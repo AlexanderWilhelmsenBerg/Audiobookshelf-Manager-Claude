@@ -143,7 +143,7 @@ class AudioOutputRouter @Inject constructor(
         guard.onExternalPause = { probe -> positions.handlers?.restorePausedProbe(probe) }
         guard.canObserveProbe = { probe -> positions.handlers?.isAuthorized(probe) == true }
         guard.onProbeObservation = { probe, ordinal ->
-            MutedRouteChecks.observe(logger, guard, probe, ordinal, currentTrackRoutes, collidingOutputIds)
+            MutedRouteChecks.observe(logger, guard, probe, ordinal, currentTrackRoutes, localOutputs, ::refresh)
         }
         guard.onProbeSettled = { probe, proof ->
             handoffs.settled(probe, proof)
@@ -577,6 +577,7 @@ class AudioOutputRouter @Inject constructor(
         expectedPlayer: Player,
         willStartAudio: Boolean = true,
         holdPaused: Boolean = false,
+        projectedLease: (() -> Boolean)? = null,
     ): ManualPlayProtection = when {
         // A stale service callback must never borrow the router's current attachment to authorize a successor.
         player !== expectedPlayer -> ManualPlayProtection.Denied
@@ -587,7 +588,7 @@ class AudioOutputRouter @Inject constructor(
             ManualPlayProtection.Denied
         }
 
-        else -> beginManualPlayProtection().let { protection ->
+        else -> beginManualPlayProtection(projectedLease).let { protection ->
             when {
                 protection == ManualPlayProtection.Denied -> ManualPlayProtection.Denied
                 holdPaused && !pauseForSafety(expectedPlayer) -> ManualPlayProtection.Denied
@@ -605,7 +606,17 @@ class AudioOutputRouter @Inject constructor(
     /** The raw service player is usable only while the router owns that same attachment. */
     internal fun isAttachedPlayer(expectedPlayer: Player): Boolean = player === expectedPlayer
 
-    private fun beginManualPlayProtection(): ManualPlayProtection {
+    private fun beginManualPlayProtection(projectedLease: (() -> Boolean)?): ManualPlayProtection {
+        if (projectedLease == null) return protectSelectedOutput()
+        val current = player ?: return ManualPlayProtection.Denied
+        return if (handoffs.prepareSameOutputResume(current, null, projectedLease)) {
+            ManualPlayProtection.MutedAllowed
+        } else {
+            ManualPlayProtection.Denied
+        }
+    }
+
+    private fun protectSelectedOutput(): ManualPlayProtection {
         _selectedId.value?.let { handoffs.retireDisconnectedOutput(it) }
         if (explicitSelection.value?.destination?.let { it != OutputIntentOwner.Destination.Automatic } == true) {
             return handoffs.protectPlay()
@@ -643,6 +654,8 @@ class AudioOutputRouter @Inject constructor(
         }
 
         /** Same live service position for controller/profile-handover reads, on Media3's dispatcher. */
+        fun isServicePaused(): Boolean = player?.playWhenReady == false
+
         fun effectivePosition(controller: Player): kotlin.time.Duration {
             val current = player
             val item = controller.currentMediaItem
@@ -818,12 +831,9 @@ class AudioOutputRouter @Inject constructor(
     private fun isCurrentProbeScope(probe: HeadsetRouteGuard.Probe): Boolean {
         if (!preferenceEffects.isCurrent(probe.preferenceEpoch) || player !== probe.player) return false
         if (probe.transferRequest != null) return true
-        val id = probe.endpointId ?: return false
-        return if (probe.sameOutputResume) {
-            handoffs.canResumeOnSameOutput(probe.player, id)
-        } else {
-            headsetGuard.endpointId == id && _selectedId.value == id
-        }
+        if (probe.sameOutputResume) return handoffs.canResumeOnSameOutput(probe.player, probe.endpointId)
+        val id = probe.endpointId
+        return id != null && headsetGuard.endpointId == id && _selectedId.value == id
     }
 
     /** Preserve fail-closed playback if policy supersedes a probe but still owns a guarded route. */

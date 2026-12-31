@@ -15,13 +15,21 @@ internal object MutedRouteChecks {
         probe: HeadsetRouteGuard.Probe,
         ordinal: Int,
         routes: () -> Set<String>?,
-        collisions: Set<String>,
+        outputs: AndroidLocalOutputAdapter,
+        refresh: () -> Unit,
     ) {
         MutedRouteDiagnostics.observation(logger, probe, ordinal)
         if (!authorized(guard, probe)) return
+        // A held Bluetooth headset can return on a new port without a device callback. Reconcile
+        // once within the original deadline. Focus return and explicit transfers keep their own rules.
+        val waitingForHeadset = !probe.sameOutputResume && probe.routeTimeout?.isActive == true
+        if (ordinal == 1 && waitingForHeadset && probe.endpointId?.let(outputs::retainsIdentity) == true) {
+            refresh()
+            if (!authorized(guard, probe)) return
+        }
         val actual = routes()
         val playing = probe.player.isPlaying
-        if (authorized(guard, probe)) guard.verifyProbeIfActive(actual, collisions, playing)
+        if (authorized(guard, probe)) guard.verifyProbeIfActive(actual, outputs.collidingOutputIds, playing)
     }
 
     private fun authorized(guard: HeadsetRouteGuard, probe: HeadsetRouteGuard.Probe): Boolean =

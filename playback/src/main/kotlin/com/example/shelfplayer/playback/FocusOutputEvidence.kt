@@ -15,12 +15,7 @@ internal class FocusOutputEvidence(
 ) {
     fun read(device: Int?): CompetingOutput {
         val manager = audio ?: return CompetingOutput.Unknown
-        val mode = manager.mode
-        if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION ||
-            mode == AudioManager.MODE_RINGTONE
-        ) {
-            return CompetingOutput.Call
-        }
+        if (isCall()) return CompetingOutput.Call
         val players = runCatching { manager.activePlaybackConfigurations.map { it.audioAttributes } }.getOrNull()
             ?: return CompetingOutput.Unknown
         return compare(players, ownPlayerActive(), device) { attributes ->
@@ -31,6 +26,11 @@ internal class FocusOutputEvidence(
                     .getOrDefault(emptySet())
             }
         }
+    }
+
+    fun isCall(): Boolean = when (audio?.mode) {
+        AudioManager.MODE_IN_CALL, AudioManager.MODE_IN_COMMUNICATION, AudioManager.MODE_RINGTONE -> true
+        else -> false
     }
 
     fun observe(changed: () -> Unit): (() -> Unit)? {

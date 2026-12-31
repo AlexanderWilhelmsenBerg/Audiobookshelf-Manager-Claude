@@ -21,6 +21,7 @@ internal object CompanionLinkProtocol {
     val hosts = listOf(BOOKWAVE, BOOKWAVE_DEBUG)
     const val INSTALLATION = "installation"
     const val HOST = "bookwave_host"
+    const val CAR_PLAYBACK = "car-playback-v1"
     const val SESSION = "session-v1"
     const val RENEW = "renew-v1"
     const val REJECTED_ACCESS = "rejected_access"

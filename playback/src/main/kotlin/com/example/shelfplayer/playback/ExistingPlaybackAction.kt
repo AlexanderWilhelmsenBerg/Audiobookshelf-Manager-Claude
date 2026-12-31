@@ -6,6 +6,7 @@ import kotlin.time.Duration
 sealed interface ExistingPlaybackAction {
     data object Play : ExistingPlaybackAction
     data object Pause : ExistingPlaybackAction
+    data object Stop : ExistingPlaybackAction
     data object Toggle : ExistingPlaybackAction
     data class Skip(val delta: Duration) : ExistingPlaybackAction
 }

@@ -144,6 +144,9 @@ internal object AudioOutputRoles {
     }
 }
 
+/** One snapshot of Companion playback and the independent ability to start on a headset. */
+internal enum class CompanionOutput { Inactive, Playing, PlayingWithHeadsetTarget }
+
 /**
  * Visible state of the two output actions.
  *
@@ -172,7 +175,16 @@ internal data class OutputButtons(
     val headsetName: String?,
     val onHeadset: Boolean = false,
     val onCar: Boolean = false,
+    val companionState: CompanionOutput = CompanionOutput.Inactive,
 ) {
+    val companionPlaying: Boolean get() = companionState != CompanionOutput.Inactive
+    val headsetPlayAvailable: Boolean get() = companionState == CompanionOutput.PlayingWithHeadsetTarget
+    val headsetAction: String get() = if (headsetPlayAvailable) {
+        NotificationButtons.ACTION_PLAY_IN_HEADSET
+    } else {
+        NotificationButtons.ACTION_CYCLE_HEADSET_OUTPUT
+    }
+
     companion object {
         val None = OutputButtons(
             showCar = false,

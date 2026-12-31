@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.Application
 import android.os.Bundle
 import com.example.shelfplayer.domain.lock.ProfileLockGate
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -45,6 +47,8 @@ class ProcessLockWatcher @Inject constructor(private val gate: ProfileLockGate) 
     Application.ActivityLifecycleCallbacks {
 
     private var startedActivities = 0
+    private val visibility = MutableStateFlow(false)
+    internal val visible = visibility.asStateFlow()
 
     fun attach(application: Application) {
         application.registerActivityLifecycleCallbacks(this)
@@ -54,12 +58,16 @@ class ProcessLockWatcher @Inject constructor(private val gate: ProfileLockGate) 
         val wasBackground = startedActivities == 0
         startedActivities++
         if (wasBackground) gate.onForegrounded()
+        visibility.value = true
     }
 
     override fun onActivityStopped(activity: Activity) {
         startedActivities = (startedActivities - 1).coerceAtLeast(0)
         // See the class KDoc: a rotation passes through zero, and must not be read as leaving the app.
-        if (startedActivities == 0 && !activity.isChangingConfigurations) gate.onBackgrounded()
+        if (startedActivities == 0 && !activity.isChangingConfigurations) {
+            visibility.value = false
+            gate.onBackgrounded()
+        }
     }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit

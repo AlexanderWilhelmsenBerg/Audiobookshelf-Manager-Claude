@@ -28,6 +28,7 @@ import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaLibraryService.LibraryParams
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionCommands
 import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.example.shelfplayer.core.common.dispatcher.ApplicationScope
@@ -48,6 +49,8 @@ import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ProfileId
 import com.example.shelfplayer.core.model.library.Bookmark
 import com.example.shelfplayer.core.model.playback.AudioOutput
+import com.example.shelfplayer.core.model.playback.AudioOutputPresentation
+import com.example.shelfplayer.core.model.playback.OutputTransferStatus
 import com.example.shelfplayer.core.model.playback.PlaybackEvent
 import com.example.shelfplayer.core.model.playback.SkipIntervals
 import com.example.shelfplayer.core.model.playback.SleepTimerState
@@ -76,6 +79,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -291,6 +295,28 @@ class PlaybackService : MediaLibraryService() {
     private var playerEvents: PlayerEvents? = null
     private var decoderFailedPlayer: ExoPlayer? = null
     private var currentPlayerSettings = PlaybackSettings.Default
+
+    @Inject lateinit var pairedPlaybackIdentity: PairedPlaybackIdentity
+
+    @Inject lateinit var peerSessionConnector: SessionConnector
+
+    private val pairedPlayback by lazy {
+        if (::pairedPlaybackIdentity.isInitialized) {
+            PairedPlayback(
+                pairedPlaybackIdentity,
+                peerSessionConnector,
+            )
+        } else {
+            null
+        }
+    }
+    private val pairedCarFocus = PairedCarFocus(
+        inCall = { focusOutputEvidence.isCall() },
+        pause = ::pausePairedCarForCall,
+        resume = { authorized ->
+            scope.launch { governor.resume(explicit = false, bypassFreshness = false, authorized) }
+        },
+    )
     private var appliedFocus = FocusBehaviour.Default
     private var focusPlayCommand: Long? = null
     private var focusPausedPlayer: ExoPlayer? = null
@@ -358,14 +384,15 @@ class PlaybackService : MediaLibraryService() {
             itemGeneration = { mediaItemGeneration },
             isAttached = { governor.acceptingCommands && audioOutputs.isAttachedPlayer(it) },
             protectOutput = { expectedPlayer, willStartAudio, holdForSeek ->
-                audioOutputs.protectManualPlayOnGuardedHeadset(expectedPlayer, willStartAudio, holdForSeek)
+                audioOutputs.protectManualPlayOnGuardedHeadset(
+                    expectedPlayer,
+                    willStartAudio,
+                    holdForSeek,
+                    projectedLease = pairedProjectionCheck(),
+                )
             },
             canRunDecoder = { it !== decoderFailedPlayer },
-            allowPlayWithFocus = {
-                !appliedFocus.manual ||
-                    manualFocus.play(focusPlayCommand == controllerCommandGeneration)
-                        .also { focusPlayCommand = null }
-            },
+            allowPlayWithFocus = ::allowPlayWithFocus,
             onQueueInstall = { recordPositionWrite(PlaybackPositionWrite.QueueInstall, it) },
         )
     }
@@ -517,7 +544,7 @@ class PlaybackService : MediaLibraryService() {
         session = mediaSession
         // Issue #75 — publish only after the real MediaSession exists. A direct session token lets a
         // recreated Activity attach to this exact session without using the service token that can start us.
-        liveSession.publish(mediaSession.token)
+        liveSession.publish(mediaSession, controllerQueueResolution)
         // Attach route/volume ownership before sleep and sync observe the successor. A retiring probe may
         // restore only its own old player and cannot emit an audible-resume event into the new observers.
         installPositionCheckpointHandlers()
@@ -569,7 +596,7 @@ class PlaybackService : MediaLibraryService() {
 
     private fun attachPlayerListeners(exoPlayer: ExoPlayer) {
         playerEvents = PlayerEvents().also(exoPlayer::addListener)
-        exoPlayer.addAnalyticsListener(StartupTraceListener(audioRouteLab.outputWrites))
+        exoPlayer.addAnalyticsListener(StartupTraceListener(audioRouteLab.outputWrites) { player === exoPlayer })
         exoPlayer.addListener(
             PlaybackFocusDiagnostics(clock) { fields ->
                 autoTraces.log("Playback focus observation", fields = fields + carSnapshotFields())
@@ -579,7 +606,11 @@ class PlaybackService : MediaLibraryService() {
 
     private fun attachSessionSyncAndAutoRewind(exoPlayer: ExoPlayer) {
         // PRODUCT_SPEC PLAY-004 — the remote cadence reads the same player the journal does.
-        sessionSync.attach(exoPlayer, ::effectiveBookPosition)
+        sessionSync.attach(
+            exoPlayer,
+            commandGeneration = { controllerCommandGeneration },
+            effectivePosition = ::effectiveBookPosition,
+        )
         autoRewind.attach(exoPlayer, onSeek = { recordPositionWrite(PlaybackPositionWrite.AutoRewind, it) }) {
             resumeFreshness.invalidate(ResumeInvalidation.AutoRewind)
         }
@@ -591,6 +622,7 @@ class PlaybackService : MediaLibraryService() {
         audioTrackRouteMonitor.onRouteChanged = {
             pauseLostCarOutput(projectionDeparted = false)
             audioOutputs.onActualTrackRouteChanged()
+            reportCarPlayback()
             headsetTakeBack.onEarlyTrackRouteChanged()
             autoCapture?.trackRoute(audioTrackRouteMonitor::currentRouteDiagnostic)
         }
@@ -893,7 +925,7 @@ class PlaybackService : MediaLibraryService() {
     private fun abandonMediaButtonStart(startId: Int) {
         if ((player?.mediaItemCount ?: 0) == 0) {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelfResult(startId)
+            if (startId > 0) stopSelfResult(startId)
         } else {
             session?.let { super.onUpdateNotificationAsync(it, false) }
         }
@@ -1082,9 +1114,283 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun prepareFocusForTransport(play: Boolean, current: ExoPlayer) {
-        applyFocusWhilePaused(current)
-        if (!play && appliedFocus.manual) manualFocus.release()
+        applyTransportFocus(current)
+        if (!play && appliedFocus.manual && pairedPlayback?.mainOwnsFocus != true) manualFocus.release()
     }
+
+    private fun allowPlayWithFocus(): Boolean {
+        val explicit = focusPlayCommand == controllerCommandGeneration
+        focusPlayCommand = null
+        return when {
+            pairedCarFocus.active -> !focusOutputEvidence.isCall()
+            pairedPlayback?.mainOwnsFocus == true -> manualFocus.playAlongsideCompanion(explicit)
+            appliedFocus.manual -> manualFocus.play(explicit)
+            else -> true
+        }
+    }
+
+    // PD-011. Unselected and Automatic can both be projected. Neither alone proves car playback.
+    private fun projectionAllowsCar(): Boolean = carLifecycle.projectionOwnsCarLifecycle &&
+        audioOutputs.explicitSelection.value?.destination != OutputIntentOwner.Destination.Output
+
+    private suspend fun yieldCarFocus(controller: MediaSession.ControllerInfo, authorized: () -> Boolean): Boolean {
+        val current = player ?: return false
+        if (!isAudibleOnProjectedCar(current) || focusOutputEvidence.isCall()) return false
+        if (!pairedCarFocus.begin(focusOutputEvidence::observe) { manualFocus.release() }) return false
+        pairedPlayback?.authorizeCarLease(controller)
+        pairedCarFocus.checkCall()
+        var accepted = false
+        try {
+            accepted = releaseMedia3FocusForHeadset(current) && authorized() &&
+                isAudibleOnProjectedCar(current) && !focusOutputEvidence.isCall()
+            return accepted
+        } finally {
+            if (!accepted && pairedPlayback?.retireCarLease(controller) == true) applyTransportFocus(current)
+        }
+    }
+
+    private fun isAudibleOnProjectedCar(current: Player): Boolean = projectionAllowsCar() &&
+        routeObservationEffects.isAudible(current) &&
+        audioTrackRouteMonitor.currentRouteObservation()?.path == AudioTrackPath.RemoteSubmix
+
+    private fun endCarLease() {
+        if (pairedPlayback?.carYielded != true) return
+        pairedPlayback?.endCarLease(session)
+        player?.let(::applyTransportFocus)
+    }
+
+    private fun reportCarPlayback() {
+        if (!::pairedPlaybackIdentity.isInitialized || !pairedPlaybackIdentity.isCompanion) return
+        val playing = player?.let(::isAudibleOnProjectedCar) == true
+        pairedPlaybackIdentity.reportCarPlaying(playing)
+    }
+
+    /** A paired lease survives Pause, but the pre-call track cannot authorize sound on a new route. */
+    private fun pairedProjectionCheck(): (() -> Boolean)? {
+        val linked = pairedPlayback?.carResumeAuthorization() ?: return null
+        val selection = audioOutputs.explicitSelection.value
+        if (selection != null && selection.destination != OutputIntentOwner.Destination.Automatic) return null
+        val authority = positionEffects.authority()
+        return {
+            governor.acceptingCommands && authority == positionEffects.authority() &&
+                selection == audioOutputs.explicitSelection.value && carLifecycle.projectionState.carConnected &&
+                linked() && (!pairedCarFocus.active || !focusOutputEvidence.isCall())
+        }
+    }
+
+    private fun pausePairedCarForCall(): (() -> Boolean)? {
+        val current = player ?: return null
+        val stillLinked = pairedPlayback?.carResumeAuthorization() ?: return null
+        if (!current.playWhenReady || !governor.invalidate(ResumeInvalidation.Pause)) return null
+        val authority = positionEffects.authority()
+        val selection = currentExplicitSelectionSequence()
+        focusPausedPlayer = current
+        current.pause()
+        return {
+            val currentIntent =
+                authority == positionEffects.authority() && selection == currentExplicitSelectionSequence()
+            // The verified lease predates this pause. A paused track cannot provide fresh route evidence.
+            player === current && currentIntent && projectionAllowsCar() && stillLinked()
+        }
+    }
+
+    private fun pairedMediaKey(controller: MediaSession.ControllerInfo, event: KeyEvent?): Boolean {
+        if (event == null || !currentPlayerSettings.headsetButtonRouting) return false
+        val command = pairedHeadsetKey(controller, event) ?: return consumeUnknownCarToggle(controller, event)
+        val pairing = pairedPlayback?.takeIf { pairedProjectionAvailable() } ?: return false
+        val headset = audioOutputs.headsetTarget(acceptSelection = false)
+        // Companion can already be audible before a lease exists. Never let a missing target toggle the car.
+        val consume = headset != null || pairing.carYielded || companionPlaying() ||
+            player?.let(::isAudibleOnProjectedCar) == true
+        if (consume) buttonRouting.clear()
+        if (headset != null) dispatchPairedKey(pairing, event, headset, command)
+        return consume
+    }
+
+    /** ROUTE-001. Passing an unattributed toggle back to Media3 would pause the car book. */
+    private fun consumeUnknownCarToggle(controller: MediaSession.ControllerInfo, key: KeyEvent): Boolean {
+        if (!::pairedPlaybackIdentity.isInitialized || !pairedPlaybackIdentity.isCompanion) return false
+        val dashboard = controller.isPackageNameVerified && controller.packageName in CAR_PACKAGES
+        if (dashboard || !key.isVirtualToggle()) return false
+        if (pairedPlaybackIdentity.peer() == null || player?.let(::isAudibleOnProjectedCar) != true) return false
+        buttonRouting.clear()
+        return true
+    }
+
+    private fun companionPlaying(): Boolean = ::pairedPlaybackIdentity.isInitialized &&
+        pairedPlaybackIdentity.companionPlaying?.value == true
+
+    private fun pairedProjectionAvailable(): Boolean {
+        val projected = when {
+            !pairedPlaybackIdentity.isCompanion -> companionPlaying()
+
+            audioOutputs.explicitSelection.value?.destination == OutputIntentOwner.Destination.Car ->
+                carLifecycle.projectionOwnsCarLifecycle
+
+            else -> player?.let(::isAudibleOnProjectedCar) == true
+        }
+        return projected && pairedPlaybackIdentity.peer() != null
+    }
+
+    private fun dispatchPairedKey(pairing: PairedPlayback, key: KeyEvent, headset: String, command: HeadsetTransport) {
+        if (key.action != KeyEvent.ACTION_DOWN || key.repeatCount != 0 || key.isCanceled) return
+        val claim = deferredWork.capture() ?: return
+        val peer = pairedPlaybackIdentity.peer() ?: return
+        val authorized = {
+            val sameHeadset = audioOutputs.headsetTarget(acceptSelection = false) == headset
+            deferredWork.isMutationCurrent(claim) && sameHeadset &&
+                currentPlayerSettings.headsetButtonRouting && pairedProjectionAvailable()
+        }
+        scope.launch {
+            if (pairedPlaybackIdentity.isCompanion) {
+                pairing.sendHeadset(command, authorized)
+            } else if (authorized()) {
+                playPairedHeadset(command, remote = true) { pairedPlaybackIdentity.peer() == peer }
+            }
+        }
+    }
+
+    private suspend fun playPairedHeadset(
+        transport: HeadsetTransport,
+        remote: Boolean,
+        peerAuthorized: () -> Boolean,
+    ): Boolean {
+        val request = headsetRequest(remote, peerAuthorized) ?: return false
+        val (current, target) = request
+        val pause = transport == HeadsetTransport.Pause ||
+            (transport == HeadsetTransport.Toggle && current.playWhenReady)
+        return when {
+            pause -> pausePairedHeadset(target)
+            !companionPlaying() -> false
+            current.playWhenReady -> playingFocusOutput()?.endpointId == target
+            else -> joinPairedHeadset(request, remote)
+        }
+    }
+
+    private data class HeadsetRequest(val player: ExoPlayer, val target: String, val authorized: () -> Boolean)
+
+    private suspend fun headsetRequest(remote: Boolean, peerAuthorized: () -> Boolean): HeadsetRequest? {
+        val target = audioOutputs.headsetTarget(acceptSelection = !remote) ?: return null
+        val claim = deferredWork.capture()?.takeIf {
+            peerAuthorized() && (!remote || currentPlayerSettings.headsetButtonRouting)
+        } ?: return null
+        val bookAuthorized = headsetBookAuthorization(claim, remote) ?: return null
+        val authorized = {
+            val enabled = !remote || currentPlayerSettings.headsetButtonRouting
+            val sameHeadset = audioOutputs.headsetTarget(acceptSelection = !remote) == target
+            enabled && sameHeadset && peerAuthorized() && bookAuthorized()
+        }
+        // The claim includes the selection sequence, even if the listener picked the same output again.
+        return player?.takeIf { deferredWork.isMutationCurrent(claim) && authorized() }
+            ?.let { HeadsetRequest(it, target, authorized) }
+    }
+
+    /** PD-011. A verified headset key can control only the already loaded book behind the PIN. */
+    private suspend fun headsetBookAuthorization(claim: DeferredPlaybackWork.Claim, remote: Boolean): (() -> Boolean)? {
+        if (!lock.isActiveProfileLocked()) return { activeProfileGeneration() == claim.profile }
+        val owner = claim.item?.takeIf(MediaItems::isReadyToPlay)?.let(MediaItems::ownerOf) ?: return null
+        if (!remote || pairedPlaybackIdentity.isCompanion || !auto.isActiveProfile(owner)) return null
+        return {
+            val loaded = player?.currentMediaItem
+            val sameItem = loaded != null && loaded == claim.item && MediaItems.ownerOf(loaded) == owner
+            val sameQueue = player === claim.player && mediaItemGeneration == claim.itemVersion
+            sameItem && sameQueue && companionPlaying() && auto.stableActiveProfileGeneration() == claim.profile
+        }
+    }
+
+    private fun pausePairedHeadset(target: String): Boolean {
+        val controlled = session?.player ?: return false
+        val heard = playingFocusOutput()?.endpointId
+        return PairedHeadsetPause.apply(controlled, HeadsetTransport.Pause.name, target, heard)
+    }
+
+    private suspend fun joinPairedHeadset(request: HeadsetRequest, remote: Boolean): Boolean {
+        val pairing = pairedPlayback ?: return false
+        val (current, target) = request
+        if (!selectPairedHeadset(current, target)) return false
+        val command = controllerCommandGeneration
+        val selection = currentExplicitSelectionSequence()
+        val authorized = {
+            val sameIntent = command == controllerCommandGeneration && selection == currentExplicitSelectionSequence()
+            sameIntent && governor.acceptingCommands && companionPlaying() && request.authorized()
+        }
+        if (!installPairedResumeHolder(current, authorized)) return false
+        val alreadyPaired = pairing.mainOwnsFocus
+        // A holder may have just been installed. Pin that queue across the remote focus handshake.
+        val pending = deferredWork.capture()
+        val acquired = pending != null && pairing.acquireHeadsetLease(target) {
+            authorized() && deferredWork.isMutationCurrent(pending)
+        }
+        if (acquired) {
+            applyTransportFocus(current)
+            authorizeManualFocusPlay(command)
+        }
+        return acquired && startPairedHeadsetPlayback(target, alreadyPaired, remote, command, selection, authorized)
+    }
+
+    private fun selectPairedHeadset(current: ExoPlayer, target: String): Boolean = governor.output {
+        val selected = audioOutputs.explicitSelection.value
+        val locked = audioOutputs.outputLock.value
+        val permitted = locked == null || locked.outputId == target
+        val alreadySelected =
+            selected?.outputId == target && selected.destination == OutputIntentOwner.Destination.Output
+        permitted && (alreadySelected || audioOutputs.handoffs.select(target, OutputIntentOwner.Destination.Output))
+    } && governor.transport(true, current) {
+        // Auto's ordinary Play selects Car. This explicit action already chose the headset.
+        logControllerTransportRequest(true, current, relayedCarPause = false)
+        clearOutputTestOnTransfer(current, target)
+        audioOutputs.selectedId.value == target
+    }
+
+    private suspend fun installPairedResumeHolder(current: ExoPlayer, authorized: () -> Boolean): Boolean {
+        if (!authorized()) return false
+        if (current.mediaItemCount != 0) return true
+        val held = auto.heldResume() ?: return false
+        return authorized() && current.mediaItemCount == 0 &&
+            playbackCommandEffects.install(current, held.item, held.startPositionMs, authorized, authorized)
+    }
+
+    private suspend fun startPairedHeadsetPlayback(
+        target: String,
+        alreadyPaired: Boolean,
+        remote: Boolean,
+        command: Long,
+        selection: Long,
+        authorized: () -> Boolean,
+    ): Boolean {
+        val pairing = pairedPlayback ?: return false
+        val promoted = remote && mediaButtonForeground?.current == null
+        if (promoted) holdMediaButtonForeground(0)
+        var started = false
+        var confirmed = false
+        try {
+            val ownsPlay = { authorized() && pairing.mainOwnsFocus }
+            started = handleFreshnessPlay(command, selection, explicit = true, bypassFreshness = false, ownsPlay)
+            confirmed = started && awaitPairedHeadsetProof(target, ownsPlay)
+            return confirmed
+        } finally {
+            if (!confirmed && command == controllerCommandGeneration) {
+                if (started && selection == currentExplicitSelectionSequence()) player?.pause()
+                if (!alreadyPaired) pairing.endHeadsetLease()
+                player?.let(::applyTransportFocus)
+            }
+            if (!started && promoted && mediaButtonForeground?.current?.startId == 0) {
+                mediaButtonForeground?.close()
+                abandonMediaButtonStart(0)
+            }
+        }
+    }
+
+    private suspend fun awaitPairedHeadsetProof(target: String, authorized: () -> Boolean): Boolean =
+        withTimeoutOrNull(PAIRED_HEADSET_PROOF_TIMEOUT) {
+            val result = audioOutputs.presentation.first { state ->
+                !authorized() || state.confirmsPairedHeadset(target) || state.transfer == OutputTransferStatus.Failed
+            }
+            authorized() && result.confirmsPairedHeadset(target)
+        } == true
+
+    private fun AudioOutputPresentation.confirmsPairedHeadset(target: String): Boolean =
+        requestedOutputId == target && measuredOutputId == target && transfer == OutputTransferStatus.Verified
 
     private fun protectedFocusTransition(): Boolean {
         val held =
@@ -1129,7 +1435,7 @@ class PlaybackService : MediaLibraryService() {
         val selection = audioOutputs.explicitSelection.value
         val generation = routeOwnership.currentGeneration
         fun ownsPause() = governor.acceptingCommands && player === current &&
-            currentPlayerSettings.focusBehaviour == FocusBehaviour.CurrentOutput &&
+            effectiveFocus() == FocusBehaviour.CurrentOutput &&
             positionEffects.authority() == authority && audioOutputs.explicitSelection.value == selection &&
             routeOwnership.currentGeneration == generation
         fun canResume() = ownsPause() && !current.playWhenReady &&
@@ -1200,6 +1506,8 @@ class PlaybackService : MediaLibraryService() {
                     sleepTimer.onControllerTransportIntent()
                 }
                 override fun stopped() {
+                    pairedPlayback?.endHeadsetLease()
+                    endCarLease()
                     if (appliedFocus.manual) manualFocus.release()
                     audioOutputs.outputIntentOwner.onPlaybackStopped()
                 }
@@ -1307,6 +1615,9 @@ class PlaybackService : MediaLibraryService() {
         mediaButtonForeground?.close()
         autoCapture?.disconnected("service-stopped")
         governor.close()
+        if (::pairedPlaybackIdentity.isInitialized) pairedPlaybackIdentity.reportCarPlaying(false)
+        pairedPlayback?.close()
+        pairedCarFocus.close()
         if (appliedFocus.manual) manualFocus.release()
         buttonRouting.close()
         routeObservationEffects.detach()
@@ -1492,14 +1803,8 @@ class PlaybackService : MediaLibraryService() {
      */
     private fun flushProgress() {
         val snapshot = positionSnapshot() ?: return
-        applicationScope.launch {
-            playbackRepository.recordPosition(
-                bookId = snapshot.bookId,
-                position = snapshot.position,
-                duration = snapshot.duration,
-                owner = snapshot.owner,
-            )
-        }
+        // Enter the journal in the same order as player callbacks, even during teardown.
+        applicationScope.launch(mainDispatcher) { recordPosition(snapshot) }
     }
 
     /**
@@ -1509,7 +1814,9 @@ class PlaybackService : MediaLibraryService() {
      * is still on the first item at position zero has not started, and writing that would move a
      * listener back to the beginning of a book they were part-way through (product priority 2).
      */
-    private fun positionSnapshot(): PositionSnapshot? {
+    private fun positionSnapshot(): PositionSnapshot? = positionSnapshot(seek = false)
+
+    private fun positionSnapshot(seek: Boolean): PositionSnapshot? {
         val current = player ?: return null
         val item = current.currentMediaItem
         // Issue #88 — this position was copied from cached/server progress solely for system presentation.
@@ -1533,6 +1840,7 @@ class PlaybackService : MediaLibraryService() {
          * session with the reason. A warning per tick would bury it.
          */
         if (!isPersistablePlaybackPosition(positionMs, MediaItems.isSingleFileFallback(item))) return null
+        sessionSync.onJournalPosition(current, item, position, seek)
         // ADR-0016 — the player's timeline is the book, so the position and the duration are read straight
         // off it. There is no per-file arithmetic left to get wrong.
         return PositionSnapshot(
@@ -1566,13 +1874,14 @@ class PlaybackService : MediaLibraryService() {
         expectedSelectionSequence: Long,
         explicit: Boolean,
         bypassFreshness: Boolean,
+        stillAuthorized: () -> Boolean = { true },
     ): Boolean {
         val started = clock.elapsed()
         var outcome = "cancelled-or-failed"
         try {
             val authorized = {
                 controllerCommandGeneration == expectedCommandGeneration &&
-                    currentExplicitSelectionSequence() == expectedSelectionSequence
+                    currentExplicitSelectionSequence() == expectedSelectionSequence && stillAuthorized()
             }
             val rebuildingDecoder = decoderFailedPlayer != null
             if (!recoverDecoderBeforePlay(explicit, authorized)) return false
@@ -1617,7 +1926,7 @@ class PlaybackService : MediaLibraryService() {
         if (index !in 0 until failed.mediaItemCount) return false
         val queue = List(failed.mediaItemCount, failed::getMediaItemAt)
         val position = effectiveBookPosition(failed).inWholeMilliseconds
-        val replacement = createPlayerFromSettings(currentPlayerSettings)
+        val replacement = createPlayerFromSettings(currentPlayerSettings.copy(focusBehaviour = effectiveFocus()))
         var installed = false
         try {
             replacement.playbackParameters = failed.playbackParameters
@@ -1638,7 +1947,8 @@ class PlaybackService : MediaLibraryService() {
     private fun adoptDecoderReplacement(failed: ExoPlayer, replacement: ExoPlayer) {
         playerEvents?.let(failed::removeListener)
         if (appliedFocus.manual) manualFocus.release()
-        appliedFocus = currentPlayerSettings.focusBehaviour
+        appliedFocus = effectiveFocus()
+        updatePlayerFocusAttributes(replacement)
         player = replacement
         decoderFailedPlayer = null
         resumeFreshness.attach(replacement)
@@ -1939,6 +2249,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            reportCarPlayback()
             if (!isPlaying) headsetPositionSamples?.cancel()
             if (isPlaying) autoRewind.onResumed()
             audioTrackRouteMonitor.sample()
@@ -1992,7 +2303,10 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            if (!playWhenReady) carOutputSafety.clear()
+            if (!playWhenReady) {
+                carOutputSafety.clear()
+                audioRouteLab.trackTiming(null)
+            }
             // Record transport intent, not buffer or route changes, and never invent a physical key origin.
             val focusPause = focusPausedPlayer != null && focusPausedPlayer === player && !playWhenReady
             focusPausedPlayer = null
@@ -2017,7 +2331,7 @@ class PlaybackService : MediaLibraryService() {
                 LogField.Public("reason", input.reasonName),
             )
             governor.observeTransport(input, routeSafetyPause)
-            if (!playWhenReady) player?.let(::applyFocusWhilePaused)
+            if (!playWhenReady) player?.let(::applyTransportFocus)
         }
 
         /**
@@ -2028,9 +2342,11 @@ class PlaybackService : MediaLibraryService() {
             audioRouteLab.pauseReviews.resetPending()
             cancelOutputFocusResume()
             if (mediaItem == null && appliedFocus.manual) manualFocus.release()
+            if (mediaItem == null) pairedPlayback?.endHeadsetLease()
             autoCapture?.intentReset()
             positionEffects.retireForItemTransition()
             mediaItemGeneration += 1
+            if (::bookChanges.isInitialized) bookChanges.onMediaItemTransition(mediaItem)
             decoderFailedPlayer = null
             pendingRecoveryRetry?.cancel()
             autoTraces.activeTrace?.let { trace ->
@@ -2096,7 +2412,7 @@ class PlaybackService : MediaLibraryService() {
                 // describes it. Including the adopting seek itself: the pause it belonged to is over.
                 resumeBaseline.onLocalMove()
                 // Record before the sync that follows it, so the row the sync uploads is the seek's own.
-                val snapshot = positionSnapshot()
+                val snapshot = positionSnapshot(seek = reason == Player.DISCONTINUITY_REASON_SEEK)
                 val claim = deferredWork.capture()
                 scope.launch {
                     if (snapshot != null) recordPosition(snapshot)
@@ -2264,17 +2580,40 @@ class PlaybackService : MediaLibraryService() {
         return players.create(buffer = settings.buffer, focus = settings.focusBehaviour)
     }
 
-    private fun applyFocusWhilePaused(current: ExoPlayer) {
-        val focus = currentPlayerSettings.focusBehaviour
-        if (current.playWhenReady || appliedFocus == focus) return
+    private fun applyTransportFocus(current: ExoPlayer) {
+        val restoreCarFocus = pairedCarFocus.active && pairedPlayback?.carYielded != true
+        if (current.playWhenReady && !restoreCarFocus) return
+        if (restoreCarFocus) pairedCarFocus.close()
+        val focus = effectiveFocus()
+        if (appliedFocus == focus && !restoreCarFocus) return
         if (appliedFocus.manual) manualFocus.release()
         appliedFocus = focus
+        updatePlayerFocusAttributes(current)
+        // A peer disconnect can arrive mid-chapter. Do not leave a playing car without a focus owner.
+        val restoreManualRequest = restoreCarFocus && current.playWhenReady && appliedFocus.manual
+        if (restoreManualRequest && !manualFocus.requestFocus()) {
+            current.pause()
+        }
+    }
+
+    private fun effectiveFocus(): FocusBehaviour = if (pairedPlayback?.mainOwnsFocus ==
+        true
+    ) {
+        FocusBehaviour.CurrentOutput
+    } else {
+        currentPlayerSettings.focusBehaviour
+    }
+
+    private fun updatePlayerFocusAttributes(current: ExoPlayer) {
         val test = if (::audioTrackRouteMonitor.isInitialized) {
             audioTrackRouteMonitor.headsetTrials.active.value
         } else {
             HeadsetOutputCase.Normal
         }
-        current.setAudioAttributes(playbackAudioAttributes(focus, test), !focus.manual)
+        current.setAudioAttributes(
+            playbackAudioAttributes(appliedFocus, test),
+            !appliedFocus.manual && !pairedCarFocus.active,
+        )
     }
 
     /** The debug screen can prepare the loaded book while paused. Only the listener can start it. */
@@ -2345,7 +2684,7 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         earlyStreamReceiver?.watch(test.earlyTakeBack)
-        current.setAudioAttributes(playbackAudioAttributes(appliedFocus, test), !appliedFocus.manual)
+        updatePlayerFocusAttributes(current)
         if (prepare) current.prepare()
         recordHeadsetOutputCase("changed")
         autoCapture?.outputTestChanged()
@@ -2356,7 +2695,7 @@ class PlaybackService : MediaLibraryService() {
             playbackSettings.observeSettings().collect { settings ->
                 val wasLocked = currentPlayerSettings.lockPlayingHeadset
                 currentPlayerSettings = settings
-                player?.let(::applyFocusWhilePaused)
+                player?.let(::applyTransportFocus)
                 if (wasLocked && !settings.lockPlayingHeadset) {
                     audioOutputs.releaseAutomaticHeadsetProtection()
                 } else if (!wasLocked && settings.lockPlayingHeadset) {
@@ -2381,6 +2720,12 @@ class PlaybackService : MediaLibraryService() {
      */
     private fun observeAudioOutputs() {
         outputWatch = scope.launch {
+            if (::pairedPlaybackIdentity.isInitialized) {
+                launch { pairedPlaybackIdentity.companionPlaying?.collect { republishOutputButtons() } }
+                if (pairedPlaybackIdentity.isCompanion) {
+                    launch { audioOutputs.presentation.collect { reportCarPlayback() } }
+                }
+            }
             launch {
                 audioOutputs.identityCapability.collect { capability ->
                     if (capability ==
@@ -2433,6 +2778,7 @@ class PlaybackService : MediaLibraryService() {
                     target.isLoading, routeOwnership.currentGeneration, currentExplicitSelectionSequence(),
                     headsetTakeBack.automaticTransferEnabled,
                     itemIndex = target.currentMediaItemIndex,
+                    speed = target.playbackParameters.speed,
                 )
             }
         }
@@ -2482,6 +2828,8 @@ class PlaybackService : MediaLibraryService() {
 
     private fun syncExplicitOutputIntent() {
         val selection = audioOutputs.explicitSelection.value ?: return
+        pairedPlayback?.outputSelected(selection.outputId)
+        if (selection.destination == OutputIntentOwner.Destination.Output) endCarLease()
         val changed = routeOwnership.onExplicitSelection(
             selection = selection,
             outputs = audioOutputs.outputs.value,
@@ -2503,7 +2851,9 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun onRouteAudible() {
+        reportCarPlayback()
         if (pauseLostCarOutput(projectionDeparted = false)) return
+        recordAcceptedRestart()
         val outputs = audioOutputs.outputs.value
         routeOwnership.onPlaybackObserved(outputs)
         observeCarContinuityHeadset(outputs)
@@ -2518,6 +2868,17 @@ class PlaybackService : MediaLibraryService() {
                     LogField.Public("kind", recoveryTarget.outputId.substringBefore(':')),
                 ) + carSnapshotFields(),
             )
+        }
+    }
+
+    /** Enter the journal in player order, before a listener seek can overtake the restart. */
+    private fun recordAcceptedRestart() {
+        if (!::bookChanges.isInitialized) return
+        val current = player ?: return
+        val session = bookChanges.takeStartedSession(current.currentMediaItem ?: return) ?: return
+        val position = effectiveBookPosition(current)
+        applicationScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            playbackRepository.onPlaybackStarted(session, position)
         }
     }
 
@@ -2663,13 +3024,17 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    /**
-     * Recomputes the two output buttons and rewrites the notification only if they moved.
-     *
-     * Called from the output collector and from both halves of a car binding, because a car is a reason the
-     * car button appears without any audio device having changed.
-     */
-    private fun republishOutputButtons() {
+    private fun companionOutput(): CompanionOutput = when {
+        !companionPlaying() -> CompanionOutput.Inactive
+        audioOutputs.headsetTarget(acceptSelection = true) == null -> CompanionOutput.Playing
+        else -> CompanionOutput.PlayingWithHeadsetTarget
+    }
+
+    private fun republishOutputButtons() = refreshOutputButtons(force = false)
+
+    /** An Auto bind needs a synchronous layout. Subsequent observations publish only changes. */
+    private fun refreshOutputButtons(force: Boolean) {
+        reportCarPlayback()
         val outputs = audioOutputs.outputs.value
         val carBound = carConnections.isConnected()
         val next = AudioOutputRoles.buttons(
@@ -2678,12 +3043,9 @@ class PlaybackService : MediaLibraryService() {
             carConnected = carBound,
             carRequested = audioOutputs.explicitSelection.value?.destination ==
                 OutputIntentOwner.Destination.Car,
-        )
-        if (!mediaButtonPublishing.needsPublish(next, carBound)) {
-            outputButtons = next
-            return
-        }
+        ).copy(companionState = companionOutput())
         outputButtons = next
+        if (!force && !mediaButtonPublishing.needsPublish(next, carBound)) return
         logOutputState(outputs, next)
         publishMediaButtons()
     }
@@ -2714,6 +3076,8 @@ class PlaybackService : MediaLibraryService() {
             ),
             LogField.Public("onCar", state.onCar),
             LogField.Public("onHeadset", state.onHeadset),
+            LogField.Public("companionPlaying", state.companionPlaying),
+            LogField.Public("headsetPlayAvailable", state.headsetPlayAvailable),
         )
         logger.log(
             LogEvent(
@@ -2802,8 +3166,9 @@ class PlaybackService : MediaLibraryService() {
         }
         arrivalDecision?.let { logCarContinuityDecision("first-car-bind", it) }
         synchronizeSleepTimerCarConnection()
-        // PD-002: publish car-safe media buttons synchronously before Media3 publishes initial state.
-        publishMediaButtons()
+        // PD-002 / PD-011. Auto can bind before the Companion collector runs. Take a fresh snapshot
+        // before Media3 reads the initial layout, even when another dashboard was already bound.
+        refreshOutputButtons(force = true)
         autoTraces.log(
             "A car connected to the media session",
             trace,
@@ -2886,6 +3251,7 @@ class PlaybackService : MediaLibraryService() {
         )
 
         val edge = carLifecycle.onProjectionBoundary(update)
+        reportCarPlayback()
         if (edge == CarLifecycleAuthority.ProjectionEdge.Arrival && ::audioRouteLab.isInitialized) {
             audioRouteLab.outputWrites.mark("ProjectionArrival", null)
         }
@@ -2912,6 +3278,8 @@ class PlaybackService : MediaLibraryService() {
             }
 
             CarLifecycleAuthority.ProjectionEdge.PhysicalDeparture -> {
+                pairedPlayback?.endHeadsetLease()
+                endCarLease()
                 observeFocusProjectionEdge(edge)
                 // Controller bindings have already been retired by the lifecycle authority.
                 completeProjectionDeparture()
@@ -3013,15 +3381,20 @@ class PlaybackService : MediaLibraryService() {
 
     private fun recordAutoConnection(evidence: String, confirmed: Boolean) {
         val capture = autoCapture ?: return
-        val status = capture.state.value
-        val snapshot = status.enabled && (status.recordingAttempt == null || confirmed)
-        if (!confirmed && !snapshot) return
-        val playing = if (snapshot && routeObservationEffects.isAudible()) {
+        when (capture.state.value.connectionAction(confirmed)) {
+            AndroidAutoDiagnosticsCapture.ConnectionAction.Skip -> return
+
+            AndroidAutoDiagnosticsCapture.ConnectionAction.ConfirmWithoutSampling ->
+                return capture.confirmed(evidence, null, null)
+
+            AndroidAutoDiagnosticsCapture.ConnectionAction.Sample -> Unit
+        }
+        val playing = if (routeObservationEffects.isAudible()) {
             routeOwnership.headsetForCar(audioOutputs.outputs.value)?.takeIf(audioOutputs::isMeasuredHeadset)
         } else {
             null
         }
-        val present = if (snapshot) playing?.let { true } ?: audioOutputs.localOutputs.headsetPresence() else null
+        val present = if (playing != null) true else audioOutputs.localOutputs.headsetPresence()
         if (confirmed) capture.confirmed(evidence, present, playing) else capture.carBluetoothLink(present, playing)
     }
 
@@ -3203,13 +3576,12 @@ class PlaybackService : MediaLibraryService() {
     private fun outputCommandButtons(): List<CommandButton> = buildList {
         val state = outputButtons
         if (state.showCar) {
+            val car = OutputActionIcons.car(state)
             add(
                 outputButton(
-                    icon = OutputActionIcons.car(state),
-                    action = NotificationButtons.carAction(state.onCar),
-                    label = getString(
-                        if (state.onCar) R.string.player_car_action_active else R.string.player_car_action,
-                    ),
+                    icon = car.icon,
+                    action = car.command,
+                    label = getString(car.label),
                     slot = CommandButton.SLOT_BACK,
                 ),
             )
@@ -3218,10 +3590,12 @@ class PlaybackService : MediaLibraryService() {
             add(
                 outputButton(
                     icon = OutputActionIcons.headset(state),
-                    action = NotificationButtons.ACTION_CYCLE_HEADSET_OUTPUT,
-                    label = state.headsetName
-                        ?.let { name -> getString(R.string.player_headset_action, name) }
-                        ?: getString(R.string.player_headset_action_unknown),
+                    action = state.headsetAction,
+                    label = when {
+                        state.headsetPlayAvailable -> getString(R.string.player_headset_play)
+                        state.headsetName != null -> getString(R.string.player_headset_action, state.headsetName)
+                        else -> getString(R.string.player_headset_action_unknown)
+                    },
                     slot = CommandButton.SLOT_FORWARD,
                 ),
             )
@@ -3365,7 +3739,7 @@ class PlaybackService : MediaLibraryService() {
 
     private val callbackFutures by lazy { SessionCallbackFutures(applicationScope, mainDispatcher, logger) }
 
-    private val controllerQueueResolution by lazy {
+    internal val controllerQueueResolution by lazy {
         ControllerQueueResolution(
             commandGeneration = { controllerCommandGeneration },
             profileGeneration = auto::stableActiveProfileGeneration,
@@ -3374,6 +3748,7 @@ class PlaybackService : MediaLibraryService() {
             activeProfileId = auto::activeProfileId,
             isProfileLocked = lock::isActiveProfileLocked,
             prepare = ::prepareQueue,
+            awaitPosition = { profile, book -> sessionSync.awaitPendingSync(profile, book) },
             accept = { prepared, authorized, install ->
                 bookChanges.acceptBook(prepared.session, authorized, install = install)
             },
@@ -3417,12 +3792,7 @@ class PlaybackService : MediaLibraryService() {
         val finished = claim.item?.let(MediaItems::bookIdOf) ?: return
         val profileId = auto.activeProfileId() ?: return
         if (!deferredWork.isCurrent(claim)) return
-        val next = nextInSeries(finished) ?: return
-        if (!deferredWork.isCurrent(claim)) return
-
-        // Do not publish a session for an automatic candidate before it wins. Both the next-book lookup
-        // and /play may suspend while the listener chooses a different book from phone or Android Auto.
-        val prepared = prepareQueue(PlaybackOpenOwner(profileId, claim.profile), next.id, startAt = null) ?: return
+        val prepared = prepareSeriesAdvance(claim, profileId, finished) ?: return
         if (prepared.session.profileId != profileId ||
             MediaItems.ownerOf(claim.item)?.let { it != profileId } == true
         ) {
@@ -3438,6 +3808,25 @@ class PlaybackService : MediaLibraryService() {
         if (installed) {
             // No title or id (14.5). Only the fact of the advance is safe to log.
             logger.info(LogCategory.Playback, "A book ended, so the next in its series was started")
+        }
+    }
+
+    /** Resolve again after /play because child preferences or accessible series members can change. */
+    private suspend fun prepareSeriesAdvance(
+        claim: DeferredPlaybackWork.Claim,
+        profileId: ProfileId,
+        finished: LibraryItemId,
+    ): CarPostConnectRestorer.Prepared? {
+        val next = nextInSeries(profileId, finished) ?: return null
+        if (!deferredWork.isMutationCurrent(claim) || lock.isActiveProfileLocked()) return null
+        val owner = PlaybackOpenOwner(profileId, claim.profile)
+        val prepared = prepareQueue(owner, next.book.id, next.startAt) ?: return null
+        val confirmed = next.matches(nextInSeries(profileId, finished))
+        // Match the journal baseline to the actual queue, without changing manual or car resumes.
+        return when {
+            !confirmed -> null
+            next.startAt == Duration.ZERO -> prepared.copy(session = prepared.session.copy(startAt = Duration.ZERO))
+            else -> prepared
         }
     }
 
@@ -3957,40 +4346,13 @@ class PlaybackService : MediaLibraryService() {
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): MediaSession.ConnectionResult {
+            if (controller.connectionHints.containsKey(PairedPlayback.INSTALLATION)) {
+                return pairedPlayback?.connection(session, controller) ?: MediaSession.ConnectionResult.reject()
+            }
             traceControllerEntry("controller-connect", controller)
             if (controller.isCar()) onCarControllerConnected(controller.packageName)
             val access = session.accessFor(controller)
-            val commands = when (access) {
-                ControllerAccess.LibraryAndPlayback ->
-                    MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
-                        .buildUpon()
-                        .apply {
-                            // PD-002 (2026-10-03): a car controller is never granted the sleep timer.
-                            if (!controller.isCar()) {
-                                add(SessionCommand(NotificationButtons.ACTION_EXTEND_SLEEP_TIMER, Bundle.EMPTY))
-                            }
-                        }
-                        .add(SessionCommand(NotificationButtons.ACTION_SKIP_BACK, Bundle.EMPTY))
-                        .add(SessionCommand(NotificationButtons.ACTION_SKIP_FORWARD, Bundle.EMPTY))
-                        .add(SessionCommand(NotificationButtons.ACTION_ADD_BOOKMARK, Bundle.EMPTY))
-                        .apply {
-                            NotificationButtons.carOutputActions.forEach { action ->
-                                add(SessionCommand(action, Bundle.EMPTY))
-                            }
-                        }
-                        .add(SessionCommand(NotificationButtons.ACTION_CYCLE_HEADSET_OUTPUT, Bundle.EMPTY))
-                        .add(SessionCommand(AutoLibrary.ACTION_SWITCH_PROFILE, Bundle.EMPTY))
-                        .build()
-
-                ControllerAccess.PlaybackOnly -> {
-                    logger.info(
-                        LogCategory.Playback,
-                        "A controller connected without library access",
-                        LogField.Public("controller", controller.packageName),
-                    )
-                    MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
-                }
-            }
+            val commands = sessionCommands(access, controller)
             val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
                 .buildUpon()
                 .apply {
@@ -4016,7 +4378,43 @@ class PlaybackService : MediaLibraryService() {
                 .build()
         }
 
-        /** Passive media-button observation only. Returning super preserves Media3's default handling. */
+        private fun sessionCommands(
+            access: ControllerAccess,
+            controller: MediaSession.ControllerInfo,
+        ): SessionCommands = when (access) {
+            ControllerAccess.LibraryAndPlayback ->
+                MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
+                    .buildUpon()
+                    .apply {
+                        // PD-002 (2026-10-03): a car controller is never granted the sleep timer.
+                        if (!controller.isCar()) {
+                            add(SessionCommand(NotificationButtons.ACTION_EXTEND_SLEEP_TIMER, Bundle.EMPTY))
+                        }
+                    }
+                    .add(SessionCommand(NotificationButtons.ACTION_SKIP_BACK, Bundle.EMPTY))
+                    .add(SessionCommand(NotificationButtons.ACTION_SKIP_FORWARD, Bundle.EMPTY))
+                    .add(SessionCommand(NotificationButtons.ACTION_ADD_BOOKMARK, Bundle.EMPTY))
+                    .apply {
+                        NotificationButtons.carOutputActions.forEach { action ->
+                            add(SessionCommand(action, Bundle.EMPTY))
+                        }
+                    }
+                    .add(SessionCommand(NotificationButtons.ACTION_CYCLE_HEADSET_OUTPUT, Bundle.EMPTY))
+                    .add(SessionCommand(AutoLibrary.ACTION_SWITCH_PROFILE, Bundle.EMPTY))
+                    .add(SessionCommand(NotificationButtons.ACTION_PLAY_IN_HEADSET, Bundle.EMPTY))
+                    .build()
+
+            ControllerAccess.PlaybackOnly -> {
+                logger.info(
+                    LogCategory.Playback,
+                    "A controller connected without library access",
+                    LogField.Public("controller", controller.packageName),
+                )
+                MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+            }
+        }
+
+        /** Observes input and consumes paired headset commands before Media3 interprets the target player's toggle. */
         override fun onMediaButtonEvent(
             session: MediaSession,
             controllerInfo: MediaSession.ControllerInfo,
@@ -4066,6 +4464,7 @@ class PlaybackService : MediaLibraryService() {
                 autoTraces.log("Cold virtual Bluetooth toggle consumed before playback resumption")
                 return true
             }
+            if (pairedMediaKey(controllerInfo, keyEvent)) return true
             buttonRouting.key(session, controllerInfo, keyEvent)
             return super.onMediaButtonEvent(session, controllerInfo, intent)
         }
@@ -4089,6 +4488,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
+            if (pairedPlayback?.retireCarLease(controller) == true) player?.let(::applyTransportFocus)
             if (!controller.isCar()) return
             onCarControllerDisconnected(controller.packageName)
         }
@@ -4311,6 +4711,29 @@ class PlaybackService : MediaLibraryService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
+            val action = customCommand.customAction
+            if (action in pairedSessionCommands) return pairedCommand(session, controller, action, args)
+            // A dashboard may still send the grey action from a cached layout through the
+            // platform notification controller. Resolve it against the live pair at the tap.
+            val cachedHeadset = action == NotificationButtons.ACTION_CYCLE_HEADSET_OUTPUT &&
+                (controller.isCar() || session.isMediaNotificationController(controller)) &&
+                companionOutput() == CompanionOutput.PlayingWithHeadsetTarget
+            if (action == NotificationButtons.ACTION_PLAY_IN_HEADSET || cachedHeadset) {
+                return future {
+                    val authorized = { session.mayBrowse(controller) && controller in session.connectedControllers }
+                    val accepted = companionPlaying() && playPairedHeadset(HeadsetTransport.Play, false, authorized)
+                    SessionResult(if (accepted) SessionResult.RESULT_SUCCESS else SessionError.ERROR_INVALID_STATE)
+                }
+            }
+            return standardCustomCommand(session, controller, customCommand, args)
+        }
+
+        private fun standardCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
             val refusal = customCommandRefusal(session, controller, customCommand)
             if (refusal != null) return Futures.immediateFuture(SessionResult(refusal))
             when (customCommand.customAction) {
@@ -4322,8 +4745,7 @@ class PlaybackService : MediaLibraryService() {
 
                 NotificationButtons.ACTION_ADD_BOOKMARK -> bookmarkHere()
 
-                // #34 — accept both identities forever. A host may send the inactive id from a cached
-                // layout after BookWave has already published the active one.
+                // #34. Cached Car commands always select Car regardless of the current indicator.
                 in NotificationButtons.carOutputActions -> {
                     // Car is Automatic at the ExoPlayer layer, but it is not generic Automatic at the UI
                     // layer: preserving that semantic intent is what lets projected Auto show #34's state.
@@ -4351,6 +4773,35 @@ class PlaybackService : MediaLibraryService() {
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
+
+        private fun pairedCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            action: String,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> = future {
+            val pairing = pairedPlayback
+            val peerAuthorized = {
+                pairing?.accepts(controller) == true && controller in session.connectedControllers
+            }
+            val accepted = when {
+                !peerAuthorized() -> false
+
+                pairedPlaybackIdentity.isCompanion ->
+                    action == PairedPlayback.SHARE_FOCUS && yieldCarFocus(controller, peerAuthorized)
+
+                action == PairedPlayback.HEADSET_TRANSPORT -> peerHeadsetCommand(args, peerAuthorized)
+
+                else -> false
+            }
+            SessionResult(if (accepted) SessionResult.RESULT_SUCCESS else SessionError.ERROR_INVALID_STATE)
+        }
+
+        private suspend fun peerHeadsetCommand(args: Bundle, authorized: () -> Boolean): Boolean {
+            val transport = HeadsetTransport.entries.firstOrNull { it.name == args.getString(PairedPlayback.TRANSPORT) }
+                ?: return false
+            return playPairedHeadset(transport, remote = true, authorized)
+        }
     }
 
     /**
@@ -4373,6 +4824,9 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private companion object {
+        val PAIRED_HEADSET_PROOF_TIMEOUT = 6.seconds
+        val pairedSessionCommands =
+            setOf(PairedPlayback.HEADSET_TRANSPORT, PairedPlayback.SHARE_FOCUS)
         val FOCUS_ROUTE_WINDOW = 6.seconds
         private const val PLAYBACK_PARAMETER_SCALE = 1_000
 

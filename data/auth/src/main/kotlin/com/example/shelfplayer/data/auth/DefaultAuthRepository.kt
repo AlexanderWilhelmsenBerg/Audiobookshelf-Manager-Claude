@@ -19,6 +19,7 @@ import com.example.shelfplayer.core.model.ServerCandidate
 import com.example.shelfplayer.core.model.asFailure
 import com.example.shelfplayer.core.model.auth.AccountState
 import com.example.shelfplayer.core.model.auth.AuthSession
+import com.example.shelfplayer.core.model.auth.AuthToken
 import com.example.shelfplayer.core.model.auth.SessionIdentity
 import com.example.shelfplayer.core.model.auth.SessionStatus
 import com.example.shelfplayer.core.model.flatMap
@@ -27,6 +28,7 @@ import com.example.shelfplayer.core.network.http.NormalizedServerUrl
 import com.example.shelfplayer.core.network.http.ServerUrlNormalizer
 import com.example.shelfplayer.domain.repository.AuthRepository
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -110,6 +112,54 @@ class DefaultAuthRepository @Inject constructor(
                     // Reached only for an accepted credential, so nothing below can leave a profile
                     // behind for a failed sign-in (PRODUCT_SPEC AUTH-001).
                     AppResult.Success(persist(normalized, session))
+                }
+            }
+        }
+
+    override suspend fun changeOwnPassword(
+        profileId: ProfileId,
+        currentPassword: String,
+        newPassword: String,
+    ): AppResult<Unit> = withContext(ioDispatcher) {
+        if (sessionTokens.linkedCredentials != null) return@withContext importRequired()
+        val baseUrl = serverBaseUrlFor(profileId) ?: return@withContext AppError.Authentication().asFailure()
+        val access = sessionTokens.accessTokenFor(profileId)
+            ?: return@withContext AppError.Authentication().asFailure()
+        val refresh = sessionTokens.refreshTokenFor(profileId)
+        gateway.auth.changeOwnPassword(baseUrl, access, refresh, currentPassword, newPassword).flatMap { replacement ->
+            withContext(NonCancellable) {
+                if (replacement == null) {
+                    sessionTokens.clear(profileId)
+                    markReauthenticationRequired(profileId, reason = "password changed without a replacement session")
+                } else {
+                    sessionTokens.replaceCredentials(
+                        profileId,
+                        replacement.accessToken,
+                        replacement.refreshToken,
+                        baseUrl,
+                    )
+                    profileDao.setRequiresReauthentication(profileId.value, required = false)
+                }
+                AppResult.Success(Unit)
+            }
+        }
+    }
+
+    override suspend fun importTvPairingSession(serverUrl: String, refreshToken: AuthToken): AppResult<Profile> =
+        withContext(ioDispatcher) {
+            if (sessionTokens.linkedCredentials != null) return@withContext importRequired()
+            if (settings.activeProfileId.first() != null) {
+                return@withContext AppError.Security(summary = "The TV is already signed in.").asFailure()
+            }
+            probeServer(serverUrl).flatMap(::validateTvPairingServer).flatMap { candidate ->
+                gateway.auth.refresh(candidate.serverUrl, refreshToken).flatMap { session ->
+                    if (session.refreshToken == null) {
+                        unrenewableTvPairingSession()
+                    } else {
+                        urlNormalizer.normalize(candidate.serverUrl).flatMap { normalized ->
+                            AppResult.Success(persist(normalized, session))
+                        }
+                    }
                 }
             }
         }
@@ -224,10 +274,8 @@ class DefaultAuthRepository @Inject constructor(
     /**
      * PRODUCT_SPEC AUTH-004 — one renewal attempt, and never a silent sign-out.
      *
-     * Three different failures land in the same place, and collapsing them is the point: no stored
-     * refresh token, a server that refused it, and a refreshed session that came back unusable all mean
-     * "the user has to sign in again", and all three keep the profile, its downloads and its local
-     * progress exactly where they are.
+     * A missing or refused refresh token requires sign-in. A failed connection leaves the credentials
+     * and the profile's reauthentication flag in place for a later attempt.
      *
      * The renewed session replaces both tokens. Audiobookshelf issues a new refresh token with each
      * renewal, so keeping the old one would work once and then fail at the following renewal — hours
@@ -249,19 +297,7 @@ class DefaultAuthRepository @Inject constructor(
         }
 
         when (val renewed = gateway.auth.refresh(baseUrl, refreshToken)) {
-            is AppResult.Failure -> {
-                // A rejected refresh credential cannot recover on a later outbox attempt or app
-                // restart. Keep credentials for failures where the server could not validate them.
-                if (renewed.error is AppError.Authentication) sessionTokens.clear(profileId)
-                logger.info(
-                    LogCategory.Auth,
-                    "Session renewal was refused",
-                    LogField.Identifier("profile", profileId.value),
-                    LogField.Public("errorCode", renewed.error.code),
-                )
-                markReauthenticationRequired(profileId, reason = "renewal refused")
-                AppResult.Success(SessionStatus.ReauthenticationRequired)
-            }
+            is AppResult.Failure -> handleRenewalFailure(profileId, renewed)
 
             is AppResult.Success -> {
                 // Re-resolved rather than reusing the cached origin: a renewal can follow a profile
@@ -302,6 +338,24 @@ class DefaultAuthRepository @Inject constructor(
         }
     }
 
+    private suspend fun handleRenewalFailure(
+        profileId: ProfileId,
+        failure: AppResult.Failure,
+    ): AppResult<SessionStatus> {
+        val error = failure.error
+        if (error !is AppError.Authentication && error !is AppError.Authorization) return failure
+        // A rejected refresh credential cannot recover on a later outbox attempt or app restart.
+        if (error is AppError.Authentication) sessionTokens.clear(profileId)
+        logger.info(
+            LogCategory.Auth,
+            "Session renewal was refused",
+            LogField.Identifier("profile", profileId.value),
+            LogField.Public("errorCode", error.code),
+        )
+        markReauthenticationRequired(profileId, reason = "renewal refused")
+        return AppResult.Success(SessionStatus.ReauthenticationRequired)
+    }
+
     /**
      * PRODUCT_SPEC 5.2 — asks the server what this account may do now, and records the answer.
      *
@@ -315,10 +369,8 @@ class DefaultAuthRepository @Inject constructor(
      * nothing about what the account may see, and blanking the grant would hide cached content the user
      * is entitled to browse offline.
      *
-     * An **authorization failure** is [AuthMapper.toAccountState]'s disabled-or-locked check. A device run
-     * found this one from the other side: disabling a user on the server did lock them out, while changing
-     * their password did not, because Audiobookshelf does not invalidate tokens on a password change. This
-     * is the call that notices either.
+     * An **authorization failure** is [AuthMapper.toAccountState]'s disabled-or-locked check.
+     * Password changes can invalidate the saved refresh session, which the renewal path handles.
      *
      * Anything **else** — a timeout, a 5xx, an unreachable host — changes nothing. Offline is not a
      * permission change, and treating it as one would revoke a user's library every time they walked into

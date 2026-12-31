@@ -79,15 +79,16 @@ internal object NotificationButtons {
      *
      * Issue #34: some Android Auto hosts appear to cache a custom action's icon under its action id. The
      * inactive id above remains the long-lived compatibility id; the active id gives the host a new identity
-     * to render when the selected-state glyph changes. Both ids are always granted and handled so a cached
+     * to render when the selected-state glyph changes. All Car ids are granted and handled together so a cached
      * host can safely send either one.
      */
     const val ACTION_SELECT_CAR_OUTPUT_ACTIVE = "com.example.shelfplayer.playback.SELECT_CAR_OUTPUT_ACTIVE"
 
-    fun carAction(onCar: Boolean): String = if (onCar) ACTION_SELECT_CAR_OUTPUT_ACTIVE else ACTION_SELECT_CAR_OUTPUT
+    const val ACTION_SELECT_CAR_OUTPUT_COMPANION = "bookwave.playback.select_car.companion.v1"
+    const val ACTION_SELECT_CAR_OUTPUT_COMPANION_ACTIVE = "bookwave.playback.select_car.companion.active.v1"
 
     /** Every Car identity a host may legitimately send, including a cached inactive layout. */
-    val carOutputActions: Set<String> = setOf(ACTION_SELECT_CAR_OUTPUT, ACTION_SELECT_CAR_OUTPUT_ACTIVE)
+    val carOutputActions: Set<String> = CarOutputAction.entries.map { it.command }.toSet()
 
     /**
      * PRODUCT_SPEC PLAY-002 — *put the book back in my ears*, and step between headsets if there are two.
@@ -96,6 +97,7 @@ internal object NotificationButtons {
      * cannot open one. The ambiguity a cycle costs is bounded here in a way the old whole-list cycle's was
      * not — every stop is something the listener is wearing, and the button's own name says which.
      */
+    const val ACTION_PLAY_IN_HEADSET = "bookwave.playback.play_in_headset.v1"
     const val ACTION_CYCLE_HEADSET_OUTPUT = "com.example.shelfplayer.playback.CYCLE_HEADSET_OUTPUT"
 
     /**
