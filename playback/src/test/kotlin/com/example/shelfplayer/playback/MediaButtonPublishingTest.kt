@@ -78,18 +78,20 @@ class MediaButtonPublishingTest {
             NotificationButtons.ACTION_SELECT_CAR_OUTPUT,
             NotificationButtons.ACTION_SELECT_CAR_OUTPUT_ACTIVE,
         )
-        assertEquals(
-            NotificationButtons.ACTION_SELECT_CAR_OUTPUT,
-            NotificationButtons.carAction(onCar = false),
-        )
-        assertEquals(
-            NotificationButtons.ACTION_SELECT_CAR_OUTPUT_ACTIVE,
-            NotificationButtons.carAction(onCar = true),
-        )
+        val normal = OutputButtons.None.copy(showCar = true)
+        val playing = normal.copy(companionState = CompanionOutput.Playing)
+        val actions = listOf(normal, normal.copy(onCar = true), playing, playing.copy(onCar = true))
+            .map { OutputActionIcons.car(it).command }
+        assertEquals(NotificationButtons.ACTION_SELECT_CAR_OUTPUT, actions[0])
+        assertEquals(NotificationButtons.ACTION_SELECT_CAR_OUTPUT_ACTIVE, actions[1])
+        assertEquals(4, actions.distinct().size)
+        assertEquals(actions.toSet(), NotificationButtons.carOutputActions)
         assertEquals(
             setOf(
                 NotificationButtons.ACTION_SELECT_CAR_OUTPUT,
                 NotificationButtons.ACTION_SELECT_CAR_OUTPUT_ACTIVE,
+                NotificationButtons.ACTION_SELECT_CAR_OUTPUT_COMPANION,
+                NotificationButtons.ACTION_SELECT_CAR_OUTPUT_COMPANION_ACTIVE,
             ),
             NotificationButtons.carOutputActions,
         )

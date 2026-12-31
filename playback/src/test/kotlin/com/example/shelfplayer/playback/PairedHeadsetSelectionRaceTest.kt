@@ -4,6 +4,7 @@ import android.media.AudioDeviceInfo
 import android.os.Bundle
 import android.os.Looper
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
@@ -27,6 +28,7 @@ import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.locks.LockSupport
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /** PLAY-002 / ROUTE-001. A delayed green headset action must respect a newer output choice. */
@@ -75,6 +77,40 @@ class PairedHeadsetSelectionRaceTest {
                 assertEquals(NotificationButtons.ACTION_PLAY_IN_HEADSET, headset.sessionCommand?.customAction)
                 // The fixture reports a currently active headset, so Play must retain the route underline.
                 assertEquals(R.drawable.ic_headset_output_play_active, headset.iconResId)
+            }
+        }
+    }
+
+    @Test
+    fun `dashboard distinguishes Companion playback without a headset and clears the indicator on pause`() = runTest {
+        PlaybackServiceCommandContinuityFixture(this, AudioDeviceInfo.TYPE_WIRED_HEADSET).use { fixture ->
+            fixture.configurePostConnectRace()
+            fixture.removeHeadsetFromInventory()
+            val service = fixture.service
+            val pairing = FocusBoundary()
+            pairing.attach(service)
+            ReflectionHelpers.setField(service, "mBase", RuntimeEnvironment.getApplication())
+            fixture.fromController("com.google.android.projection.gearhead") { session, caller ->
+                val connection = fixture.libraryCallback().onConnect(session, caller)
+                val initial = checkNotNull(connection.mediaButtonPreferences)
+                assertTrue(initial.none { it.sessionCommand?.customAction in HEADSET_ACTIONS })
+                val detected = initial.single {
+                    it.sessionCommand?.customAction in NotificationButtons.carOutputActions
+                }
+                fun carButton(playing: Boolean): CommandButton {
+                    pairing.companionPlaying.value = playing
+                    service.playbackCall("republishOutputButtons")
+                    val buttons = service.playbackCall("outputCommandButtons") as List<*>
+                    return buttons.filterIsInstance<CommandButton>().single()
+                }
+                val paused = carButton(false)
+                assertNotEquals(paused.iconResId, detected.iconResId)
+                assertNotEquals(paused.sessionCommand, detected.sessionCommand)
+                assertTrue("Companion" in detected.displayName)
+                assertFalse("Companion" in paused.displayName)
+                assertEquals(detected.iconResId, carButton(true).iconResId)
+                assertEquals(paused.iconResId, carButton(false).iconResId)
+                assertEquals(0, fixture.rawPlayCalls)
             }
         }
     }

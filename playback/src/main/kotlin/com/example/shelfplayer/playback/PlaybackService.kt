@@ -3024,8 +3024,11 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    private fun pairedHeadsetAvailable(): Boolean =
-        companionPlaying() && audioOutputs.headsetTarget(acceptSelection = true) != null
+    private fun companionOutput(): CompanionOutput = when {
+        !companionPlaying() -> CompanionOutput.Inactive
+        audioOutputs.headsetTarget(acceptSelection = true) == null -> CompanionOutput.Playing
+        else -> CompanionOutput.PlayingWithHeadsetTarget
+    }
 
     private fun republishOutputButtons() = refreshOutputButtons(force = false)
 
@@ -3040,7 +3043,7 @@ class PlaybackService : MediaLibraryService() {
             carConnected = carBound,
             carRequested = audioOutputs.explicitSelection.value?.destination ==
                 OutputIntentOwner.Destination.Car,
-        ).copy(companionPlaying = pairedHeadsetAvailable())
+        ).copy(companionState = companionOutput())
         outputButtons = next
         if (!force && !mediaButtonPublishing.needsPublish(next, carBound)) return
         logOutputState(outputs, next)
@@ -3073,8 +3076,8 @@ class PlaybackService : MediaLibraryService() {
             ),
             LogField.Public("onCar", state.onCar),
             LogField.Public("onHeadset", state.onHeadset),
-            LogField.Public("companionPlaying", companionPlaying()),
-            LogField.Public("headsetPlayAvailable", state.companionPlaying),
+            LogField.Public("companionPlaying", state.companionPlaying),
+            LogField.Public("headsetPlayAvailable", state.headsetPlayAvailable),
         )
         logger.log(
             LogEvent(
@@ -3573,13 +3576,12 @@ class PlaybackService : MediaLibraryService() {
     private fun outputCommandButtons(): List<CommandButton> = buildList {
         val state = outputButtons
         if (state.showCar) {
+            val car = OutputActionIcons.car(state)
             add(
                 outputButton(
-                    icon = OutputActionIcons.car(state),
-                    action = NotificationButtons.carAction(state.onCar),
-                    label = getString(
-                        if (state.onCar) R.string.player_car_action_active else R.string.player_car_action,
-                    ),
+                    icon = car.icon,
+                    action = car.command,
+                    label = getString(car.label),
                     slot = CommandButton.SLOT_BACK,
                 ),
             )
@@ -3590,7 +3592,7 @@ class PlaybackService : MediaLibraryService() {
                     icon = OutputActionIcons.headset(state),
                     action = state.headsetAction,
                     label = when {
-                        state.companionPlaying -> getString(R.string.player_headset_play)
+                        state.headsetPlayAvailable -> getString(R.string.player_headset_play)
                         state.headsetName != null -> getString(R.string.player_headset_action, state.headsetName)
                         else -> getString(R.string.player_headset_action_unknown)
                     },
@@ -4714,7 +4716,8 @@ class PlaybackService : MediaLibraryService() {
             // A dashboard may still send the grey action from a cached layout through the
             // platform notification controller. Resolve it against the live pair at the tap.
             val cachedHeadset = action == NotificationButtons.ACTION_CYCLE_HEADSET_OUTPUT &&
-                (controller.isCar() || session.isMediaNotificationController(controller)) && pairedHeadsetAvailable()
+                (controller.isCar() || session.isMediaNotificationController(controller)) &&
+                companionOutput() == CompanionOutput.PlayingWithHeadsetTarget
             if (action == NotificationButtons.ACTION_PLAY_IN_HEADSET || cachedHeadset) {
                 return future {
                     val authorized = { session.mayBrowse(controller) && controller in session.connectedControllers }
@@ -4742,8 +4745,7 @@ class PlaybackService : MediaLibraryService() {
 
                 NotificationButtons.ACTION_ADD_BOOKMARK -> bookmarkHere()
 
-                // #34 — accept both identities forever. A host may send the inactive id from a cached
-                // layout after BookWave has already published the active one.
+                // #34. Cached Car commands always select Car regardless of the current indicator.
                 in NotificationButtons.carOutputActions -> {
                     // Car is Automatic at the ExoPlayer layer, but it is not generic Automatic at the UI
                     // layer: preserving that semantic intent is what lets projected Auto show #34's state.

@@ -93,18 +93,25 @@ playing. Disconnect the headset during route verification and verify that BookWa
 
 ### Test the headset button on the main BookWave dashboard
 
-While parked, leave a playable book paused in BookWave and connect one recognizable headset.
-Start a different book in Companion on Android Auto. Switch the dashboard to the main BookWave
-player. The headset should include a Play triangle and use green where the host preserves app
-colors. Tap once. The main book should resume on the headset while the car book continues.
+While parked, leave a playable book paused in BookWave with the headset disconnected.
+Start a different book in Companion on Android Auto and switch to the main BookWave player.
+Sound bars above the Car icon mean BookWave has detected Companion playing through Android Auto.
+Pause Companion and check that the bars disappear. Resume Companion and check that they return.
+An underline below either icon still marks BookWave’s own output. The Car button still selects Car.
+
+![Monochrome preview of the Car and Headset buttons with and without Companion playback](bookwave-auto-companion.png)
+
+Connect one recognizable headset. The Headset icon should gain a Play triangle. Some dashboards
+override the green tint. Tap Headset once and check that BookWave resumes in your ears while
+Companion continues in the car. Disconnect the headset while Companion keeps playing and
+check that the sound bars remain. Reconnect the headset.
 Repeat after opening the main dashboard before starting Companion. A cached plain headset
 action must use the same checks when both the car playback and headset are verified.
 
 Pause Companion. A plain headset tap now changes the output only. A stale Play triangle must
 not start a book. Disconnect the headset and confirm neither command can start audio on the
-phone speaker. If the shortcut stays grey, capture the main app's Android Auto diagnostics.
-The output action events show whether the app received Companion playback and enabled the
-headset shortcut. Compare the Play triangle as well as the color.
+phone speaker. If the bars or triangle do not follow playback, capture the main app's Android Auto
+diagnostics. Record which symbol was missing and whether the headset was connected.
 
 ### Check Automatic and profile lock behavior
 
