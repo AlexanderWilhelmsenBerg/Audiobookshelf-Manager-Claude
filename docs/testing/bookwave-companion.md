@@ -7,6 +7,26 @@ Copy a verified signed Companion APK into a prerelease tagged `bookwave-companio
 asset of the same name plus `.apk`. Keep the matching Companion R8 mapping from the build. Existing Companion
 installations without an updater need the signed APK installed over them once.
 
+### Cold launch of the signed APK
+
+Run this check on a dedicated test device or emulator with ADB on the path. Install the signed
+Companion APK over the previous version and leave the screen unlocked. Use the serial from
+`adb devices`. The test stops and opens Companion, so run it while playback is idle.
+
+```sh
+adb -s SERIAL install -r bookwave-companion-VERSION.apk
+python scripts/device-test/companion-launch.py --serial SERIAL
+```
+
+The check resolves the enabled launcher icon, checks for a fatal crash from the app since launch
+and waits for the same process to hold window focus. Confirm the expected setup or library screen
+appears. A successful install or launch request alone missed the Android 16 startup failure in
+2388 and 2389. R8 inlined the background palette into `AppAppearance`, and Android rejected the
+resulting bytecode with `VerifyError` before the first screen. Keep the matching mapping for diagnosis.
+If Companion cannot open its updater, install a newer matching signed APK in place to preserve app data.
+
+### Pairing and playback
+
 1. Open Companion before pairing. Verify it offers **Import from BookWave** with no sign-in fields and that its
    heading and instructions are readable in the light and dark themes. Verify its Android Auto media library
    contains no books. A compatible BookWave install must be present on the same Android user.

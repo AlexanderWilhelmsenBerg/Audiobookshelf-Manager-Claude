@@ -30,3 +30,10 @@
 -keep,allowoptimization class com.garmin.android.connectiq.* implements android.os.Parcelable {
     public static final android.os.Parcelable$Creator CREATOR;
 }
+
+# SET-002. Keep the wide ColorScheme.copy call out of the Compose startup method.
+# R8 8.12.14 inlined it into AppAppearance in Companion 2388/2389 and emitted an
+# invalid move-wide sequence. Android rejected the whole class before first draw.
+-keepclassmembers,allowshrinking,allowobfuscation class com.example.shelfplayer.ui.glass.BackgroundThemePaletteKt {
+    public static androidx.compose.material3.ColorScheme toColorScheme(com.example.shelfplayer.core.model.settings.BackgroundTheme);
+}
