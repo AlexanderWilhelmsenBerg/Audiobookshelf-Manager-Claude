@@ -143,7 +143,7 @@ class AudioOutputRouter @Inject constructor(
         guard.onExternalPause = { probe -> positions.handlers?.restorePausedProbe(probe) }
         guard.canObserveProbe = { probe -> positions.handlers?.isAuthorized(probe) == true }
         guard.onProbeObservation = { probe, ordinal ->
-            MutedRouteChecks.observe(logger, guard, probe, ordinal, currentTrackRoutes, collidingOutputIds)
+            MutedRouteChecks.observe(logger, guard, probe, ordinal, currentTrackRoutes, localOutputs, ::refresh)
         }
         guard.onProbeSettled = { probe, proof ->
             handoffs.settled(probe, proof)

@@ -4,7 +4,13 @@ import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.AudioTrack
+import com.example.shelfplayer.core.common.log.EventLog
+import com.example.shelfplayer.core.testing.TestAppClock
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Before
@@ -14,9 +20,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.AudioDeviceInfoBuilder
 import org.robolectric.util.ReflectionHelpers
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
@@ -253,6 +261,85 @@ class BluetoothEndpointContinuityTest {
         assertTrue(original !in adapter.endpointIds)
     }
 
+    @Test
+    @Config(shadows = [AudioTrackRouteQueryTest.QueryAudioTrack::class])
+    fun `manual Play resolves the same verified headset after a missed handle replacement`() = runTest {
+        val updated = endpoint(13, ORIGINAL)
+        val fixture = resumeWithStaleInventory(listOf(updated), updated)
+        assertEquals(listOf(0f, 1f), fixture.volumeChanges)
+        assertTrue(fixture.player.isPlaying, "a fresh track on the original headset should pass proof")
+        assertTrue(fixture.pauseThreads.isEmpty())
+        assertEquals(13, fixture.router.localOutputs.nativeHandle(requireNotNull(fixture.guardId())))
+    }
+
+    @Test
+    @Config(shadows = [AudioTrackRouteQueryTest.QueryAudioTrack::class])
+    fun `a new same-name headset or duplicate identity cannot inherit the original mute claim`() = runTest {
+        val other = endpoint(13, "20:22:33:44:55:66")
+        val updated = endpoint(14, ORIGINAL)
+        assertFalse(resumeWithStaleInventory(listOf(other), other).player.isPlaying)
+        assertFalse(resumeWithStaleInventory(listOf(updated, other), updated).player.isPlaying)
+        assertFalse(resumeWithStaleInventory(listOf(updated, endpoint(15, ORIGINAL)), updated).player.isPlaying)
+    }
+
+    @Test
+    @Config(shadows = [AudioTrackRouteQueryTest.QueryAudioTrack::class])
+    fun `focus return cannot use manual Play to adopt an unobserved port change`() = runTest {
+        val updated = endpoint(13, ORIGINAL)
+        val fixture = resumeWithStaleInventory(listOf(updated), updated, focusReturn = true)
+        assertFalse(fixture.player.isPlaying)
+        assertEquals(11, fixture.router.localOutputs.nativeHandle(requireNotNull(fixture.guardId())))
+    }
+
+    @Test
+    @Config(shadows = [AudioTrackRouteQueryTest.QueryAudioTrack::class])
+    fun `a matching inventory cannot replace fresh proof from the playing track`() = runTest {
+        val updated = endpoint(13, ORIGINAL)
+        assertFalse(resumeWithStaleInventory(listOf(updated), null).player.isPlaying)
+        assertFalse(resumeWithStaleInventory(listOf(updated), endpoint(14, ORIGINAL)).player.isPlaying)
+        assertFalse(resumeWithStaleInventory(emptyList(), updated).player.isPlaying)
+    }
+
+    // A2DP was replaced while paused, but the app never received the corresponding device-list callback.
+    private fun TestScope.resumeWithStaleInventory(
+        live: List<AudioDeviceInfo>,
+        routed: AudioDeviceInfo?,
+        focusReturn: Boolean = false,
+    ): Fixture {
+        val fixture = fixture()
+        val router = fixture.router
+        val context = RuntimeEnvironment.getApplication()
+        val clock = TestAppClock()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val lab = AudioRouteLab(context, EventLog(clock), clock, router, backgroundScope, dispatcher)
+        val monitor = AudioTrackRouteMonitor(context, lab, clock, fixture.registry)
+        manager.setOutputDevices(listOf(endpoint(11, ORIGINAL)))
+        router.localOutputs.refresh()
+        val target = router.localOutputs.endpointIds.single()
+        fixture.guard(target)
+        router.localOutputs.refresh()
+        manager.setOutputDevices(live)
+        val track = Shadow.newInstanceOf(AudioTrack::class.java)
+        Shadow.extract<AudioTrackRouteQueryTest.QueryAudioTrack>(track).route = routed
+        monitor.playbackCall("observe", AudioTrack::class.java, track)
+        fixture.measuredRoutes(monitor::currentRouteIds)
+        router.currentTrackObservation = monitor::currentRouteObservation
+        assertEquals(emptySet(), monitor.currentRouteIds())
+        if (focusReturn) {
+            assertTrue(router.handoffs.prepareSameOutputResume(fixture.player, target) { true })
+        } else {
+            assertEquals(ManualPlayProtection.MutedAllowed, router.protectManualPlayOnGuardedHeadset(fixture.player))
+        }
+        fixture.safetyListener().onIsPlayingChanged(true)
+        runCurrent()
+        assertEquals(0f, fixture.player.volume)
+        advanceTimeBy(501)
+        runCurrent()
+        assertTrue(fixture.preferredRequests.isEmpty())
+        assertEquals(target, router.selectedId.value)
+        return fixture
+    }
+
     private fun endpoint(id: Int, address: String, name: String = "Same headset name"): AudioDeviceInfo =
         AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP).build().also { device ->
             val port = ReflectionHelpers.getField<Any>(device, "mPort")
@@ -261,4 +348,8 @@ class BluetoothEndpointContinuityTest {
             val handle = ReflectionHelpers.getField<Any>(port, "mHandle")
             ReflectionHelpers.setField(handle, "mId", id)
         }
+
+    private companion object {
+        const val ORIGINAL = "10:22:33:44:55:66"
+    }
 }

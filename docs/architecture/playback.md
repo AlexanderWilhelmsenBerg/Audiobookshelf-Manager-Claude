@@ -251,6 +251,13 @@ these adapters. See [ADR-0034](../adr/0034-one-guarded-playback-command-boundary
 candidate with the muted-position and explicit-transfer software described below. Hardware routing and
 physical media-key attribution are separate evidence.
 
+When a muted resume still needs proof of the held Bluetooth headset, the first scheduled route check
+refreshes Android's output list once. This handles a port change while paused even if the device callback
+never arrives. Only a unique verified identity can carry the held headset across ports. The playing
+AudioTrack must still confirm that exact output before unmute. The refresh keeps the original timeout
+and position checkpoint and issues no additional Play. Focus return and explicit output transfers
+keep their existing verification paths.
+
 The following position candidate uses the existing probe as the sole held-position owner.
 `MutedPositionEffects` captures before synchronous mute callbacks, projects the held point to service,
 session-sync, history and controller/profile-handover readers, and compensates silent advancement while muted.
