@@ -82,15 +82,39 @@ internal class ResumeFreshnessPlayer(
     public override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
         if (!allowEffects()) return Futures.immediateVoidFuture()
         val target = relativeTarget(seekCommand)
-        return movement(PlaybackMovement.Seek) {
-            if (!invalidate(ResumeInvalidation.Seek)) return@movement Futures.immediateFuture(false)
-            onPositionWrite(PlaybackPositionWrite.SessionSeek, target ?: positionMs)
+        return guardedSeek(target ?: positionMs) {
             if (target == null) {
                 super.handleSeek(mediaItemIndex, positionMs, seekCommand)
             } else {
                 super.handleSeek(delegate.currentMediaItemIndex, target, Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
             }
         }
+    }
+
+    internal val installedPositionMs: Long get() = movementEffects.positionMs()
+
+    internal fun seekInstalled(positionMs: Long): Boolean {
+        if (!delegate.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) return false
+        var issued = false
+        guardedSeek(positionMs) {
+            delegate.seekTo(positionMs)
+            issued = true
+            Futures.immediateVoidFuture()
+        }
+        return issued
+    }
+
+    private inline fun guardedSeek(positionMs: Long, seek: () -> ListenableFuture<*>) =
+        movement(PlaybackMovement.Seek) {
+            if (!invalidate(ResumeInvalidation.Seek)) return@movement Futures.immediateFuture(false)
+            onPositionWrite(PlaybackPositionWrite.SessionSeek, positionMs)
+            seek()
+        }
+
+    internal fun setInstalledSpeed(speed: Float): Boolean {
+        if (!allowEffects() || !delegate.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH)) return false
+        delegate.setPlaybackSpeed(speed)
+        return true
     }
 
     /** #197 — a relative command becomes an absolute position in the single book window; null if not relative. */
@@ -104,13 +128,39 @@ internal class ResumeFreshnessPlayer(
         mediaItems: List<MediaItem>,
         startIndex: Int,
         startPositionMs: Long,
-    ): ListenableFuture<*> {
-        if (!allowEffects()) return Futures.immediateVoidFuture()
-        return movement(PlaybackMovement.ReplaceCurrent) {
-            if (!invalidate(ResumeInvalidation.MediaChanged)) return@movement Futures.immediateFuture(false)
-            onPositionWrite(PlaybackPositionWrite.SessionQueue, startPositionMs)
-            super.handleSetMediaItems(mediaItems, startIndex, startPositionMs)
+    ): ListenableFuture<*> = replaceQueue(startPositionMs) {
+        super.handleSetMediaItems(mediaItems, startIndex, startPositionMs)
+    }
+
+    // A pending controller command can hold the forwarding player's cached state on the
+    // previous book. Only the service delegate can confirm a just-installed queue.
+    internal val installedItem: MediaItem? get() = delegate.currentMediaItem
+
+    internal fun installedPlayback(
+        chapters: List<com.example.shelfplayer.core.model.library.Chapter>,
+        positions: AudioOutputRouter.PositionAccess,
+    ): PlaybackUiState = delegate.playbackUiState(chapters, positions.effectivePosition(delegate))
+
+    /** No Binder round trip between accepting a local open and setting its single book window. */
+    internal fun installBook(queue: MediaItems.Queue, play: Boolean, commit: () -> Unit) {
+        if (!delegate.isCommandAvailable(Player.COMMAND_SET_MEDIA_ITEM)) return
+        val command = if (play) PlaybackMovement.ReplaceCurrent else PlaybackMovement.Arm
+        replaceQueue(queue.startPositionMs, command) {
+            if (!play && delegate.playWhenReady) return@replaceQueue Futures.immediateFuture(false)
+            commit()
+            delegate.setMediaItem(queue.item, queue.startPositionMs)
+            Futures.immediateVoidFuture()
         }
+    }
+
+    private inline fun replaceQueue(
+        startPositionMs: Long,
+        command: PlaybackMovement = PlaybackMovement.ReplaceCurrent,
+        install: () -> ListenableFuture<*>,
+    ) = movement(command) {
+        if (!invalidate(ResumeInvalidation.MediaChanged)) return@movement Futures.immediateFuture(false)
+        onPositionWrite(PlaybackPositionWrite.SessionQueue, startPositionMs)
+        install()
     }
 
     public override fun handleAddMediaItems(index: Int, mediaItems: List<MediaItem>): ListenableFuture<*> {
@@ -146,12 +196,41 @@ internal class ResumeFreshnessPlayer(
         }
     }
 
-    public override fun handleStop(): ListenableFuture<*> {
-        if (!allowEffects()) return Futures.immediateVoidFuture()
-        return movement(PlaybackMovement.Stop) {
-            if (!invalidate(ResumeInvalidation.Stop)) return@movement Futures.immediateFuture(false)
+    internal val installedPlaying: Boolean get() = delegate.isPlaying
+    internal val installedPlayIntent: Boolean get() = delegate.hasPlayIntent()
+
+    /** Keep the usual guarded Play and Pause effects, without queuing a command against a later book. */
+    internal fun transportInstalled(play: Boolean, current: () -> Boolean): Boolean {
+        if (!current() || !allowEffects() || !delegate.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)) return false
+        if (play && (delegate.playerError != null || delegate.playbackState == Player.STATE_IDLE)) prepare()
+        if (play && current() && delegate.playbackState == Player.STATE_ENDED) seekToDefaultPosition()
+        if (!current()) return false
+        if (play) play() else pause()
+        return current()
+    }
+
+    public override fun handleStop(): ListenableFuture<*> = guardedStop { super.handleStop() }
+
+    private inline fun guardedStop(stop: () -> ListenableFuture<*>) = movement(PlaybackMovement.Stop) {
+        if (!invalidate(ResumeInvalidation.Stop)) return@movement Futures.immediateFuture(false)
+        stop()
+    }
+
+    /** Stop can synchronously notify listeners. Never clear a replacement or undo a newer transport command. */
+    internal fun stopInstalled(command: () -> Long, current: () -> Boolean): Boolean {
+        if (!delegate.isCommandAvailable(Player.COMMAND_STOP) ||
+            !delegate.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+        ) {
+            return false
+        }
+        var stoppedAt: Long? = null
+        guardedStop {
+            stoppedAt = command()
             super.handleStop()
         }
+        if (stoppedAt != command() || !current()) return false
+        if (delegate.mediaItemCount > 0) handleRemoveMediaItems(0, delegate.mediaItemCount)
+        return delegate.mediaItemCount == 0
     }
 
     private fun queueMutation(fromIndex: Int, toIndex: Int): PlaybackMovement =

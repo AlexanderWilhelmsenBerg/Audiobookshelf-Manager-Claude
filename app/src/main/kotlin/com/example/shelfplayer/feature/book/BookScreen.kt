@@ -886,9 +886,10 @@ private fun BookPlaybackButton(
 ) {
     val isCurrent = playback.bookId == book.id
     val isPlayingThis = isCurrent && playback.isPlaying
+    val starting = playback.isLoading && (playback.openingBookId == null || playback.openingBookId == book.id)
     val resumeAt = book.progress?.position?.takeIf { it > Duration.ZERO && book.progress?.isFinished != true }
     val label = when {
-        playback.isLoading -> stringResource(R.string.player_starting)
+        starting -> stringResource(R.string.player_starting)
         isPlayingThis -> stringResource(R.string.player_pause)
         isCurrent -> stringResource(R.string.player_resume)
         resumeAt != null -> stringResource(R.string.player_resume_at, resumeAt.formatted())
@@ -897,10 +898,10 @@ private fun BookPlaybackButton(
     val shape = LocalBookWaveDesign.current.surfaceShape(MaterialTheme.shapes.extraLarge)
     Button(
         onClick = { if (isCurrent) onTogglePlayPause() else onPlay(book.id) },
-        enabled = !playback.isLoading,
+        enabled = !starting,
         shape = shape,
     ) {
-        if (playback.isLoading) {
+        if (starting) {
             CircularProgressIndicator(modifier = Modifier.size(20.dp))
         } else {
             Icon(

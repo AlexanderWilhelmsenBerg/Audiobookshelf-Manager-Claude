@@ -44,7 +44,16 @@ class AndroidAutoDiagnosticsCapture @Inject internal constructor(
     @param:Dispatcher(ShelfDispatcher.Io) private val io: CoroutineDispatcher,
     private val monitor: AudioTrackRouteMonitor? = null,
 ) {
-    data class Status(val enabled: Boolean, val recordingAttempt: Long? = null)
+    internal enum class ConnectionAction { Skip, ConfirmWithoutSampling, Sample }
+
+    data class Status(val enabled: Boolean, val recordingAttempt: Long? = null) {
+        /** Keep confirmed connections for mid-drive opt-in. Bluetooth hints alone cannot establish a drive. */
+        internal fun connectionAction(confirmed: Boolean): ConnectionAction = when {
+            enabled && (confirmed || recordingAttempt == null) -> ConnectionAction.Sample
+            confirmed -> ConnectionAction.ConfirmWithoutSampling
+            else -> ConnectionAction.Skip
+        }
+    }
 
     private val prefs = context.getSharedPreferences("android-auto-diagnostics", Context.MODE_PRIVATE)
     private val storage = AndroidAutoCaptureStore(File(context.noBackupFilesDir, "android-auto-diagnostics"))

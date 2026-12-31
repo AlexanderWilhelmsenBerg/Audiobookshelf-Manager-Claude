@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.Flow
  *
  * ### The states
  *
+ * `Prepared` awaits player acceptance and stays private to the transition.
  * `Open` — being listened to now. `Pending` — final, not yet accepted. `Synced` — accepted, kept for the
  * seven days PLAY-005 asks for. The strings live in `SessionOutboxState` rather than here; SQL sees them
  * as opaque values.
@@ -28,6 +29,82 @@ interface SessionOutboxDao {
 
     @Query("SELECT * FROM playback_sessions WHERE sessionId = :sessionId")
     suspend fun find(sessionId: String): PlaybackSessionEntity?
+
+    @Query(
+        """
+        UPDATE playback_sessions SET state = CASE
+            WHEN remoteSessionId IS NOT NULL AND EXISTS (
+                SELECT 1 FROM playback_sessions AS earlier
+                WHERE earlier.profileId = playback_sessions.profileId
+                    AND earlier.bookKey = playback_sessions.bookKey
+                    AND earlier.state = '${SessionOutboxState.PENDING}' AND earlier.attempts > 0
+            ) THEN '${SessionOutboxState.UNOBSERVED}'
+            ELSE '${SessionOutboxState.OPEN}' END
+        WHERE sessionId = :sessionId AND state = '${SessionOutboxState.PREPARED}'
+        """,
+    )
+    suspend fun activatePrepared(sessionId: String): Int
+
+    @Query("DELETE FROM playback_sessions WHERE sessionId = :sessionId AND state = '${SessionOutboxState.PREPARED}'")
+    suspend fun discardPrepared(sessionId: String): Int
+
+    @Query(
+        """
+        UPDATE playback_sessions SET state = '${SessionOutboxState.PENDING}'
+        WHERE sessionId = :sessionId AND state = '${SessionOutboxState.OPEN}'
+        """,
+    )
+    suspend fun finishOpen(sessionId: String): Int
+
+    /** A genuine move promotes a server starting position to a local observation. */
+    @Query(
+        """
+        UPDATE playback_sessions
+        SET positionMillis = :positionMillis, updatedAt = :updatedAt, state = '${SessionOutboxState.OPEN}'
+        WHERE sessionId = :sessionId AND profileId = :profileId AND remoteBookId = :bookId
+            AND updatedAt <= :updatedAt
+            AND (state = '${SessionOutboxState.OPEN}' OR
+                (state = '${SessionOutboxState.UNOBSERVED}' AND updatedAt < :updatedAt))
+        """,
+    )
+    suspend fun checkpointPosition(
+        sessionId: String,
+        profileId: String,
+        bookId: String,
+        positionMillis: Long,
+        updatedAt: Long,
+    ): Int
+
+    /** Keep future intervals on the same local UUID after a live write was deliberately withheld. */
+    @Query("UPDATE playback_sessions SET remoteSessionId = NULL WHERE sessionId = :sessionId")
+    suspend fun useBatchDelivery(sessionId: String)
+
+    /** Retire abandoned preparations and untouched starts. Neither contains listening history. */
+    @Query(
+        """
+        DELETE FROM playback_sessions
+        WHERE state IN ('${SessionOutboxState.PREPARED}', '${SessionOutboxState.UNOBSERVED}') AND startedAt < :before
+        """,
+    )
+    suspend fun discardAbandonedPreparations(before: Long): Int
+
+    /** PLAY-005. Read a bounded window for one book, including sessions with equal observation times. */
+    @Query(
+        """
+        SELECT * FROM playback_sessions
+        WHERE profileId = :profileId AND remoteBookId = :remoteBookId
+            AND state IN ('${SessionOutboxState.OPEN}', '${SessionOutboxState.PENDING}')
+            AND sessionId NOT IN (:reserved)
+        ORDER BY updatedAt DESC, startedAt DESC, rowid DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun recentPendingForBook(
+        profileId: String,
+        remoteBookId: String,
+        reserved: List<String>,
+        limit: Int,
+    ): List<PlaybackSessionEntity>
 
     /**
      * The queue, oldest first.
@@ -42,12 +119,19 @@ interface SessionOutboxDao {
     @Query(
         """
         SELECT * FROM playback_sessions
-        WHERE profileId = :profileId AND state != :syncedState
-        ORDER BY updatedAt ASC
+        WHERE profileId = :profileId AND state IN ('${SessionOutboxState.OPEN}', '${SessionOutboxState.PENDING}')
+            AND sessionId NOT IN (:reserved)
+            AND (:excludingBook IS NULL OR remoteBookId != :excludingBook)
+        ORDER BY updatedAt ASC, bookKey ASC, startedAt ASC, rowid ASC
         LIMIT :limit
         """,
     )
-    suspend fun pending(profileId: String, syncedState: String, limit: Int): List<PlaybackSessionEntity>
+    suspend fun pending(
+        profileId: String,
+        limit: Int,
+        reserved: List<String> = emptyList(),
+        excludingBook: String? = null,
+    ): List<PlaybackSessionEntity>
 
     /**
      * Marks a session the server accepted.
@@ -82,15 +166,20 @@ interface SessionOutboxDao {
     )
     suspend fun markAttempted(sessionIds: List<String>, errorCode: String?): Int
 
-    /** Closes a session left `Open` by a process death, so the drain can finalize it. */
+    /** Finalize interrupted sessions, preserving live checkpoints reserved by the current process. */
     @Query(
         """
         UPDATE playback_sessions
         SET state = :pendingState
-        WHERE profileId = :profileId AND state = :openState
+        WHERE profileId = :profileId AND state = :openState AND sessionId NOT IN (:reserved)
         """,
     )
-    suspend fun closeOpen(profileId: String, openState: String, pendingState: String): Int
+    suspend fun closeOpen(
+        profileId: String,
+        openState: String,
+        pendingState: String,
+        reserved: List<String> = emptyList(),
+    ): Int
 
     /**
      * PRODUCT_SPEC PLAY-005 — "synced outbox records are retained for seven days, then compacted".
@@ -106,19 +195,25 @@ interface SessionOutboxDao {
     )
     suspend fun compact(syncedState: String, before: Long): Int
 
-    @Query("SELECT COUNT(*) FROM playback_sessions WHERE profileId = :profileId")
+    @Query(
+        """
+        SELECT COUNT(*) FROM playback_sessions
+        WHERE profileId = :profileId AND state != '${SessionOutboxState.PREPARED}'
+        """,
+    )
     fun observeCount(profileId: String): Flow<Int>
 
     /** Count every status in one snapshot so an Open row moving to Pending is counted once. */
     @Query(
         """
         SELECT COUNT(*) AS total,
-            COUNT(CASE WHEN state = '${SessionOutboxState.OPEN}' THEN 1 END) AS openCount,
+            COUNT(CASE WHEN state IN ('${SessionOutboxState.OPEN}', '${SessionOutboxState.UNOBSERVED}')
+                THEN 1 END) AS openCount,
             COUNT(CASE WHEN state = '${SessionOutboxState.PENDING}' THEN 1 END) AS pendingCount,
             COUNT(CASE WHEN state = '${SessionOutboxState.SYNCED}' THEN 1 END) AS syncedCount,
             COUNT(CASE WHEN wasProgressApplied = 0 THEN 1 END) AS declinedCount
         FROM playback_sessions
-        WHERE profileId = :profileId
+        WHERE profileId = :profileId AND state != '${SessionOutboxState.PREPARED}'
         """,
     )
     fun observeCounts(profileId: String): Flow<SessionOutboxCounts>
@@ -143,12 +238,13 @@ interface SessionOutboxDao {
     @Query(
         """
         SELECT * FROM playback_sessions
-        WHERE profileId = :profileId AND state != :syncedState AND lastErrorCode IS NOT NULL
+        WHERE profileId = :profileId AND state IN ('${SessionOutboxState.OPEN}', '${SessionOutboxState.PENDING}')
+            AND lastErrorCode IS NOT NULL
         ORDER BY updatedAt DESC
         LIMIT 1
         """,
     )
-    fun observeLastFailure(profileId: String, syncedState: String): Flow<PlaybackSessionEntity?>
+    fun observeLastFailure(profileId: String): Flow<PlaybackSessionEntity?>
 }
 
 data class SessionOutboxCounts(

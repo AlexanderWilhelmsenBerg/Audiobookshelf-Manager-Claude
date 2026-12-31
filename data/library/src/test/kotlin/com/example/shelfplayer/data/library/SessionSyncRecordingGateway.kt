@@ -64,6 +64,7 @@ internal class SessionSyncRecordingGateway :
     var offlineUpload: AppResult<List<OfflineSessionResult>>? = null
     var offlineResults: suspend (List<OfflineSession>) -> List<OfflineSessionResult> = { emptyList() }
     var reportedProgress: ServerProgress? = null
+    var onLiveWrite: (String, SessionProgress) -> Unit = { _, _ -> }
 
     val syncedProgress = mutableListOf<SessionProgress>()
     val uploaded = mutableListOf<List<OfflineSession>>()
@@ -148,7 +149,10 @@ internal class SessionSyncRecordingGateway :
         syncProgressRequests += progress
         syncCount += 1
         if (syncResponses.isNotEmpty()) return syncResponses.removeAt(0)
-        if (syncResult is AppResult.Success) syncedProgress += progress
+        if (syncResult is AppResult.Success) {
+            syncedProgress += progress
+            onLiveWrite(sessionId, progress)
+        }
         return syncResult
     }
 
@@ -161,7 +165,10 @@ internal class SessionSyncRecordingGateway :
         closeSessionIds += sessionId
         closeCount += 1
         if (syncResponses.isNotEmpty()) return syncResponses.removeAt(0)
-        if (syncResult is AppResult.Success) syncedProgress += progress
+        if (syncResult is AppResult.Success) {
+            syncedProgress += progress
+            onLiveWrite(sessionId, progress)
+        }
         return syncResult
     }
 

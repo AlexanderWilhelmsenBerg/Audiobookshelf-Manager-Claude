@@ -71,6 +71,21 @@ A one-time transfer does not provide those features.
 
 ## Device acceptance
 
+- Test both QR and saved transfers while audio focus is temporarily lost. Withhold the
+  TV reply, restore focus and confirm that the phone stays paused. Compare a normal
+  interruption without a transfer, which should still resume when eligible.
+- Start transferring A and hold the acknowledgement. Choose B on the phone. Release
+  the reply while B is still loading. The phone should start B without reporting an
+  error or clearing the new queue.
+
+- For a saved TV, verify both Playing and Paused on the transferred book confirm the handoff.
+  Interrupt the transfer after the phone pauses. A missing reply, Idle or a different book must
+  leave the phone queue paused at the checkpoint and prompt you to check the TV. Check that no
+  second transfer is sent.
+- For both QR and saved TV, delay the reply and play or seek on the phone. Repeat with a fresh
+  session paused on the same book at the same position. A late or repeated acknowledgement
+  must leave that phone session intact.
+
 - Pair with away control off. Verify no relay connection. Restart each app, change the Shield's
   DHCP address and verify local discovery, including Ethernet to Wi-Fi. Revoke from either end,
   replace a phone, switch profiles and test sign-out, expired credentials and a locked profile.

@@ -20,6 +20,9 @@ interface PlaybackRepository {
     /** Opens a session for the captured account only while its selection generation is current. */
     suspend fun openSession(owner: PlaybackOpenOwner, bookId: LibraryItemId): AppResult<PlaybackSession>
 
+    /** PLAY-004. Only the first audible position of an accepted queue can restart a finished book. */
+    suspend fun onPlaybackStarted(session: PlaybackSession, position: Duration) = Unit
+
     /**
      * PRODUCT_SPEC PLAY-004 — records where the listener has got to, locally.
      *

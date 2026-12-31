@@ -670,3 +670,26 @@ visible while editing.
 
 Audiobookshelf owns real book sequences. The app stores empty slots per profile and series on the device.
 Saves preserve other series memberships and report partial completion when a server write fails.
+
+## PD-011 — Preserve the listener's latest choice across playback requests
+
+**Status** — Accepted
+**Date** — 2026-12-28
+**Scope** — Phone playback, paired headset controls and TV transfer (PLAY-001/002/004/005, ROUTE-001)
+
+### Decision
+
+- The last book tapped on the phone wins, including when it fails to open. Keep the current
+  book or stay idle. A slower earlier tap must not start listening.
+- With the BookWave PIN locked, verified paired headset controls may pause and resume only
+  the real book already loaded for the same profile. A resume card alone cannot start a book.
+- Confirmed Companion playback through Android Auto enables independent controls and the green
+  headset action even on Automatic. Keep the output choice on Automatic.
+- If a saved TV reports Idle or a different book after transfer, keep the phone book paused
+  and prompt the listener to check the TV before resuming.
+
+### Consequences
+
+The two installations keep separate playback positions. Verification still requires an eligible
+headset, an approved link and actual projected playback. No paired command unlocks the app or
+changes the active profile. An uncertain TV result never starts the phone or retries a transfer.

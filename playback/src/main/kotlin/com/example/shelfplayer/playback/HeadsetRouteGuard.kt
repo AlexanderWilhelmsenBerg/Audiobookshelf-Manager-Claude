@@ -133,6 +133,9 @@ internal class HeadsetRouteGuard(
         var completionJob: Job? = null
         var eligibilityTimeout: Job? = null
         var observationJob: Job? = null
+
+        // A projected stream has no local endpoint ID. It still needs the same pause and cursor guarantees.
+        val projectedResume: Boolean get() = sameOutputResume && endpointId == null
         val routeUpdates = Channel<Unit>(Channel.CONFLATED)
         var requiresPlaybackBarrier = false
 
@@ -227,14 +230,15 @@ internal class HeadsetRouteGuard(
     }
 
     fun beginProbe(
-        id: String,
+        id: String?,
         player: ExoPlayer,
         preferenceEpoch: Long,
         remaining: Duration? = null,
         canCommit: () -> Boolean = { true },
         sameOutputResume: Boolean = false,
     ): Boolean {
-        val eligible = canCommit() && remaining?.let { it <= Duration.ZERO } != true
+        val hasTarget = id != null || sameOutputResume
+        val eligible = hasTarget && canCommit() && remaining?.let { it <= Duration.ZERO } != true
         if (probe != null || attachedPlayer !== player || !eligible) return false
         val active = Probe(id, player, preferenceEpoch, canCommit = canCommit, sameOutputResume = sameOutputResume)
         probe = active
@@ -341,7 +345,7 @@ internal class HeadsetRouteGuard(
         if (active.muteClaim == null || !isPlaying) return true
         startRouteChecks(active)
         if (active.completionJob == null) {
-            if (active.transferRequest != null) {
+            if (active.transferRequest != null || active.projectedResume) {
                 finishProbe(active, verified = true)
             } else {
                 verifyEndpoint(active, actualRoute, collisions)

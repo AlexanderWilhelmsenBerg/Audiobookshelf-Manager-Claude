@@ -26,6 +26,7 @@ internal class ControllerQueueResolution(
     private val activeProfileId: suspend () -> ProfileId?,
     private val isProfileLocked: suspend () -> Boolean,
     private val prepare: suspend (PlaybackOpenOwner, LibraryItemId, Duration?) -> CarPostConnectRestorer.Prepared?,
+    private val awaitPosition: suspend (ProfileId, LibraryItemId) -> Unit = { _, _ -> },
     private val accept: suspend (CarPostConnectRestorer.Prepared, suspend () -> Boolean, () -> Unit) -> Boolean,
 ) {
     class Claim internal constructor(
@@ -50,6 +51,10 @@ internal class ControllerQueueResolution(
         return PlaybackOpenOwner(profile, generation)
     }
 
+    /** Direct installs share the same service-side profile and PIN policy as controller callbacks. */
+    suspend fun permits(claim: Claim, owner: PlaybackOpenOwner): Boolean =
+        owner.generation == claim.profileGeneration && isCurrent(claim, owner.profileId)
+
     fun requireItemOwner(item: MediaItem, owner: PlaybackOpenOwner) {
         val generation = item.requestMetadata.extras?.getLong(MediaItems.KEY_OPEN_PROFILE_GENERATION, -1L)
         if (MediaItems.ownerOf(item) != owner.profileId || generation != owner.generation) superseded()
@@ -68,6 +73,12 @@ internal class ControllerQueueResolution(
         startAt: Duration?,
     ): CarPostConnectRestorer.Prepared? {
         val owner = requireCurrent(claim)
+        if (startAt == null) {
+            // PLAY-004. The returned queue already contains the resume position. Waiting at
+            // acceptance would let a lookup overtake a pause queued behind an earlier close.
+            awaitPosition(owner.profileId, bookId)
+            requireCurrent(claim)
+        }
         val prepared = prepare(owner, bookId, startAt)
         // A failed network request is still stale if Stop or a different request won while it failed.
         requireCurrent(claim)

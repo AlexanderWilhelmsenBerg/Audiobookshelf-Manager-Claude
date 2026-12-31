@@ -1,7 +1,6 @@
 # Playback architecture
 
-**Classification:** Current playback contract for merged `main`; hardware acceptance stays separate.
-**Current as reviewed:** 2026-10-04. Historical PR references describe provenance, not an unmerged queue.
+This checkout includes changes under review. Device acceptance and merge status are tracked separately.
 
 This document is the compact entry point for BookWave's playback correctness architecture. Detailed ADRs, bug investigations and reviews remain the evidence for why these rules exist.
 
@@ -68,6 +67,138 @@ Recent architectural work made playback-session transitions ordered and durable 
 
 Profile identity is carried with the playback/session work that owns it rather than resolved from "who is active now" at write time.
 
+The local journal serializes writes before dispatching storage work. A five-second tick therefore
+cannot overtake a later rewind. Smart download runs after the local write releases its lock.
+The service enters the same journal on the player dispatcher during teardown, with an application
+scope that survives the service.
+
+For a guarded book change, `BookChanges` uses `SessionSyncCoordinator.acceptSession`.
+A durable `Prepared` row is private to the pending request. Only `Open` and `Pending` can
+enter an offline upload. The coordinator checkpoints the outgoing book while retaining its
+sync owner, then checks authorization again on the player thread. An abandoned request
+discards its preparation. An accepted request publishes the new owner and retires the old
+session using its captured checkpoint. Cleanup of an interrupted preparation must leave
+legitimate open sessions recoverable, including sessions with zero listening time.
+
+Opening a session does not reset a completed book. For an online restart, the service
+binds the accepted request to the installed media item. The first audible position and
+the original start must both be within the first minute. The local journal orders that
+change with later seeks. A late server response cannot rewrite the journal.
+
+An outgoing offline checkpoint consumes listening time only once Room has saved it.
+A live checkpoint still belongs to the original session if a switch is rejected. While
+that session owes a live interval, the uploader skips its reserved row and can still
+send other books. Reservations are local to the running process. After process death
+the durable row is available to the next upload.
+
+If the outgoing book kept playing during the first write, the installation callback
+captures its final position and audible time before changing the player. After publication,
+the live close includes the entire unsent interval. An offline session adds only the
+extra time to the same row. A failed or rolled back refresh leaves the first saved
+checkpoint available. The new book can keep playing and recording positions while the
+old book closes.
+
+Queue installation and the Room state change cannot be atomic across a process death.
+A kill after acceptance but before publication can leave a private preparation. The next
+process must exclude that candidate from upload. A later cleanup retires preparations older
+than the retention cutoff established at repository creation. The server close runs outside
+the caller after publication. Later network sends wait for that close.
+
+While that close is pending, the installed book can already play, seek and pause. The
+service writes the latest observed cursor to the exact open row for that session, profile
+and book. One local writer retains the newest waiting position. A repeated paused sample
+keeps the time of the last movement, even if the previous write failed. An explicit rewind
+can move the cursor backwards. A batch upload skips the row until these writes finish or
+the process restarts. These position updates never consume a listening interval.
+
+The session keeps the last movement time after the previous close finishes. Pause, retry
+and shutdown use that time for an unchanged position. An intentional short seek still
+updates it. A shelf tap or a controller browse request for the same book waits for
+the queued pause before looking up its start. Selecting the departing book again
+waits for its close. The controller rechecks the request and profile after waiting.
+An explicit chapter position remains authoritative.
+
+The repository waits for matching live sends and reserved successor positions before
+draining and opening. Staged changes that still need player acceptance cannot block
+the lookup. No transaction or upload lock is held while waiting. Other books can drain.
+
+Before asking the server where to resume, `RefreshingPlaybackRepository` requests one
+batch of at most 50 sessions for the captured profile. The requested book gets priority
+even when its rewind lies beyond 50 older sessions. Room selects the newest eligible
+observation for that book. Sessions tied at that millisecond travel together up to
+the batch limit, in start order, with insertion order breaking any remaining tie.
+The other slots go to the oldest eligible sessions for other books. Both reads share
+one transaction and the same exclusions for prepared and reserved sessions.
+
+Older sessions for the requested title stay queued. The periodic and background
+uploads still work oldest first. A failed upload leaves the rows available for retry
+and allows the normal online open or downloaded fallback to proceed. When an online
+session starts with a failed upload for the same profile and book, Room marks it
+`Unobserved`. Its starting position cannot supersede a pending rewind during a
+stationary pause or restart. Listening or moving the cursor makes the row eligible.
+Abandoned untouched rows follow the cleanup period for unused preparations.
+
+The queue reads one extra row to avoid splitting observations for a book in the same
+millisecond. A partial reply settles only the accepted sessions before the first
+missing or refused one in that group. Later tied sessions stay queued with their
+original UUIDs, timestamps and totals. Retrying them in order prevents the older
+position from winning when timestamps compare equal. Other groups settle independently.
+If one group exceeds the 50-session limit it must progress in oldest-first batches.
+
+Live sync and close do not transmit the observation time. When replaying a previously
+recorded position after a delay, the repository checks the server version first.
+A newer conflicting position or a failed check leaves the local session for the
+timestamped batch upload. When a live write was withheld before transmission,
+the session keeps its local UUID and uses cumulative batch totals from that point on.
+The outgoing checkpoint tells the coordinator when it has stored an interval so a
+second checkpoint adds only newly heard audio. A lost response to a transmitted
+request is a separate case. An unchanged close retains any pending listening interval.
+If the upload already settled, the same close leaves that session settled. Sending an
+empty replacement under its UUID could erase the listening time already on the server.
+A new local movement can sync normally. A separate server write between a version
+check and a live request cannot be excluded by this protocol.
+
+### Accepting a book opened in this process
+
+For a direct book change the connected controller binds the request to the service's
+current session and forwarding player. The service checks its profile generation, PIN,
+selected output and player again after storage work. The forwarding player authorizes
+movement and invalidates the previous command before committing the session and setting
+its book in one player-thread operation. This keeps a refused replacement from changing
+the active sync session, timer or listening history. External media controllers continue
+to use the Media3 library callbacks.
+
+Media3 can still show the previous item until it publishes the next timeline. Initial
+Play, a paused startup request, TV status and commands for a named book check the actual
+installed item during that interval. A pending Play for the old book cannot block the
+new one's initial Play.
+
+Phone Play and Pause follow the installed player's playing state shown on screen.
+A named remote toggle follows Play intent, including during buffering.
+Phone skips take the installed book's effective cursor. Chapter commands reject a
+timeline from another book. The same item identifies seek history and the book's speed
+preference. A delayed speed reset yields to a newer speed request or installation.
+The service executes named transport commands on its player thread. Stop checks that
+the command, player and item are still current before clearing the queue, including
+after synchronous listener callbacks.
+
+Stop can leave Play requested on an empty player. Before loading a book paused, the
+service clears that intent on Automatic as well as on a locked output. If it cannot
+hold the player paused, it refuses the new queue. This also applies to Open Player and
+Open History when those shortcuts restore a remembered book.
+
+## Transferring or resuming interrupted playback
+
+A phone-to-TV transfer sends Pause to the live service even during a temporary interruption.
+It waits for the service and controller to agree under that Pause command before saving a
+checkpoint. A new phone selection revokes any earlier TV confirmation immediately, including
+while the new selection is still loading.
+
+When Companion holds the paired car session on Automatic, it must verify the playing
+projection again after a call. The existing route guard mutes the track, holds the position
+and checks for Android Auto output before restoring sound. Losing the pairing, timing out or
+measuring another output leaves the book paused. This never changes the listener's selection.
+
 ## Realtime is evidence, never a direct seek command
 
 Realtime progress events may tell BookWave that another device moved or finished a book. They update evidence/state used by the resume policy and history, but the socket does not directly seek the player.
@@ -119,6 +250,13 @@ permanently. There is no post-Play old-target registration, alternate player, fo
 these adapters. See [ADR-0034](../adr/0034-one-guarded-playback-command-boundary.md). This remains a draft software
 candidate with the muted-position and explicit-transfer software described below. Hardware routing and
 physical media-key attribution are separate evidence.
+
+When a muted resume still needs proof of the held Bluetooth headset, the first scheduled route check
+refreshes Android's output list once. This handles a port change while paused even if the device callback
+never arrives. Only a unique verified identity can carry the held headset across ports. The playing
+AudioTrack must still confirm that exact output before unmute. The refresh keeps the original timeout
+and position checkpoint and issues no additional Play. Focus return and explicit output transfers
+keep their existing verification paths.
 
 The following position candidate uses the existing probe as the sole held-position owner.
 `MutedPositionEffects` captures before synchronous mute callbacks, projects the held point to service,

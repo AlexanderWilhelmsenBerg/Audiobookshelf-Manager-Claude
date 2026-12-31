@@ -6,7 +6,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
-internal enum class PlaybackMovement { Play, Pause, Stop, Seek, MediaChanged, ReplaceCurrent }
+internal enum class PlaybackMovement { Play, Pause, Stop, Seek, MediaChanged, ReplaceCurrent, Arm }
 
 /** Transport adapters expose this boundary; the Probe remains the sole checkpoint owner. */
 internal interface PlaybackMovementEffects {
@@ -296,7 +296,8 @@ internal class MutedPositionEffects(private val outputs: AudioOutputRouter, priv
     ): (() -> Unit)? {
         val guarded = outputs.positions.guard.endpointId != null || outputs.positions.intent.lock != null ||
             outputs.positions.intent.transfer != null
-        val needsHold = command == PlaybackMovement.ReplaceCurrent && guarded
+        // Stop can leave Play set on an empty queue. Even on Automatic, an arm must stay silent.
+        val needsHold = command == PlaybackMovement.Arm || (command == PlaybackMovement.ReplaceCurrent && guarded)
         if (needsHold && current.playWhenReady && outputs.protectManualPlayOnGuardedHeadset(
                 current,
                 willStartAudio = false,

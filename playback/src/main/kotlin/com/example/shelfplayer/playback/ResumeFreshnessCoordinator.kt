@@ -158,7 +158,11 @@ internal class ResumeFreshnessCoordinator @Inject constructor(
         }
 
     /** Called within a guarded Main-thread commit; no dispatch or suspension may split publication/install. */
-    internal fun onSessionOpenedImmediately(session: PlaybackSession, initialPlayWillFollow: Boolean = false) {
+    internal fun onSessionOpenedImmediately(
+        session: PlaybackSession,
+        initialPlayWillFollow: Boolean = false,
+        awaitingMediaInstall: Boolean = true,
+    ) {
         val opened = OpenedSession(
             profileId = session.profileId,
             bookId = session.bookId,
@@ -167,7 +171,7 @@ internal class ResumeFreshnessCoordinator @Inject constructor(
         openedSession = opened
         freshStart = opened
             .takeIf { initialPlayWillFollow && it.remoteSessionId != null }
-            ?.let { FreshStart(session = it, awaitingMediaInstall = true) }
+            ?.let { FreshStart(session = it, awaitingMediaInstall = awaitingMediaInstall) }
         realtimeCandidate = null
         requestGeneration += 1
     }
@@ -205,7 +209,8 @@ internal class ResumeFreshnessCoordinator @Inject constructor(
     }
 
     /**
-     * The first MediaChanged after opening is the expected `setMediaItem` that installs that exact session.
+     * Controller queues expect one MediaChanged after opening. A direct install has already
+     * invalidated the old queue when it commits, so its next change revokes the exemption.
      * Every later replacement is a new local ownership decision and therefore clears the exemption.
      */
     private fun freshStartAfter(origin: ResumeInvalidation, current: FreshStart?): FreshStart? = when {

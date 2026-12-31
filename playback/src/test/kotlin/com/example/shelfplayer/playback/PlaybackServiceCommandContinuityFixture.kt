@@ -41,6 +41,17 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
+private val queueMutations = setOf(
+    "setMediaItem",
+    "setMediaItems",
+    "addMediaItem",
+    "addMediaItems",
+    "replaceMediaItem",
+    "replaceMediaItems",
+    "removeMediaItem",
+    "removeMediaItems",
+)
+
 internal fun playbackFixtureItem(id: String): MediaItem =
     MediaItem.Builder().setMediaId(id).setUri("file:///fixture").build()
 
@@ -118,6 +129,7 @@ internal class PlaybackServiceCommandContinuityFixture(
     val syncedPositions: List<Duration> get() = selectionSupport.syncedPositions
     private var rawPauseRequests = 0
     val queueMutationIntents = mutableListOf<Boolean>()
+    var seekableTestSource = false
     private val realPlayer = ExoPlayer.Builder(context).build()
     private var reportedPositionMs: Long? = null
     var reportedIsPlaying: Boolean? = null
@@ -127,18 +139,16 @@ internal class PlaybackServiceCommandContinuityFixture(
         ExoPlayer::class.java.classLoader,
         arrayOf(ExoPlayer::class.java),
     ) { _, method, args ->
-        if (method.name in setOf(
-                "setMediaItem",
-                "setMediaItems",
-                "addMediaItem",
-                "addMediaItems",
-                "replaceMediaItem",
-                "replaceMediaItems",
-                "removeMediaItem",
-                "removeMediaItems",
-            )
+        if (method.name in queueMutations) queueMutationIntents += realPlayer.playWhenReady
+        // Synthetic source does not render. Advertise real seek support for the two skip tests.
+        if (seekableTestSource && method.name == "getAvailableCommands") {
+            return@newProxyInstance realPlayer.availableCommands.buildUpon()
+                .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM).build()
+        }
+        if (seekableTestSource && method.name == "isCommandAvailable" &&
+            args?.firstOrNull() == Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM
         ) {
-            queueMutationIntents += realPlayer.playWhenReady
+            return@newProxyInstance true
         }
         if (method.name == "play") rawPlayCalls += 1
         if (method.name == "setPreferredAudioDevice" && args?.firstOrNull() == device) headsetPreferenceRequests++

@@ -29,6 +29,8 @@
 
     <string name="player_car_action">Spill i bilen</string>
     <string name="player_car_action_active">Spilles i bilen</string>
+    <string name="player_car_action_companion">Companion spiller i bilen. Spill BookWave i bilen</string>
+    <string name="player_car_action_companion_active">Companion spiller. BookWave bruker bilen som lydutgang</string>
     <string name="player_headset_play">Spill i hodetelefonene og la Companion fortsette i bilen</string>
     <string name="player_headset_action">Spilles på %1$s</string>
     <string name="player_headset_action_unknown">Hodetelefoner</string>

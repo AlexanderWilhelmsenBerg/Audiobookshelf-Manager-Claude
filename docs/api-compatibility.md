@@ -1,5 +1,17 @@
 # Audiobookshelf API compatibility
 
+PLAY-004 and PLAY-005 use the existing session timestamps for delayed pauses and
+shutdowns. A same-book reopen waits for its pending position before the pre-play
+upload and playback request. `DelayedCloseRestartTest` covers both a local rewind and a newer
+remote seek with file-backed Room and a simulated server. `SessionPreparationTest`
+checks that extra listening during a switch extends the same offline session after an
+intervening upload. A live close includes the unsent interval once. Live writes cannot
+send a timestamp. Before repeating a delayed observation, BookWave checks the existing
+server progress route and defers a conflict or an unavailable verdict to the timestamped
+batch. `DelayedCloseRestartTest` covers the queued live pause and the following close,
+including a recovered connection with no further listening. The request formats, database
+schema and tested server versions are unchanged.
+
 The 2026-12-21 TV player and Child mode queue use the existing accessible catalogue and playback
 session contract. No new Audiobookshelf endpoint, server customization, schema or permission is needed.
 BookWave TV keeps the existing sign-in and one-time playback formats. A separate enrollment exchange
@@ -634,6 +646,22 @@ local acceptance changes no HTTP fields or endpoints. Local outbox creation reta
 profile; a superseded prepared queue cannot become live playback or timer state. A server session already
 opened during preparation is not evidence that its queue was installed or that audio played.
 
+PLAY-005 keeps a local candidate in `Prepared` while playback checks the outgoing checkpoint
+and the current request. The outbox excludes these rows from offline upload and pending counts.
+A rejected candidate must never become listening history. This adds no server fields or Room columns.
+
+PLAY-004 and PLAY-005 keep playback lookup separate from the existing progress update for
+a finished book. That update follows audible playback of an accepted restart. A newer phone
+request can withdraw a retry without interrupting a credential rotation already in progress.
+A live sync or close owns its listening interval while pending, so an overlapping
+`/api/session/local-all` upload must exclude that checkpoint. These changes use the existing
+contracts and add no server version claim.
+
+While a previous close is pending, the new book's open row can accept local position
+updates without sending a second live request. After interruption, the existing upload
+uses the position and time of the latest movement. The service also verifies the profile
+lock before accepting a direct installation. The Room schema and wire format are unchanged.
+
 Both answer **`200` with an empty `text/plain` body**. No JSON, no echo of the accepted position, no
 session state.
 
@@ -815,19 +843,34 @@ BookWave reads back the original position and its version. It tries the newer sn
 exact version if the version falls inside the upload window. The server accepted that equality
 case on the fixture and rejected the same version after a newer position had been written.
 
+### Opening a book with a large offline queue
+
+For PLAY-004 and PLAY-005 the pre-play `local-all` batch reserves space for the selected
+book's latest eligible observation. The batch stays within 50 rows, preserving each
+session UUID, listening time and observation timestamp. A newer server seek can still
+win. The normal authenticated retry and first-insert repair rules still apply.
+
+`DelayedCloseRestartTest` exercises a file-backed Room restart, more than 50 earlier
+sessions for one book or different books, equal timestamps, a failed upload without
+an intervening installation, and subsequent background uploads. These are simulated
+server responses. `SessionUploadRecoveryTest` covers a failed upload followed by
+an installed but untouched online session, deferred listening, a live pause in flight,
+and a partial reply that splits a tied pair. Only a settled group starts normal
+retention for its retried suffix. No new endpoint or Room schema is required.
+
 ### What wave 3 built on this, and the one thing it had to leave unsettled
 
-Everything above is captured and is now load-bearing in `AbsPlaybackApi` and
-`DefaultSessionSyncRepository`. Two things went in as *stated assumptions* rather than as observed
-behaviour, and both are listed on the app's own Settings → About → Testing screen so a device run settles
-them rather than a code review guessing:
+The captured offline endpoint responses inform `AbsPlaybackApi` and
+`DefaultSessionSyncRepository`. The app's Settings > About > Testing screen lists
+two assumptions for device verification.
 
 **1. Listening time.** The original capture sent identical values twice. The Audiobookshelf 2.36.0
 implementation confirms that the live route adds `timeListened` to the server session, and
 `local-all` replaces `timeListening` for an existing UUID. BookWave sends a delta to the live route,
 accumulates deltas in sessions opened locally, and sends the total in each snapshot for that local
-UUID. Deferred uploads for sessions that already have a live server ID carry the last delta separately
-from time already credited to that server ID.
+UUID. If the progress check defers a live write before transmission, its unsent
+interval and subsequent listening accumulate under the local UUID. Previously
+credited live time stays separate. A lost live response is still ambiguous.
 [Audiobookshelf 2.36.0 playback session manager](https://github.com/advplyr/audiobookshelf/blob/v2.36.0/server/managers/PlaybackSessionManager.js)
 
 Android 16 reproduced the resulting duration loss after consecutive failed live writes. A later
@@ -1420,10 +1463,10 @@ completion the response can report. They need different treatment, and neither r
 
 ## What the official project's own source settles, 2026-08-15
 
-Everything above this line was **captured**: a real request, a real response, a fixture on disk. This
-section is different, and the difference is the point. It was **read from the Audiobookshelf project's
-own source** at `advplyr/audiobookshelf` v2.36.0 — the same version the captures ran against — because
-four questions the captures left open cannot be answered by any capture this project can run.
+The endpoint captures above pair real requests with responses kept as fixtures. The
+backlog tests use simulated responses. For four questions the captures left open, we
+read the Audiobookshelf source at `advplyr/audiobookshelf` v2.36.0, the version used
+for the captures.
 
 ADR-0012 records the licensing posture and it applies unchanged here: *read it for API facts, do not copy
 code.* Nothing below is source. It is a description of observable HTTP behaviour, in this project's own

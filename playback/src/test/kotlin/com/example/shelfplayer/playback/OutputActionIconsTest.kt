@@ -23,18 +23,39 @@ class OutputActionIconsTest {
     @Test
     fun `a playing Companion offers a distinct play action without losing the route indicator`() {
         val normal = OutputButtons(showCar = true, showHeadset = true, headsetName = null)
-        val green = normal.copy(companionPlaying = true)
+        val green = normal.copy(companionState = CompanionOutput.PlayingWithHeadsetTarget)
         assertEquals(R.drawable.ic_headset_output_play, OutputActionIcons.headset(green))
         assertEquals(R.drawable.ic_headset_output_play_active, OutputActionIcons.headset(green.copy(onHeadset = true)))
         assertNotEquals(OutputActionIcons.headset(normal), OutputActionIcons.headset(green))
         assertEquals(NotificationButtons.ACTION_CYCLE_HEADSET_OUTPUT, normal.headsetAction)
         assertEquals(NotificationButtons.ACTION_PLAY_IN_HEADSET, green.headsetAction)
-        assertEquals(normal.headsetAction, green.copy(companionPlaying = false).headsetAction)
+        assertEquals(normal.headsetAction, green.copy(companionState = CompanionOutput.Inactive).headsetAction)
         val publisher = MediaButtonPublishing.Tracker()
         publisher.markPublished(normal, true)
         assertTrue(publisher.needsPublish(green, true))
         publisher.markPublished(green, true)
         assertTrue(publisher.needsPublish(normal, true))
+    }
+
+    @Test
+    fun `Companion sound bars are independent of the main route underline and headset action`() {
+        val plain = OutputButtons(showCar = true, showHeadset = true, headsetName = null)
+        val playing = plain.copy(companionState = CompanionOutput.Playing)
+        val ready = playing.copy(companionState = CompanionOutput.PlayingWithHeadsetTarget)
+        val actions = listOf(plain, plain.copy(onCar = true), playing, playing.copy(onCar = true))
+            .map(OutputActionIcons::car)
+        assertEquals(4, actions.map { it.icon }.toSet().size)
+        assertEquals(R.drawable.ic_car_output_companion, actions[2].icon)
+        assertEquals(R.drawable.ic_car_output_companion_active, actions[3].icon)
+        assertEquals(actions[2], OutputActionIcons.car(ready))
+        assertEquals(NotificationButtons.ACTION_CYCLE_HEADSET_OUTPUT, playing.headsetAction)
+        assertEquals(OutputActionIcons.headset(plain), OutputActionIcons.headset(playing))
+        val tracker = MediaButtonPublishing.Tracker()
+        tracker.markPublished(plain, true)
+        assertTrue(tracker.needsPublish(playing, true))
+        tracker.markPublished(playing, true)
+        assertTrue(tracker.needsPublish(plain, true))
+        assertTrue(tracker.needsPublish(ready, true))
     }
 
     @Test
@@ -54,7 +75,7 @@ class OutputActionIconsTest {
         )
 
         assertEquals(R.drawable.ic_headset_output_active, OutputActionIcons.headset(onHeadset))
-        assertEquals(R.drawable.ic_car_output, OutputActionIcons.car(onHeadset))
+        assertEquals(R.drawable.ic_car_output, OutputActionIcons.car(onHeadset).icon)
     }
 
     @Test
@@ -67,7 +88,7 @@ class OutputActionIconsTest {
             onCar = true,
         )
 
-        assertEquals(R.drawable.ic_car_output_active, OutputActionIcons.car(onCar))
+        assertEquals(R.drawable.ic_car_output_active, OutputActionIcons.car(onCar).icon)
         assertEquals(R.drawable.ic_headset_output, OutputActionIcons.headset(onCar))
     }
 
@@ -86,7 +107,7 @@ class OutputActionIconsTest {
             onCar = false,
         )
 
-        assertEquals(R.drawable.ic_car_output, OutputActionIcons.car(unknown))
+        assertEquals(R.drawable.ic_car_output, OutputActionIcons.car(unknown).icon)
         assertEquals(R.drawable.ic_headset_output, OutputActionIcons.headset(unknown))
     }
 }

@@ -11,6 +11,7 @@ import com.example.shelfplayer.domain.repository.PlaybackOpenOwner
 import com.example.shelfplayer.domain.repository.ProfileRepository
 import com.example.shelfplayer.domain.repository.capturePlaybackOpenOwner
 import com.example.shelfplayer.playback.PlaybackController
+import com.example.shelfplayer.playback.TvTransferCheckpoint
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -68,7 +69,7 @@ internal class TvRemoteClient @Inject constructor(
         transfer: TvBookHandoff.Source?,
         authorized: suspend () -> Boolean,
     ): TvReport? {
-        var checkpoint: Duration? = null
+        var checkpoint: TvTransferCheckpoint? = null
         val route = TvCommandRoute(authorized)
         val exchange: suspend (TvPipe) -> TvPacket? = { pipe ->
             route.guarded(pipe).request(op, book) {
@@ -76,7 +77,7 @@ internal class TvRemoteClient @Inject constructor(
                 checkpoint = playback.system.releaseForTv(from.owner, from.book) {
                     authorized() && handoff.allowed(from)
                 }
-                checkpoint?.inWholeMilliseconds
+                checkpoint?.position?.inWholeMilliseconds
             }
         }
         val direct = remoteAttempt { local.local(saved.link, route, exchange) }
@@ -86,9 +87,7 @@ internal class TvRemoteClient @Inject constructor(
             null
         }
         if (result == null || !authorized()) return null
-        if (transfer != null) {
-            checkpoint?.let { playback.system.finishTvTransfer(transfer.owner, transfer.book, it) }
-        }
+        checkpoint?.let { playback.system.finishTvTransfer(it) }
         return report(saved, result, away = direct == null)
     }
 

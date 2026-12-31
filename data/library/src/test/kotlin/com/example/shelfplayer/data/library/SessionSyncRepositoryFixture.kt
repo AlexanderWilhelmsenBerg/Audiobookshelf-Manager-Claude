@@ -8,8 +8,10 @@ import com.example.shelfplayer.core.common.log.DefaultRedactor
 import com.example.shelfplayer.core.common.log.RedactingLogger
 import com.example.shelfplayer.core.common.log.RedactionPolicy
 import com.example.shelfplayer.core.common.time.ServerClock
+import com.example.shelfplayer.core.database.DatabaseTransactionRunner
 import com.example.shelfplayer.core.database.RoomDatabaseTransactionRunner
 import com.example.shelfplayer.core.database.ShelfPlayerDatabase
+import com.example.shelfplayer.core.database.dao.SessionOutboxDao
 import com.example.shelfplayer.core.database.entity.BookEntity
 import com.example.shelfplayer.core.database.entity.EntityKey
 import com.example.shelfplayer.core.database.entity.LibraryEntity
@@ -67,9 +69,7 @@ internal open class SessionSyncRepositoryFixture {
     @Before
     fun setUp() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        database = Room.inMemoryDatabaseBuilder(context, ShelfPlayerDatabase::class.java)
-            .allowMainThreadQueries()
-            .build()
+        database = createDatabase(context)
         storeFile = File(context.cacheDir, "session-sync-test.pb").also(File::delete)
         val logger = RedactingLogger(sink, DefaultRedactor(RedactionPolicy.Default))
         storeScope = CoroutineScope(UnconfinedTestDispatcher() + Job())
@@ -81,20 +81,33 @@ internal open class SessionSyncRepositoryFixture {
             ),
             logger = logger,
         )
-        repository = DefaultSessionSyncRepository(
+        repository = newRepository()
+        seedProfile()
+        settings.setActiveProfile(profileId)
+    }
+
+    protected open fun createDatabase(context: Context): ShelfPlayerDatabase =
+        Room.inMemoryDatabaseBuilder(context, ShelfPlayerDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+
+    protected fun newRepository(
+        outbox: SessionOutboxDao = database.sessionOutboxDao(),
+        transaction: DatabaseTransactionRunner = RoomDatabaseTransactionRunner(database),
+    ): DefaultSessionSyncRepository {
+        val logger = RedactingLogger(sink, DefaultRedactor(RedactionPolicy.Default))
+        return DefaultSessionSyncRepository(
             settings = settings,
             profileDao = database.profileDao(),
-            outbox = database.sessionOutboxDao(),
+            outbox = outbox,
             progressDao = database.progressDao(),
-            transaction = RoomDatabaseTransactionRunner(database),
+            transaction = transaction,
             requests = SessionSyncRequests(gateway, auth),
             serverClock = ServerClock(logger),
             clock = clock,
             logger = logger,
             ioDispatcher = UnconfinedTestDispatcher(),
         )
-        seedProfile()
-        settings.setActiveProfile(profileId)
     }
 
     @After

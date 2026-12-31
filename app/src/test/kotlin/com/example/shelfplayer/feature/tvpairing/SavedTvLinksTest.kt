@@ -10,6 +10,7 @@ import com.example.shelfplayer.core.model.Server
 import com.example.shelfplayer.core.model.ServerId
 import com.example.shelfplayer.domain.repository.PlaybackOpenOwner
 import com.example.shelfplayer.domain.repository.ProfileRepository
+import com.example.shelfplayer.tvpairing.EncryptedSavedTvLinks
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -34,7 +35,8 @@ class SavedTvLinksTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val profiles = Profiles()
         val cipher = TestCipher()
-        fun store() = SavedTvLinks(RuntimeEnvironment.getApplication(), dispatcher, profiles, cipher)
+        fun store(): SavedTvLinks =
+            EncryptedSavedTvLinks(RuntimeEnvironment.getApplication(), dispatcher, profiles, cipher)
         val profile = profiles.active.value
         val owner = PlaybackOpenOwner(profile.id, 0L)
         val original = TvLink.create("192.168.1.5", "Shield", true)

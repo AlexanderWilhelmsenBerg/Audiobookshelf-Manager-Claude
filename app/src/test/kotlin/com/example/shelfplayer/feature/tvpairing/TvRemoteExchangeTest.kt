@@ -39,6 +39,59 @@ class TvRemoteExchangeTest {
     }
 
     @Test
+    fun `the TV may confirm the transferred book playing or already paused`() = runTest {
+        for (status in listOf(TvOp.Playing, TvOp.Paused)) {
+            val result = savedHandoff { it.copy(op = status) }
+            assertEquals(status, result?.op)
+            assertEquals("book", result?.book)
+        }
+    }
+
+    @Test
+    fun `an idle TV cannot confirm a handoff after receiving the phone position`() = runTest {
+        assertNull(savedHandoff { it.copy(op = TvOp.Idle, book = "") })
+        assertNull(savedHandoff { it.copy(op = TvOp.Idle) })
+    }
+
+    @Test
+    fun `the right exchange reporting a different book cannot confirm a handoff`() = runTest {
+        for (status in listOf(TvOp.Playing, TvOp.Paused)) {
+            assertNull(savedHandoff { it.copy(op = status, book = "other") })
+        }
+    }
+
+    @Test
+    fun `a lost handoff reply after the checkpoint must not resubmit through the relay`() = runTest {
+        assertNull(savedHandoff { throw IOException("Disconnected after checkpoint") })
+    }
+
+    private suspend fun savedHandoff(finalReply: (TvPacket) -> TvPacket): TvPacket? {
+        val sent = mutableListOf<TvPacket>()
+        val pipe = TvPipe({ sent.add(it) }, {
+            val packet = sent.last()
+            when (sent.size) {
+                1 -> packet.copy(op = TvOp.Idle, proof = randomTvId())
+                2 -> packet.copy(op = TvOp.Ready)
+                3 -> finalReply(packet)
+                else -> error("Unexpected extra phone command")
+            }
+        })
+        val route = TvCommandRoute { true }
+        var pauses = 0
+        val result = route.attempt {
+            route.guarded(pipe).request(TvOp.Handoff, "book") {
+                pauses++
+                12_345L
+            }
+        }
+        assertEquals(1, pauses)
+        assertEquals(listOf(TvOp.Begin, TvOp.Handoff, TvOp.Position), sent.map { it.op })
+        assertEquals(12_345L, sent.last().position)
+        assertNull(route.attempt { error("A submitted handoff cannot fall back to the relay") })
+        return result
+    }
+
+    @Test
     fun `local probe failure allows fallback but revocation prevents submission`() = runTest {
         var authorized = true
         val route = TvCommandRoute { authorized }

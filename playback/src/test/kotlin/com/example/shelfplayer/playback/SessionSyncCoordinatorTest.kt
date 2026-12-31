@@ -7,6 +7,7 @@ import androidx.media3.common.Player
 import com.example.shelfplayer.core.common.log.LogEvent
 import com.example.shelfplayer.core.common.log.Logger
 import com.example.shelfplayer.core.common.time.AppClock
+import com.example.shelfplayer.core.model.AppError
 import com.example.shelfplayer.core.model.AppResult
 import com.example.shelfplayer.core.model.LibraryItemId
 import com.example.shelfplayer.core.model.ProfileId
@@ -17,10 +18,13 @@ import com.example.shelfplayer.core.model.playback.SyncOutcome
 import com.example.shelfplayer.core.model.playback.SyncTrigger
 import com.example.shelfplayer.core.testing.TestAppClock
 import com.example.shelfplayer.domain.playback.ResumeBaseline
+import com.example.shelfplayer.domain.repository.BookChangeClose
 import com.example.shelfplayer.domain.repository.SessionSyncRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -46,6 +50,207 @@ import kotlin.time.Duration.Companion.seconds
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class SessionSyncCoordinatorTest {
+
+    @Test
+    fun `retiring a rejected handoff without a player snapshot releases the held interval`() = runTest {
+        val current = LibraryItemId("current")
+        val records = RecordingSessionSyncRepository()
+        var accepted = true
+        var held = false
+        val repository = object : SessionSyncRepository by records {
+            override suspend fun checkpointForChange(
+                sessionId: String,
+                progress: SessionProgress,
+                updatedAt: Instant,
+            ): AppResult<BookChangeClose> {
+                assertEquals(12.seconds, progress.timeListened)
+                held = true
+                accepted = false
+                return AppResult.Success(object : BookChangeClose {
+                    override suspend fun send(): AppResult<SyncOutcome> =
+                        error("rejected switch closed the live session")
+
+                    override fun release() {
+                        held = false
+                    }
+                })
+            }
+        }
+        val clock = TestAppClock()
+        val coordinator = coordinator(repository, clock, PlaybackVolumeEffects(clock))
+        var position = 42.minutes
+        coordinator.attach(playerFor(current)) { position }
+        assertTrue(coordinator.acceptSession(session(current), { true }) {})
+        coordinator.onPlayingChanged(true)
+        clock.advanceBy(12.seconds)
+        assertFalse(coordinator.acceptSession(session(LibraryItemId("next")), { accepted }) {})
+        assertTrue(held)
+        position = Duration.ZERO
+        coordinator.onShutdown()
+        coordinator.detach()
+        runCurrent()
+
+        assertFalse(held, "the previous session has no owner left to send its checkpoint")
+        assertEquals(0, records.closeCalls)
+    }
+
+    @Test
+    fun `shutdown without a snapshot while a checkpoint commits releases its later reservation`() = runTest {
+        val current = LibraryItemId("current")
+        val records = RecordingSessionSyncRepository()
+        var position = 42.minutes
+        var released = false
+        lateinit var subject: SessionSyncCoordinator
+        subject = coordinator(object : SessionSyncRepository by records {
+            override suspend fun checkpointForChange(
+                sessionId: String,
+                progress: SessionProgress,
+                updatedAt: Instant,
+            ): AppResult<BookChangeClose> {
+                position = Duration.ZERO
+                subject.onShutdown()
+                subject.detach()
+                return AppResult.Success(object : BookChangeClose {
+                    override suspend fun send(): AppResult<SyncOutcome> = error("shutdown invalidated the switch")
+                    override fun release() {
+                        released = true
+                    }
+                })
+            }
+        })
+        subject.attach(playerFor(current)) { position }
+        assertTrue(subject.acceptSession(session(current), { true }) {})
+        assertFalse(subject.acceptSession(session(LibraryItemId("next")), { true }) {})
+        runCurrent()
+
+        assertTrue(released)
+        assertEquals(0, records.closeCalls)
+    }
+
+    @Test
+    fun `an offline switch adds only the listening after the outgoing checkpoint`() = slowSwitch(offline = true)
+
+    @Test
+    fun `a live switch sends one close through the actual handoff position`() = slowSwitch(offline = false)
+
+    @Test
+    fun `a refused final checkpoint still delivers the durable outgoing interval`() =
+        slowSwitch(offline = false, declineRefresh = true)
+
+    @Test
+    fun `a live session moved to batch delivery adds only audio since the checkpoint`() =
+        slowSwitch(offline = false, deferred = true)
+
+    private fun slowSwitch(offline: Boolean, declineRefresh: Boolean = false, deferred: Boolean = false) = runTest {
+        val current = LibraryItemId("current")
+        val next = LibraryItemId("next")
+        val records = RecordingSessionSyncRepository()
+        val store = DelayedSwitchStore(records, declineRefresh, deferred)
+        val clock = TestAppClock()
+        val coordinator = coordinator(store, clock, PlaybackVolumeEffects(clock))
+        var position = 42.minutes
+        coordinator.attach(playerFor(current)) { position }
+        val first = session(current)
+        val outgoing = if (offline) first.copy(id = "") else first
+        assertTrue(coordinator.acceptSession(outgoing, { true }) {})
+        coordinator.onPlayingChanged(true)
+        clock.advanceBy(12.seconds)
+        val opening = async {
+            coordinator.acceptSession(session(next), { true }) {
+                coordinator.attach(playerFor(next)) { 10.minutes }
+            }
+        }
+        assertEquals(12.seconds, store.entered.await().timeListened)
+        position += 3.seconds
+        clock.advanceBy(3.seconds)
+        store.resume.complete(Unit)
+        assertTrue(opening.await())
+        runCurrent()
+
+        assertEquals(1, records.closeCalls)
+        assertEquals(SyncTrigger.BookChanged, records.lastCloseTrigger)
+        assertEquals(2, store.attempts)
+        val expected = when {
+            declineRefresh -> 12.seconds
+            offline || deferred -> 3.seconds
+            else -> 15.seconds
+        }
+        assertEquals(expected, records.lastClosedProgress?.timeListened)
+        assertEquals(if (declineRefresh) 42.minutes else position, records.lastClosedProgress?.position)
+        if (offline || deferred) assertEquals(15.seconds, store.committed)
+        assertEquals(0, store.held)
+        assertFalse(store.reserved)
+
+        clock.advanceBy(2.seconds)
+        assertTrue(coordinator.sync(SyncTrigger.Paused))
+        assertEquals("local-next", records.lastSyncedSession)
+        assertEquals(2.seconds, records.lastSyncedProgress?.timeListened)
+        coordinator.detach()
+    }
+
+    @Test
+    fun `cancellation during an offline checkpoint records the interval exactly once`() = runTest {
+        val current = LibraryItemId("current")
+        val records = RecordingSessionSyncRepository()
+        val reached = CompletableDeferred<SessionProgress>()
+        val store = CompletableDeferred<Unit>()
+        var committed = Duration.ZERO
+        val repository = object : SessionSyncRepository by records {
+            override suspend fun checkpointForChange(
+                sessionId: String,
+                progress: SessionProgress,
+                updatedAt: Instant,
+            ): AppResult<BookChangeClose> {
+                reached.complete(progress)
+                store.await()
+                committed += progress.timeListened
+                return records.checkpointForChange(sessionId, progress, updatedAt)
+            }
+        }
+        val clock = TestAppClock()
+        val coordinator = coordinator(repository, clock, PlaybackVolumeEffects(clock))
+        coordinator.attach(playerFor(current)) { 42.minutes }
+        assertTrue(coordinator.acceptSession(session(current).copy(id = ""), { true }) {})
+        coordinator.onPlayingChanged(true)
+        clock.advanceBy(12.seconds)
+        val opening = async {
+            coordinator.acceptSession(session(LibraryItemId("next")), { true }) { error("cancelled book installed") }
+        }
+        assertEquals(12.seconds, reached.await().timeListened)
+        opening.cancel()
+        clock.advanceBy(3.seconds)
+        store.complete(Unit)
+        opening.join()
+        assertTrue(opening.isCancelled)
+        assertTrue(coordinator.sync(SyncTrigger.Paused))
+        coordinator.detach()
+        assertEquals(12.seconds, committed)
+        assertEquals(3.seconds, records.lastSyncedProgress?.timeListened)
+        assertEquals("local-current", records.lastSyncedSession)
+    }
+
+    @Test
+    fun `an offline checkpoint refused before commit leaves the interval for the next pause`() = runTest {
+        val current = LibraryItemId("current")
+        val records = RecordingSessionSyncRepository()
+        val repository = object : SessionSyncRepository by records {
+            override suspend fun checkpointForChange(
+                sessionId: String,
+                progress: SessionProgress,
+                updatedAt: Instant,
+            ): AppResult<BookChangeClose> = AppResult.Failure(AppError.Conflict(summary = "missing row"))
+        }
+        val clock = TestAppClock()
+        val coordinator = coordinator(repository, clock, PlaybackVolumeEffects(clock))
+        coordinator.attach(playerFor(current)) { 42.minutes }
+        assertTrue(coordinator.acceptSession(session(current).copy(id = ""), { true }) {})
+        coordinator.onPlayingChanged(true)
+        clock.advanceBy(12.seconds)
+        assertFalse(coordinator.acceptSession(session(LibraryItemId("next")), { true }) {})
+        assertTrue(coordinator.sync(SyncTrigger.Paused))
+        assertEquals(12.seconds, records.lastSyncedProgress?.timeListened)
+        coordinator.detach()
+    }
 
     @Test
     fun `a ten second outbox drain does not move the next sync from sixty to seventy seconds`() = runTest {
@@ -159,6 +364,186 @@ class SessionSyncCoordinatorTest {
         coordinator.sync(SyncTrigger.Paused)
         assertEquals("local-book-a", repository.lastSyncedSession)
         assertEquals(0, repository.closeCalls)
+        coordinator.detach()
+    }
+
+    @Test
+    fun `a failed newer book leaves the original owner live when superseding a delayed checkpoint`() = runTest {
+        val current = LibraryItemId("current")
+        val first = LibraryItemId("first")
+        val latest = LibraryItemId("latest")
+        val records = RecordingSessionSyncRepository()
+        val checkpoint = CompletableDeferred<SessionProgress>()
+        val release = CompletableDeferred<Unit>()
+        val repository = object : SessionSyncRepository by records {
+            override suspend fun prepareSession(session: PlaybackSession, startedAt: Instant): AppResult<String> =
+                if (session.bookId == latest) {
+                    AppResult.Failure(AppError.Network())
+                } else {
+                    records.openSession(session, startedAt)
+                }
+
+            override suspend fun checkpointForChange(
+                sessionId: String,
+                progress: SessionProgress,
+                updatedAt: Instant,
+            ): AppResult<BookChangeClose> {
+                checkpoint.complete(progress)
+                release.await()
+                return records.checkpointForChange(sessionId, progress, updatedAt)
+            }
+        }
+        val clock = TestAppClock()
+        val coordinator = coordinator(repository, clock, PlaybackVolumeEffects(clock))
+        var position = 42.minutes
+        coordinator.attach(playerFor(current)) { position }
+        val installed = mutableListOf<LibraryItemId>()
+        assertTrue(coordinator.acceptSession(session(current), { true }) { installed += current })
+        coordinator.onPlayingChanged(true)
+        clock.advanceBy(12.seconds)
+        var selected = first
+        val opening = async(start = CoroutineStart.UNDISPATCHED) {
+            coordinator.acceptSession(session(first), { selected == first }) { installed += first }
+        }
+        val captured = checkpoint.await()
+        selected = latest
+        val replacement = async(start = CoroutineStart.UNDISPATCHED) {
+            coordinator.acceptSession(session(latest), { selected == latest }) { installed += latest }
+        }
+        release.complete(Unit)
+
+        assertEquals(42.minutes, captured.position)
+        assertFalse(opening.await())
+        assertFalse(replacement.await())
+        assertEquals(listOf(current), installed)
+        position = 39.minutes
+        assertTrue(coordinator.sync(SyncTrigger.Paused), "the audible book lost its sync owner")
+        assertEquals("local-current", records.lastSyncedSession)
+        assertEquals(position, records.lastSyncedProgress?.position)
+        assertEquals(12.seconds, records.lastSyncedProgress?.timeListened, "the live interval was never sent")
+        assertEquals(0, records.closeCalls, "the audible session must still accept future checkpoints")
+        coordinator.detach()
+    }
+
+    @Test
+    fun `a seek during the outgoing checkpoint revokes even an otherwise authorized replacement`() = runTest {
+        val records = RecordingSessionSyncRepository()
+        var generation = 0L
+        var position = 42.minutes
+        val resolutions = mutableListOf<Pair<String, Boolean>>()
+        val coordinator = coordinator(object : SessionSyncRepository by records {
+            override suspend fun checkpointForChange(
+                sessionId: String,
+                progress: SessionProgress,
+                updatedAt: Instant,
+            ): AppResult<BookChangeClose> {
+                delay(1)
+                generation++
+                position = 39.minutes
+                return records.checkpointForChange(sessionId, progress, updatedAt)
+            }
+
+            override suspend fun resolvePreparation(sessionId: String, installed: Boolean) {
+                resolutions += sessionId to installed
+            }
+        })
+        val original = LibraryItemId("original")
+        coordinator.attach(playerFor(original), commandGeneration = { generation }) { position }
+        assertTrue(coordinator.acceptSession(session(original), { true }) {})
+        var installed = false
+        assertFalse(coordinator.acceptSession(session(LibraryItemId("new")), { true }) { installed = true })
+        assertFalse(installed)
+        assertEquals(listOf("local-original" to true, "local-new" to false), resolutions)
+        assertEquals(0, records.closeCalls)
+        assertTrue(coordinator.sync(SyncTrigger.SeekCompleted))
+        assertEquals("local-original", records.lastSyncedSession)
+        assertEquals(position, records.lastSyncedProgress?.position)
+        coordinator.detach()
+    }
+
+    @Test
+    fun `app cancellation at handoff publishes locally and unlocks without a remote close`() = runTest {
+        val records = RecordingSessionSyncRepository()
+        val original = LibraryItemId("original")
+        val next = LibraryItemId("next")
+        val published = mutableListOf<String>()
+        var released = false
+        val coordinator = coordinator(object : SessionSyncRepository by records {
+            override suspend fun checkpointForChange(
+                sessionId: String,
+                progress: SessionProgress,
+                updatedAt: Instant,
+            ): AppResult<BookChangeClose> = AppResult.Success(object : BookChangeClose {
+                override suspend fun send(): AppResult<SyncOutcome> = error("cancelled app must not close remotely")
+                override fun release() {
+                    released = true
+                }
+            })
+
+            override suspend fun resolvePreparation(sessionId: String, installed: Boolean) {
+                delay(1)
+                if (installed) published += sessionId
+            }
+        })
+        coordinator.attach(playerFor(original)) { it.bookPosition() }
+        coordinator.onSessionOpened(session(original))
+        val accepted = coordinator.acceptSession(session(next), { true }) {
+            coordinator.attach(playerFor(next)) { it.bookPosition() }
+            backgroundScope.cancel()
+        }
+        assertTrue(accepted)
+        advanceTimeBy(2)
+        val pause = async(start = CoroutineStart.UNDISPATCHED) { coordinator.sync(SyncTrigger.Paused) }
+        runCurrent()
+        assertTrue(released, "publication leaked the previous live reservation")
+        assertTrue(pause.isCompleted, "publication leaked the gate")
+        assertTrue(pause.await())
+        assertEquals(listOf("local-next"), published)
+        assertEquals("local-next", records.lastSyncedSession)
+        assertEquals(0, records.closeCalls)
+        coordinator.detach()
+    }
+
+    @Test
+    fun `the replacement returns to Media3 before the old remote close but later writes remain ordered`() = runTest {
+        val records = RecordingSessionSyncRepository()
+        val closing = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val repository = object : SessionSyncRepository by records {
+            override suspend fun checkpointForChange(
+                sessionId: String,
+                progress: SessionProgress,
+                updatedAt: Instant,
+            ): AppResult<BookChangeClose> = AppResult.Success(
+                BookChangeClose {
+                    closing.complete(Unit)
+                    release.await()
+                    records.closeSession(sessionId, progress, updatedAt, SyncTrigger.BookChanged)
+                },
+            )
+        }
+        val coordinator = coordinator(repository)
+        val original = LibraryItemId("original")
+        val next = LibraryItemId("next")
+        coordinator.attach(playerFor(original)) { it.bookPosition() }
+        assertTrue(coordinator.acceptSession(session(original), { true }) {})
+        val handoff = async(start = CoroutineStart.UNDISPATCHED) {
+            coordinator.acceptSession(session(next), { true }) {
+                coordinator.attach(playerFor(next)) { it.bookPosition() }
+            }
+        }
+        closing.await()
+        runCurrent()
+        val returnedBeforeClose = handoff.isCompleted
+        val pause = async(start = CoroutineStart.UNDISPATCHED) { coordinator.sync(SyncTrigger.Paused) }
+        assertFalse(pause.isCompleted)
+        release.complete(Unit)
+
+        assertTrue(handoff.await())
+        assertTrue(pause.await())
+        assertTrue(returnedBeforeClose, "the player handoff waited for the previous book's server")
+        assertEquals(1, records.closeCalls)
+        assertEquals("local-next", records.lastSyncedSession)
         coordinator.detach()
     }
 
@@ -416,177 +801,239 @@ class SessionSyncCoordinatorTest {
         assertEquals(null, remembered.valueFor(profile), "retired-player cleanup cannot claim a successor book")
     }
 
-    private fun kotlinx.coroutines.test.TestScope.coordinator(
-        repository: SessionSyncRepository,
-    ): SessionSyncCoordinator {
-        val clock = TestAppClock()
-        return coordinator(repository, clock, volumeEffectsForTest(UnconfinedTestDispatcher(testScheduler), clock))
-    }
-
-    private fun kotlinx.coroutines.test.TestScope.coordinator(
-        repository: SessionSyncRepository,
-        clock: AppClock,
-        volumeEffects: PlaybackVolumeEffects,
-        rememberedBookRecorder: RememberedBookRecorder = RememberedBookRecorder.None,
-    ): SessionSyncCoordinator {
-        val dispatcher = UnconfinedTestDispatcher(testScheduler)
-        return SessionSyncCoordinator(
-            repository = repository,
-            baseline = ResumeBaseline(),
-            clock = clock,
-            logger = NO_OP_LOGGER,
-            rememberedBookRecorder = rememberedBookRecorder,
-            volumeEffects = volumeEffects,
-            applicationScope = backgroundScope,
-            mainDispatcher = dispatcher,
-        )
-    }
-
-    private fun session(bookId: LibraryItemId) = PlaybackSession(
-        id = "remote-${bookId.value}",
-        profileId = ProfileId("profile-a"),
-        bookId = bookId,
-        title = "Test book",
-        author = "Test author",
-        coverUrl = null,
-        startAt = 10.seconds,
-        duration = 60.minutes,
-        tracks = emptyList(),
-        chapters = emptyList(),
-    )
-
-    private fun playerFor(
-        bookId: LibraryItemId,
-        position: Duration = 10.seconds,
-        resumePlaceholder: Boolean = false,
-        owner: String = "profile-a",
-        playing: () -> Boolean = { false },
-    ): Player {
-        val extras = Bundle().apply {
-            putString(MediaItems.KEY_OWNER_PROFILE_ID, owner)
-            putBoolean(MediaItems.KEY_RESUME_PLACEHOLDER, resumePlaceholder)
-        }
-        val item = MediaItem.Builder()
-            .setMediaId(bookId.value)
-            .setMediaMetadata(MediaMetadata.Builder().setExtras(extras).build())
-            .build()
-        return Proxy.newProxyInstance(
-            Player::class.java.classLoader,
-            arrayOf(Player::class.java),
-        ) { _, method, _ ->
-            when (method.name) {
-                "getCurrentMediaItem" -> item
-                "getCurrentPosition" -> position.inWholeMilliseconds
-                "getDuration" -> 60.minutes.inWholeMilliseconds
-                "isPlaying" -> playing()
-                else -> defaultValue(method.returnType)
-            }
-        } as Player
-    }
-
-    private fun defaultValue(type: Class<*>): Any? = when (type) {
-        java.lang.Boolean.TYPE -> false
-        java.lang.Byte.TYPE -> 0.toByte()
-        java.lang.Short.TYPE -> 0.toShort()
-        java.lang.Integer.TYPE -> 0
-        java.lang.Long.TYPE -> 0L
-        java.lang.Float.TYPE -> 0f
-        java.lang.Double.TYPE -> 0.0
-        java.lang.Character.TYPE -> '\u0000'
-        else -> null
-    }
-
-    private class BlockingSessionSyncRepository : SessionSyncRepository {
-        val started = Channel<LibraryItemId>(Channel.UNLIMITED)
-        val opened = mutableListOf<LibraryItemId>()
-        private val permits = Channel<Unit>(Channel.UNLIMITED)
-        var lastSyncedSession: String? = null
-        var closeCalls = 0
-
-        fun allowNextOpen() {
-            permits.trySend(Unit).getOrThrow()
-        }
-
-        override suspend fun openSession(session: PlaybackSession, startedAt: Instant): AppResult<String> {
-            started.send(session.bookId)
-            permits.receive()
-            opened += session.bookId
-            return AppResult.Success("local-${session.bookId.value}")
-        }
-
-        override suspend fun syncOpenSession(
-            sessionId: String,
-            progress: SessionProgress,
-            updatedAt: Instant,
-            trigger: SyncTrigger,
-        ): AppResult<SyncOutcome> {
-            lastSyncedSession = sessionId
-            return AppResult.Success(SyncOutcome.Accepted)
-        }
-
-        override suspend fun closeSession(
-            sessionId: String,
-            progress: SessionProgress,
-            updatedAt: Instant,
-            trigger: SyncTrigger,
-        ): AppResult<SyncOutcome> {
-            closeCalls += 1
-            return AppResult.Success(SyncOutcome.Accepted)
-        }
-
-        override suspend fun drainOutbox(profileId: ProfileId?): AppResult<Int> = AppResult.Success(0)
-
-        override fun observeDiagnostics(): Flow<SessionSyncDiagnostics> = emptyFlow()
-    }
-
-    private class RecordingSessionSyncRepository : SessionSyncRepository {
-        var openCalls = 0
-        var syncCalls: Int = 0
-            private set
-        var closeCalls: Int = 0
-            private set
-        var lastClosedProgress: SessionProgress? = null
-            private set
-        var lastCloseTrigger: SyncTrigger? = null
-            private set
-
-        override suspend fun openSession(session: PlaybackSession, startedAt: Instant): AppResult<String> {
-            openCalls += 1
-            return AppResult.Success("local-${session.bookId.value}")
-        }
-
-        override suspend fun syncOpenSession(
-            sessionId: String,
-            progress: SessionProgress,
-            updatedAt: Instant,
-            trigger: SyncTrigger,
-        ): AppResult<SyncOutcome> {
-            syncCalls += 1
-            return AppResult.Success(SyncOutcome.Accepted)
-        }
-
-        override suspend fun closeSession(
-            sessionId: String,
-            progress: SessionProgress,
-            updatedAt: Instant,
-            trigger: SyncTrigger,
-        ): AppResult<SyncOutcome> {
-            closeCalls += 1
-            lastClosedProgress = progress
-            lastCloseTrigger = trigger
-            return AppResult.Success(SyncOutcome.Accepted)
-        }
-
-        override suspend fun drainOutbox(profileId: ProfileId?): AppResult<Int> = AppResult.Success(0)
-
-        override fun observeDiagnostics(): Flow<SessionSyncDiagnostics> = emptyFlow()
-    }
-
     private companion object {
         val INTERVAL_BOOK = LibraryItemId("interval")
-
-        val NO_OP_LOGGER = object : Logger {
-            override fun log(event: LogEvent) = Unit
-        }
     }
+}
+
+/** The first write finishes after more audio has played. Only one checkpoint may close the book. */
+private class DelayedSwitchStore(
+    private val records: RecordingSessionSyncRepository,
+    private val declineRefresh: Boolean,
+    private val deferred: Boolean,
+) : SessionSyncRepository by records {
+    val entered = CompletableDeferred<SessionProgress>()
+    val resume = CompletableDeferred<Unit>()
+    var committed = Duration.ZERO
+    var attempts = 0
+    var held = 0
+    var reserved = false
+
+    override suspend fun resolvePreparation(sessionId: String, installed: Boolean) {
+        if (sessionId == "local-next" && installed) assertTrue(reserved)
+    }
+
+    override suspend fun checkpointForChange(
+        sessionId: String,
+        progress: SessionProgress,
+        updatedAt: Instant,
+    ): AppResult<BookChangeClose> {
+        assertEquals("local-current", sessionId)
+        attempts++
+        if (entered.complete(progress)) {
+            resume.await()
+        } else {
+            assertTrue(reserved, "the new session became drainable during the second write")
+            if (declineRefresh) return AppResult.Failure(AppError.Storage("Final checkpoint unavailable"))
+        }
+        committed += progress.timeListened
+        held++
+        return AppResult.Success(object : BookChangeClose {
+            override val listeningStored = deferred
+            private var protectsNext = false
+
+            override fun reserveSuccessor(sessionId: String) {
+                assertEquals("local-next", sessionId)
+                assertFalse(reserved)
+                protectsNext = true
+                reserved = true
+            }
+
+            override suspend fun send(): AppResult<SyncOutcome> {
+                assertTrue(reserved, "the new session became drainable before the old close")
+                return records.closeSession(sessionId, progress, updatedAt, SyncTrigger.BookChanged)
+            }
+
+            override fun release() {
+                if (protectsNext) reserved = false
+                held--
+            }
+        })
+    }
+}
+
+private class BlockingSessionSyncRepository : TestSessionSyncRepository() {
+    val started = Channel<LibraryItemId>(Channel.UNLIMITED)
+    val opened = mutableListOf<LibraryItemId>()
+    private val permits = Channel<Unit>(Channel.UNLIMITED)
+    var lastSyncedSession: String? = null
+    var closeCalls = 0
+
+    fun allowNextOpen() {
+        permits.trySend(Unit).getOrThrow()
+    }
+
+    override suspend fun openSession(session: PlaybackSession, startedAt: Instant): AppResult<String> {
+        started.send(session.bookId)
+        permits.receive()
+        opened += session.bookId
+        return AppResult.Success("local-${session.bookId.value}")
+    }
+
+    override suspend fun syncOpenSession(
+        sessionId: String,
+        progress: SessionProgress,
+        updatedAt: Instant,
+        trigger: SyncTrigger,
+    ): AppResult<SyncOutcome> {
+        lastSyncedSession = sessionId
+        return AppResult.Success(SyncOutcome.Accepted)
+    }
+
+    override suspend fun closeSession(
+        sessionId: String,
+        progress: SessionProgress,
+        updatedAt: Instant,
+        trigger: SyncTrigger,
+    ): AppResult<SyncOutcome> {
+        closeCalls += 1
+        return AppResult.Success(SyncOutcome.Accepted)
+    }
+
+    override suspend fun drainOutbox(profileId: ProfileId?): AppResult<Int> = AppResult.Success(0)
+
+    override fun observeDiagnostics(): Flow<SessionSyncDiagnostics> = emptyFlow()
+}
+
+private class RecordingSessionSyncRepository : TestSessionSyncRepository() {
+    var openCalls = 0
+    var lastSyncedSession: String? = null
+        private set
+    var lastSyncedProgress: SessionProgress? = null
+        private set
+    var syncCalls: Int = 0
+        private set
+    var closeCalls: Int = 0
+        private set
+    var lastClosedProgress: SessionProgress? = null
+        private set
+    var lastCloseTrigger: SyncTrigger? = null
+        private set
+
+    override suspend fun openSession(session: PlaybackSession, startedAt: Instant): AppResult<String> {
+        openCalls += 1
+        return AppResult.Success("local-${session.bookId.value}")
+    }
+
+    override suspend fun syncOpenSession(
+        sessionId: String,
+        progress: SessionProgress,
+        updatedAt: Instant,
+        trigger: SyncTrigger,
+    ): AppResult<SyncOutcome> {
+        syncCalls += 1
+        lastSyncedSession = sessionId
+        lastSyncedProgress = progress
+        return AppResult.Success(SyncOutcome.Accepted)
+    }
+
+    override suspend fun closeSession(
+        sessionId: String,
+        progress: SessionProgress,
+        updatedAt: Instant,
+        trigger: SyncTrigger,
+    ): AppResult<SyncOutcome> {
+        closeCalls += 1
+        lastClosedProgress = progress
+        lastCloseTrigger = trigger
+        return AppResult.Success(SyncOutcome.Accepted)
+    }
+
+    override suspend fun drainOutbox(profileId: ProfileId?): AppResult<Int> = AppResult.Success(0)
+
+    override fun observeDiagnostics(): Flow<SessionSyncDiagnostics> = emptyFlow()
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private fun kotlinx.coroutines.test.TestScope.coordinator(repository: SessionSyncRepository): SessionSyncCoordinator {
+    val clock = TestAppClock()
+    return coordinator(repository, clock, volumeEffectsForTest(UnconfinedTestDispatcher(testScheduler), clock))
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private fun kotlinx.coroutines.test.TestScope.coordinator(
+    repository: SessionSyncRepository,
+    clock: AppClock,
+    volumeEffects: PlaybackVolumeEffects,
+    rememberedBookRecorder: RememberedBookRecorder = RememberedBookRecorder.None,
+): SessionSyncCoordinator {
+    val dispatcher = UnconfinedTestDispatcher(testScheduler)
+    return SessionSyncCoordinator(
+        repository = repository,
+        baseline = ResumeBaseline(),
+        clock = clock,
+        logger = NO_OP_LOGGER,
+        rememberedBookRecorder = rememberedBookRecorder,
+        volumeEffects = volumeEffects,
+        applicationScope = backgroundScope,
+        mainDispatcher = dispatcher,
+    )
+}
+
+private fun session(bookId: LibraryItemId) = PlaybackSession(
+    id = "remote-${bookId.value}",
+    profileId = ProfileId("profile-a"),
+    bookId = bookId,
+    title = "Test book",
+    author = "Test author",
+    coverUrl = null,
+    startAt = 10.seconds,
+    duration = 60.minutes,
+    tracks = emptyList(),
+    chapters = emptyList(),
+)
+
+private fun playerFor(
+    bookId: LibraryItemId,
+    position: Duration = 10.seconds,
+    resumePlaceholder: Boolean = false,
+    owner: String = "profile-a",
+    playing: () -> Boolean = { false },
+): Player {
+    val extras = Bundle().apply {
+        putString(MediaItems.KEY_OWNER_PROFILE_ID, owner)
+        putBoolean(MediaItems.KEY_RESUME_PLACEHOLDER, resumePlaceholder)
+    }
+    val item = MediaItem.Builder()
+        .setMediaId(bookId.value)
+        .setMediaMetadata(MediaMetadata.Builder().setExtras(extras).build())
+        .build()
+    return Proxy.newProxyInstance(
+        Player::class.java.classLoader,
+        arrayOf(Player::class.java),
+    ) { _, method, _ ->
+        when (method.name) {
+            "getCurrentMediaItem" -> item
+            "getCurrentPosition" -> position.inWholeMilliseconds
+            "getDuration" -> 60.minutes.inWholeMilliseconds
+            "isPlaying" -> playing()
+            else -> defaultValue(method.returnType)
+        }
+    } as Player
+}
+
+private fun defaultValue(type: Class<*>): Any? = when (type) {
+    java.lang.Boolean.TYPE -> false
+    java.lang.Byte.TYPE -> 0.toByte()
+    java.lang.Short.TYPE -> 0.toShort()
+    java.lang.Integer.TYPE -> 0
+    java.lang.Long.TYPE -> 0L
+    java.lang.Float.TYPE -> 0f
+    java.lang.Double.TYPE -> 0.0
+    java.lang.Character.TYPE -> '\u0000'
+    else -> null
+}
+
+private val NO_OP_LOGGER = object : Logger {
+    override fun log(event: LogEvent) = Unit
 }

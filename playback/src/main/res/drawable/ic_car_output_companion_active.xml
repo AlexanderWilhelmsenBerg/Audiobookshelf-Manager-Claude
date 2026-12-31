@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- PLAY-002. Sound bars above the car stay distinct under Android Auto's monochrome tint. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:pathData="M4.4,5.2V6.4 M8.2,2.7V6.4 M12,4.1V6.4 M15.8,2.7V6.4 M19.6,5.2V6.4" />
+    <group
+        android:scaleY="0.78"
+        android:translateY="4.32">
+        <path
+            android:fillColor="@android:color/white"
+            android:pathData="M3.8,11H20.2a1.2,1.2 0 0,1 1.2,1.2V13.4a1.2,1.2 0 0,1 -1.2,1.2H3.8a1.2,1.2 0 0,1 -1.2,-1.2V12.2a1.2,1.2 0 0,1 1.2,-1.2zM8.2,6H13.6a1.1,1.1 0 0,1 0.92,0.54L16.2,11.3H5.7L7.28,6.54A1.1,1.1 0 0,1 8.2,6zM7.1,13.5a2.5,2.5 0 1,0 0,5a2.5,2.5 0 1,0 0,-5zM16.9,13.5a2.5,2.5 0 1,0 0,5a2.5,2.5 0 1,0 0,-5z" />
+    </group>
+    <path
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:pathData="M5.2,21.3H18.8" />
+</vector>
